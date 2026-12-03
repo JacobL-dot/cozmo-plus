@@ -1,0 +1,288 @@
+# Changelog – CozmoGame Plus
+
+## 1.23.0 – 2026-12-03
+- **Horní lišta:** uprostřed horní lišty jsou malé kapsle. ⟳ ukazuje, za kolik se stránka obnoví. Klik obnovení na této stránce pozastaví nebo spustí. ⚠ je červený odpočet do dopadu cizího útoku. ✈ je přílet nebo návrat tvé nejbližší flotily. 🔊 klikem zvuk ztlumíš nebo zapneš. 💬 Discord svítí, když je webhook nastavený.
+- **Každou kapsli můžeš vypnout:** ⚙ Nastavení → Horní lišta. Změna platí hned.
+- **Aktualizace z GitHubu:** doplněk je na GitHubu. Při každém načtení stránky tiše zjistí, jestli je nová verze. Nová verze = oranžová tečka u CG+ a tlačítko ⬆ v horní liště. Klik otevře instalaci v Tampermonkey. Tampermonkey nové verze hlídá i sám.
+- **Hlídka útoků platí hned:** zapnutí obnovení, tón, hlasitost i webhook platí bez F5. Obnovení navíc čeká, když je otevřené okno Nastavení.
+
+## 1.22.0 – 2026-12-03
+- **Hlídka útoků (⚙ Nastavení → Hlídka útoků):** když na tvou planetu letí cizí útok, doplněk ukáže červené okno nahoře, rozbliká název záložky a pustí zvuk. Okno zůstane i po obnovení stránky, dokud ho nezavřeš ✕. Každý útok ohlásí jen jednou.
+- **Zvuk:** 5 tónů (Siréna, Poplach, Pípání, Gong, Zvon) a posuvník hlasitosti. ▶ Zkusit tón přehraje.
+- **Discord:** vlož adresu webhooku a doplněk pošle zprávu o útoku (cíl, útočník, čas dopadu, počet lodí). Tlačítko Test pošle zkušební zprávu. Adresa zůstane jen v tvém prohlížeči a do zálohy nejde. Zpráva nikoho neoznačí (@everyone).
+- **Obnovení při nečinnosti (výchozí vypnuté):** když ve hře X minut (2–60) nic neděláš, doplněk načte stránku znovu, aby viděl nové útoky. Ne na Flotile a v Simulátoru a ne s rozepsaným textem. Pravidlo 7 obnovování zakazuje; zapni ho jen se souhlasem podpory hry.
+
+## 1.21.0 – 2026-11-30
+- **Nový výzkum Maják mimozemšťanů:** doplněk zná jeho cenu (z 29. 11.). Když je ve frontě, FS bez fronty ho započítá a nepíše „neumím spočítat“.
+- **☕ Buy me a coffee:** nové žluté tlačítko v liště nad seznamem planet. Otevře stránku podpory autora v nové kartě. Je to jen odkaz, do hry se nic cizího nenačítá.
+
+## 1.20.1 – 2026-11-23
+- **Oprava FS bez fronty:** hra má u Výzkumu nově paralelní fronty (FRONTA 1, FRONTA 2…). Doplněk je nečetl a pod nákladem ukazoval staré suroviny. Teď čte obě podoby (jednu frontu i paralelní fronty) u Výzkumu i Budov.
+
+## 1.20.0 – 2026-11-22
+- **Simulátor: zaškrtávátko „✔ Jistá výhra“** (výchozí zapnuté) vedle 🧮 Spočítat. Flotila musí nepřítele zničit úplně i se smůlou v kostkách: vyhraje i s o 20 % slabší palbou. Dřív výpočet hledal výhru jen v průměru, takže hra mohla skončit remízou (316 Hvězd smrti: 40 % výher, 60 % remíz) a sběrná vlna pak narazila na přeživší lodě.
+
+## 1.19.0 – 2026-11-22
+- **Recyklátory se počítají samy, pro každý cíl zvlášť:**
+  - doba letu z rychlosti recyklátoru a vzdálenosti cíle (stejně jako hra, ±1 s); ruční pole „Let recyklátorů“ zmizelo,
+  - počet z trosek (špionáž + flotila piráta × 65 %) a nosnosti recyklátoru; ♻ otevře Flotilu s tímto počtem, ne se všemi.
+- **Jednou na cíl:** více útoků na stejný cíl je na jednom řádku (počet vln, dopady). Recyklátory se plánují k první vlně. Když už letí nebo sbíraly, ukáže ✓ a celkový počet a znovu poslat nechce; upozornění zazní jednou na cíl.
+- **Flotila → Mise:** nad „Odeslat flotilu“ je ♻ plán pro chystaný útok (počet, doba letu, kdy poslat) a přepínač „📌 Sledovat po odeslání“. Po tvém kliknutí na Odeslat se útok sám objeví na liště. U další vlny na stejný cíl napíše, že recyklátory se plánují k první.
+
+## 1.18.0 – 2026-11-22
+- **Nová lišta „Sledované útoky“ nad Pohyby flotil:**
+  - 📌 v řádku útoku (vedle ACS) přidá útok na lištu, × ho odebere,
+  - každý útok má vlastní řádek na společné ose času: ♻ = kdy poslat recyklátory, ⚔ = dopad, zelený úsek = kdy můžou letět, aby dorazily po bitvě, modrá čára = teď,
+  - tlačítko ♻ otevře Flotilu s předvyplněným cílem, misí Sběr trosek a recyklátory – klikneš jen na Odeslat,
+  - recyklátory, které už letí, ukáže fialově; když dorazí před další vlnou na stejný cíl, ukáže je u ní červeně a nabídne poslat další.
+- **Nové okno „Útoky a recyklátory“ na každé stránce hry:**
+  - u každého tvého útoku: cíl, čas dopadu a odpočet,
+  - kdy poslat recyklátory, aby dorazily až po bitvě (dopad − doba letu + 10 s),
+  - upozornění předem (výchozí 2 min): okno zežloutne, pípne a v názvu karty se objeví ♻; v čase odeslání zezelená „Pošli recyklátory TEĎ“,
+  - když recyklátory už letí, ukáže ✓; když dorazí před touto vlnou (posbírají jen předchozí), upozorní a nabídne poslat další,
+  - odkaz „♻ Otevřít Flotilu“ předvyplní cíl, misi Sběr trosek a recyklátory. Odesíláš ty.
+  - Doba letu recyklátorů (min:s) a předstih se nastavují v okně. Výchozí místo je pod levým menu. Pozice ⇄: pod levým menu, vedle menu, vpravo u planet, nahoře, dole. Okno jde sbalit.
+  - 🔔 v okně povolí oznámení prohlížeče (upozorní i v jiné kartě).
+
+## 1.17.4 – 2026-11-22
+- **Simulátor: zaškrtávátko vlevo u každé lodi** (útočník i obránce) **a u obrany obránce.** Odškrtnutou jednotku výpočet 🧮 Spočítat nepoužije. Nastavení si pamatuje, zvlášť pro útočníka a obránce. Nebojové lodě útočníka (nákladní, sondy…) výpočet nepoužívá nikdy, jejich zaškrtávátko je vypnuté.
+- **Simulátor: červený křížek i pod obranou obránce** – vyčistí všechnu obranu najednou.
+
+## 1.17.3 – 2026-11-22
+- **Cíl, na který už letíš – tabulka špionáže (tlačítko ⚔) i stránka Piráti (tlačítko Útok):**
+  - zelené číslo = kolik tvých útoků na cíl právě letí,
+  - modré ↩N = útoky už zasáhly a vracejí se (na piráta jsi už letěl).
+  - Počítá jen misi Útok (bez sběru trosek a sond). Údaj je z lišty flotil, obnovuje se každých 15 s (jen čtení stránky).
+
+## 1.17.2 – 2026-11-22
+- **Simulátor: červený křížek pod lodí** u útočníka i obránce – jedním klikem vyčistí všechny lodě nad ním (obrana obránce zůstane).
+
+## 1.17.1 – 2026-11-22
+- **Simulátor: přesnější výpočet boje.** Zkouška ve hře ukázala, že každá loď míří na náhodnou nepřátelskou **loď** (skupina dostane palbu podle počtu kusů), ne na náhodnou skupinu, jak píše Wiki. Výpočet teď sedí na všech 10 simulací ze hry: ztráty typicky ±1 % (dřív ±10–20 %).
+- **🧩 Nejefektivnější mix** (nová volba ve výběru lodi): kombinace více typů lodí proti složení nepřítele. Ukáže i srovnání s nejlepší flotilou z jednoho typu. Nikdy nevyjde hůř; proti smíšenému obránci ušetří typicky 5–25 %.
+- **Pathfinder** se počítá mezi bojové lodě (návrhy i výběr lodi).
+- **⚡ Nejméně lodí** teď opravdu hledá nejmenší počet lodí (dřív nejlevnější flotilu).
+
+## 1.17.0 – 2026-11-22
+- **FS bez surovin fronty (Flotila → náklad):** pod nákladem upozornění, kolik surovin ještě potřebují čekající stavby a výzkum na této planetě, a tlačítko **» Max bez fronty**. Naloží jako „Max Vše“ (deuterium, krystal, kov), ale suroviny pro frontu nechá na planetě. Odesíláš ty.
+  - Hra platí položku fronty až při jejím startu, proto by „Max Vše“ odvezl i suroviny pro čekající stavby.
+  - Frontu doplněk přečte, když otevřeš **Budovy** (stavby planety) a **Výzkum** (výzkum podle planety, ze které byl zahájen). U upozornění je stáří údaje; když frontu nezná, napíše, kterou stránku otevřít.
+  - Ceny úrovní sedí přesně na ceny hry (ověřeno u 24 výzkumů).
+- Zapnout / vypnout: Nastavení → Flotila → FS bez fronty.
+
+## 1.16.0 – 2026-11-22
+- **Simulátor: 🧮 Nejlepší flotila** (dole pod loďmi útočníka, ve stylu hry):
+  - **🧮 Spočítat** + výběr lodi: „⭐ Nejlepší“ nebo jeden typ (např. „Lehká stíhačka“ = kolik stíhaček stačí na výhru). Lodě se rovnou vyplní.
+  - Výběr cíle: **🛡 Nejmenší ztráty** (výchozí; při skoro stejných ztrátách menší palivo), **💰 Nejlevnější výhra** (ztráty + palivo), **⚡ Nejméně lodí**.
+  - Odpověď: lodě, tvoje ztráty, palivo a počet kol.
+  - Výpočet běží jen v prohlížeči: síla lodí z tvých výzkumů (zbraně, štíty, pancíř, laser / iont / plazma, výzkum lodí, velitelé) – sedí přesně na hodnoty hry u všech 26 lodí a obran.
+  - Výpočet boje ověřen na 8 simulacích ve hře (lodě, obrana, kupole, rychlopalba, malá bitva): vítěz sedí 8 z 8, ztráty typicky ±9 %. Učí se z každé tvé simulace; přesnost ukazuje řádek pod odpovědí.
+  - **Palivo:** podle vzdálenosti od tvé planety k souřadnicím v API klíči obránce (rychlost 100 %). Když ve Flotile zvolíš lodě a cíl, doplněk z čísla hry palivo zpřesní.
+- **Odstraněno:** tlačítka 25 / 50 / 75 %, Bojové a 🎯 Min. ztráty (nahrazuje je 🧮).
+- Pravidlo 7: každou simulaci (dotaz na server) spouštíš ty. Doplněk jen počítá v prohlížeči a čte výsledky, které hra ukáže.
+- Záloha v Nastavení nově obsahuje i naučená data simulátoru a paliva.
+
+## 1.15.1 – 2026-11-22
+- **Simulátor: méně práce na pozadí.** Doplněk hlídá stránku simulátoru jen při změně jejích částí (nový útočník), ne při každém tiknutí hodin. Funkce se nemění.
+
+## 1.15.0 – 2026-11-22
+- **Simulátor: nová tlačítka u útočníka** (řádek pod „Načíst / Z planety“, ve stylu hry; vzhled stránky se nemění):
+  - **25 % / 50 % / 75 %** vyplní danou část lodí planety (jako „Z planety“, i s technologiemi).
+  - **Bojové** (přepínač): nákladní lodě, PF a prospektory budou 0.
+  - **🎯 Min. ztráty**: hledač nejmenších ztrát, kde útočník vyhraje aspoň v 99 % simulací. Vyplní pokus, ty klikneš „Simulovat“, doplněk přečte výsledek a vyplní další pokus. Stav je v textu tlačítka („Pokus 3 · 50 %“, „Nejlepší 64 %“), všechny pokusy v bublině tlačítka. Asi 8 pokusů.
+- Pravidlo 7: každou simulaci (dotaz na server) spouštíš ty. Když lodě ve formuláři změníš ručně, hledání se zastaví.
+- Zapnout / vypnout: Nastavení → Flotila → Simulátor.
+
+## 1.14.0 – 2026-11-21
+- **Animace (návrh A · klidné přechody):** pohyb jen jako odpověď na akci nebo změnu dat, 0,15–0,5 s.
+  - Okna (Statistiky, Plán, Nastavení, Nápověda) a nabídky se otevřou jemným zesílením a zvětšením.
+  - Okno Statistiky: sloupce dnů vyrostou a koláč se zesílí při otevření (ne při každém kliknutí).
+  - Karta 📊: změněné číslo dojede z původní hodnoty na novou a buňka krátce blikne modře.
+  - Přepínače, volby (Den / Týden …) a tlačítko odpočtu „Odeslat flotilu“ mění barvu plynule; výplň odpočtu jede plynule.
+  - Rozbalené vlny ve špionáži a varování na Flotile se jemně objeví.
+- Když máš ve Windows vypnuté animace, doplněk je vypne taky.
+
+## 1.13.0 – 2026-11-21
+- **Statistiky: těžba asteroidů.** Doplněk čte i zprávy Oznámení → Asteroid („Vytěžená ruda: Kov / Krystal / Deuterium“). V okně Statistiky je nový řádek „Těžba asteroidů“ a těžba se počítá do součtu dne, karty 📊 a sloupců měsíce.
+- **Okno Statistiky je širší a větší:** šířka až 960 bodů, větší písmo tabulky, vyšší sloupce dnů, větší koláč expedic.
+
+## 1.12.1 – 2026-11-21
+- **Oprava: Statistiky nesbíraly zprávy.** Hra přepíná záložky Oznámení (Boj, Expedice, Sběr) i stránky bez nového načtení stránky, ale doplněk četl zprávy jen při načtení. Teď seznam zpráv hlídá a nové zprávy dočte po každém přepnutí. Karta 📊 v menu se hned překreslí.
+
+## 1.12.0 – 2026-11-21
+- **Odpočet další vlny (Flotila, krok Mise):** nad tlačítky „Zpět / Odeslat flotilu“ je časová osa dopadů na cíl, tabulka vln a volby odstupu. Tlačítko „Odeslat flotilu“ ukazuje odpočet: šedá „za 8 s“ → oranžová s výplní „za 3/2/1 s“ → zelená „teď“ → červená „pozdě“. Pípne 3-2-1 a „teď“.
+- Druh vlny: jen MT a VT = sběrná, mise Sběr trosek = recyklátory, cokoli jiného = ničivá. Platí pro letící flotily i pro lodě vybrané ve formuláři.
+- Odkud se měří odstup: ničivá od první sběrné, která už letí (výchozí −3 s); recyklátory od posledního útoku (+3 s); sběrná od poslední vlny (+3 s). Pořadí odeslání je jedno.
+- Volby −3, −2, −1, Přesně, +1, +2, +3 a pole „ručně“: sekundy (−5, 7) nebo přesný čas dopadu (20:23:30). Zvolený odstup si doplněk pamatuje pro každý druh vlny (stránka se po odeslání obnoví).
+- Osa se přiblíží na okolí cíle (±20 s), aby šlo trefit sekundu.
+- Nastavení → Flotila: osa, tabulka, volby, odpočet v tlačítku a pípání jde vypnout každé zvlášť.
+- Pravidlo 7: doplněk jen ukazuje čas a pípne. Na „Odeslat flotilu“ klikáš vždy ty.
+
+## 1.11.1 – 2026-11-21
+- **Oprava: druhá vlna se nepočítala.** Hra ukazuje u každého útoku tlačítko „ACS“ (Vytvořit svaz). Doplněk to bral jako svaz a spojil všechny útoky s dopadem do 60 s do jedné vlny. Teď je svaz jen opravdový svaz; každý útok je vlastní vlna.
+- Každý útok je vlastní vlna i při dopadu 1 s po předchozím (např. ničivý útok + dva sběrné). Pravidlo „±2 s = jedna vlna“ je zrušené.
+- Statistiky: zprávy expedic „nenašla nic“ se teď počítají (dřív chyběly v počtu expedic).
+
+## 1.11.0 – 2026-11-21
+- **Statistiky (jako v OGLight):** v levém menu je karta 📊 s dnešními výsledky (kov, krystal, deuterium, Temná hmota, počet zpráv, MSU). Klik otevře okno se statistikami.
+- Okno: Den / Týden / Měsíc / Vše, sloupce dnů v měsíci (klik = den), koláč výsledků expedic, tabulka Expedice / Nájezdy / Sběr trosek / Spotřeba / Ztráty lodí / Celkem a lodě nalezené na expedicích s jejich hodnotou.
+- Data se berou z Oznámení. Když otevřeš Expedice, Boj nebo Sběr (i další stránky), doplněk nové zprávy sám zapíše. Každou zprávu jen jednou, jen z posledních 14 dnů.
+- Nájezdy = jen boje, kde útočíš ty. Obrana a cizí boje se nepočítají. Neúspěšný sběr (žádné trosky) se nepočítá.
+- Spotřeba deuteria se zapíše po úspěšném odeslání flotily z tohoto prohlížeče.
+- Zapnout / vypnout: Nastavení → Zprávy → Statistiky. Data jsou i v záloze.
+
+## 1.10.0 – 2026-11-21
+- **Do plánu na více planet:** vedle „➕ Do plánu“ je ▾. Otevře seznam planet se zaškrtávátky, ✓ Všechny / Žádná, cenu pro každou planetu a součet. „➕ Přidat na N“ přidá stavbu na vybrané planety.
+- U budov dostane každá planeta stejný počet úrovní navíc od své úrovně (např. ve hře 23 → 24, planeta 01: 14 → 15). Cena se počítá pro každou planetu zvlášť. U lodí a obrany stejný počet kusů. Výzkum je společný pro účet, proto ▾ nemá.
+- Úrovně budov všech planet doplněk čte z Impéria (a otevřené planety z Budov). Planeta bez známé úrovně je zašedlá s radou „otevři Impérium“.
+- Stejnou stavbu na stejné planetě nepřidá dvakrát. Plán pojme až 200 staveb.
+- **Okno Plán planety:** nahoře „Poslat vše, co chybí“ z planety, na které právě jsi; pod tím „Nebo z jiné planety“.
+- **Odebrán panel „Plán staveb“ na Přehledu.** Plán je u 📋 planet a v liště nahoře.
+
+## 1.9.0 – 2026-11-21
+- **Plán planety (jako Todolist v OGLight):** u planety se stavbou v plánu je v seznamu vpravo 📋 s počtem. Barva: červená = chybí suroviny, oranžová = suroviny letí, zelená = můžeš stavět.
+- Klik na 📋 otevře okno planety: stavby, cena, stav (máš dost / dorazí / chybí), součty Potřeba · Na planetě · Chybí.
+- **Odkud poslat:** doplněk navrhne planety, které chybějící suroviny pokryjí. Planeta dá jen to, co nepotřebuje na svůj plán. 🚚 Poslat otevře Transport hry s předvyplněným nákladem, hra vybere VT a MT.
+- **Výběr lodí MT · VT · PF:** v okně zvolíš, čím posílat. Doplněk spočítá počet lodí podle nosnosti (s výzkumy) a předvyplní ho. Když jich na planetě tolik nemáš, ukáže červeně „máš X“. Volbu si prohlížeč pamatuje.
+- **Poslat vše:** vybereš planetu a jedním odkazem pošleš z ní vše, co chybí (i za cenu jejího plánu, okno na to upozorní).
+- **🏗 Postavit:** u stavby, na kterou máš suroviny, otevře Budovy (Výzkum, Loděnici, Obranu) na té planetě a hra stavbu rozbliká. Funguje pro stavby přidané od 1.9.0.
+- Co už na planetu letí (transport, rozmístění), doplněk čte z lišty flotil a počítá s tím.
+- 📋 v liště nad planetami ukáže všechny planety s plánem.
+- Vše jsou odkazy hry: transport i stavbu potvrdíš ty (pravidlo 7).
+
+## 1.8.1 – 2026-11-21
+- **Oprava:** flotily svazu ACS jsou zase jedna vlna, i když dopadají v různý čas (do 60 s od sebe). Hra je bere jako jeden boj. Jejich nosnost se sčítá.
+- Samostatné útoky bez ACS jsou jedna vlna jen při dopadu ve stejnou sekundu (±2 s).
+
+## 1.8.0 – 2026-11-21
+- **Vlny počítají s nosností lodí, které už letí.** Každá letící vlna vezme nejvýš tolik, kolik její lodě unesou (i bojové lodě). Co neunese, zůstane na cíli a přičte se k dalším vlnám. Podle toho se mění počty MT / VT / PF.
+- **Zprávy → vlny:** u vlny ✓ jsou její lodě a „unese X“. Když neunese všechno, oranžově „neunese X → zůstane dalším vlnám“. Dole je součet dalších 3 vln, které ještě neletí.
+- **Flotila → Na cíl už letí:** nový sloupec „Unese“. Oranžový, když vlna neunese všechno (bublina ukáže kolik). U tvé flotily věta „Dřívější vlny neunesou X: to zůstane tobě“.
+- **Flotila → Letící útoky:** další vlna i tlačítka + MT / VT / PF počítají s nosností letících vln.
+- Doplněk si na stránce Flotila uloží nosnost všech lodí, nejen nákladních.
+- **Oprava:** jedna vlna = flotily, které dopadnou ve stejnou sekundu (±2 s). Dřív spojil flotily ACS až do 60 s, ale ty bojují zvlášť.
+
+## 1.7.0 – 2026-11-21
+- **Vzhled jako ve hře:** karty, tlačítka, čipy, varování a okna mají barvy, rámečky a rohy hry. Okna Klávesové zkratky, Moje poznámky a poznámka hráče mají hlavičku s modrým nadpisem a ✕ jako okno Svaz ACS.
+- **Zprávy → Špionáž:** tabulka se vejde bez posuvníku. Písmo a ikonky se zmenší nebo zvětší podle šířky okna. Dlouhé jméno hráče a čas „Pirát zmizí“ se zalomí na dva řádky.
+- Po 👁 Špeh se rozsvítí 🗑 u téže zprávy a dostane fokus. Smazat musíš sám (dvě akce jedním klikem by bylo makro, pravidlo 7).
+- Zpráva smazaná dole (koš hry) nebo nahoře (🗑) zmizí z obou míst.
+
+## 1.6.0 – 2026-11-21
+- **Nové Nastavení ve stylu CozmoGame:** buňky podle místa ve hře (Planety, Impérium, Stavby, Flotila, Zprávy, Galaxie, Obecné) s počtem zapnutých pomůcek, např. „Flotila 2 / 3“. Klik na buňku ukáže pomůcky s přepínači a jednou větou, co dělají.
+- Předvolby jedním klikem: **✔ Vše zapnout · ◐ Jen přehledy · ○ Vše vypnout**.
+- Bez tlačítka Uložit: změna se uloží hned, lišta nabídne **⟳ Obnovit stránku**.
+- Kurz, záloha, obnova a zkratky jsou dole v části „Kurz a data“.
+
+## 1.5.5 – 2026-11-21
+- **Flotila → Letící útoky:** tlačítka **+ MT · + VT · + PF · ♻ Recykl.**, pod každým menším písmem počet lodí. Červeně „máš X“, když jich na planetě tolik není.
+- **Zprávy → Špionáž:** klik na celý řádek rozbalí vlny (šipka už není potřeba).
+- Ve vlnách je u poslaných vln **„1 ✓“** (podle lišty flotil: letící i vracející se útoky).
+- Akce jsou ikonky s popiskem hry po najetí myší: 📦 Kořist · ⚔ Simulovat · 👁 Špehovat · 🗑 **Smazat zprávu** (nové, klikne na koš hry).
+- **Oprava:** flotily ACS, které dopadnou spolu, jsou jedna vlna (dřív každá flotila zvlášť). Letící flotilu ukazuje lišta dvakrát (tam i zpět), teď se počítá jednou.
+
+## 1.5.0 – 2026-11-21
+- **Flotila → hlavička: buňka „Letící útoky“** ve stylu hry (pod Sloty / Expedice / Asteroidy / Piráti). Jeden řádek na cíl: ACS / Útok, čas dopadu, odpočet, počet lodí, počet vln.
+- **+ VLNA:** otevře Útok na stejný cíl ze stejné planety s počtem VT pro další vlnu (ze špionáže).
+- **♻ RECYKLÁTORY:** otevře Sběr trosek na stejný cíl. Počet je odhad: trosky ze zprávy + flotila piráta × 65 % (Wiki → Piráti). U hráče jen trosky ze zprávy.
+- Tlačítka jen předvyplní formulář hry, odešleš sám (pravidlo 7).
+- U piráta řádek ukáže i to, kdy zmizí.
+
+## 1.4.2 – 2026-11-21
+- **Flotila:** přehled „Na cíl už letí“ je teď v pravém sloupci pod „Náklad“ (Suroviny k převozu). Ukazuje mise, lodě, čas dopadu a kolik zbývá.
+- Útok ve svazu má u mise označení „ACS“.
+
+## 1.4.1 – 2026-11-21
+- **Hra přidala do Impéria sekci Fronty** (náš návrh). Doplněk z ní teď bere konce stavby, loděnice, obrany a výzkumu **všech planet najednou**. Stačí otevřít Impérium (⟳), proklikávat Přehledy už není potřeba.
+- 🏗 v liště nad planetami teď otevře Impérium. Číslo dál ukazuje, kolik planet má staré časy.
+- **Oprava:** nová sekce posunula řádky Impéria a doplněk přestal ukládat suroviny a lodě planet a ukazovat „plný za“. Řádky teď hledá podle ikonky kovu.
+- **Oprava:** hra změnila ikonku loděnice v seznamu planet (`bi-rocket-fill`), takže odpočet 🚀 zmizel. Doplněk teď pozná obě varianty.
+
+## 1.4.0 – 2026-11-21
+- **Zprávy → Špionáž: vlny kořisti.** Šipka ▸ u cíle rozbalí vlny 1–10: kořist a počet MT, VT a PF. Vlna 1 sedí na kus s tlačítkem „Kořist“ ve hře.
+- Výběr planety „Posílám z“: ukáže, kolik lodí na ní máš, a červeně „chybí X“. Dole je součet vln 1–3.
+- Klik na počet otevře Flotilu s cílem a loděmi (stejný odkaz jako tlačítko „Kořist“ ve hře). Odešleš sám.
+- **Nový sloupec „Pirát zmizí“:** podle věku piráta ve zprávě a životnosti úrovně z Wiki → Piráti. Drobného (t) pozná doplněk ze stránky Piráti.
+- **Flotila: co už na cíl letí.** Pod souřadnicemi je seznam letících flotil s časem dopadu. U útoku ukáže, kolikátá vlna bude tvoje, kolik VT potřebuješ a jestli vybrané lodě kořist unesou.
+- Flotila varuje, když pirát zmizí nebo může zmizet před dopadem.
+- Lodě planet doplněk čte z Impéria a Flotily, nosnost lodí z Flotily. Vše jen čte ze stránky (pravidlo 7).
+
+## 1.3.0 – 2026-11-20
+- **Odebrán limit 6 útoků za 24 h.** Pravidlo ve hře už neplatí. Zmizel sloupec „24 h“ v tabulce špionáže a červené a oranžové varování o bashingu na stránce Flotila.
+- Doplněk už neukládá bojové zprávy. Stará uložená data útoků smaže při prvním spuštění.
+- Zůstává varování „Let trvá nad 6 h“ u útoku.
+
+## 1.2.0 – 2026-11-20
+- **Lišta nad seznamem planet:** ⚙ Nastavení · ⟳ Impérium · 🏗 další Přehled · ? zkratky.
+- **⟳** otevře Impérium a uloží suroviny všech planet. „!“ = některá data jsou starší než 1 h nebo chybí.
+- **🏗** s oranžovým číslem = kolik planet má staré časy staveb. Klik otevře Přehled další z nich; po pár klicích je vše aktuální.
+- Planety se starými časy mají v seznamu oranžový proužek vlevo.
+- Vše jsou obyčejné odkazy hry: doplněk nic nenačítá sám (pravidlo 7).
+
+## 1.1.0 – 2026-11-20
+- **Kompaktní seznam planet:** menší ikonka a písmo, planeta zabere asi 58 px místo ~100–130 px. Vejde se 13 planet.
+- V kompaktním seznamu se neukazuje „🏗 ?“ a „🏗 nic“; že se staví, ukazuje ikonka hry. Odpočty zůstávají.
+- Zapnuto automaticky, vypnout jde v Nastavení („Kompaktní seznam planet“).
+
+## 1.0.1 – 2026-11-14
+- **Plán staveb i pro Loděnici a Obranu:** v detailu lodi nebo obrany je „➕ Do plánu“. Uloží počet kusů z pole hry (např. „500× Velká nákladní“) s cenou. Na Přehledu se ukáže spolu s budovami a výzkumy.
+
+## 1.0.0 – 2026-11-12
+- **Nastavení** (klik na odznak CG+): každou pomůcku jde vypnout, vlastní obchodní kurz, záloha a obnova dat do souboru.
+- **Nejlepší důl:** v Impériu tabulka dolů ze všech planet podle návratnosti.
+- **Seznam poznámek:** v Galaxii tlačítko „Moje poznámky“ s hledáním a mazáním.
+- **Plán staveb:** „➕ Do plánu“ v detailu, plán na Přehledu s cenou a odhadem, kdy na to budeš mít.
+- **Kopírovat cenu:** klik na mřížku ceny.
+- **Náklad v letu:** lišta flotil ukazuje suroviny, které se vracejí domů.
+- **Ochrana účtu je přísnější:** započítá i útoky, jejichž flotila se vrací, když jsi ještě neotevřel bojové zprávy. Upozorní, když jsou bojové zprávy staré nebo je nešlo přečíst. Vlastní útoky pozná podle přesného jména.
+- **Opravy:** odpočty planet se řídí i živými ikonkami hry; filtr „jen bez obrany“ schová zprávy s neznámou obranou; varování na stránce Flotila se ukáže hned i u předvyplněného cíle; odolnější načítání poškozených dat.
+
+## 0.9.0 – 2026-11-12
+- Seznam planet: odpočty jako v OGL. 🏗 stavba a 🚀 loděnice u každé planety, 🔬 výzkum v záhlaví seznamu (je společný pro účet).
+- Přesné konce bere z Přehledu planety. Když hra ukazuje, že něco běží, ale Přehled té planety jsi ještě neotevřel, je tam „?“.
+- Po konci odpočtu se ukáže zelené „hotovo“. „🏗 nic“ = stavba neběží.
+
+## 0.8.0 – 2026-11-12
+- Galaxie: klávesy WASD jako v OGL. A/D = předchozí/další systém, W/S = další/předchozí galaxie. Používá stejné funkce jako šipky hry.
+- Nápověda „?“ ukazuje i WASD.
+
+## 0.7.0 – 2026-11-12
+- Ochrana účtu (pravidlo č. 3): doplněk si pamatuje tvoje útoky z Oznámení → Boj a útoky na cestě z lišty flotil.
+- Flotila: při misi Útok červený rámeček, když má cíl 6 a víc útoků za 24 h (s časem, kdy je další útok v pořádku), a oranžový, když tento útok bude 6. a poslední.
+- Flotila: oranžový rámeček, když útok letí déle než 6 h.
+- Tabulka špionáže: nový sloupec „24 h“ (např. 11/6 červeně).
+- Jen upozorňuje, nic neblokuje a nic neodesílá.
+
+## 0.6.0 – 2026-11-12
+- Seznam planet vpravo: pod každou planetou kov · krystal · deuterium. Plný sklad červeně.
+- Data z Impéria (všechny planety) a z horní lišty (otevřená planeta). Mezi tím odhad podle produkce, sklad nepřeteče. Přepočet každou minutu.
+- Bublina: přesná čísla, velikost skladu, kdy bude plný a stáří dat.
+
+## 0.5.0 – 2026-11-12
+- Výzkum a Výzkum lodí: stejný detail jako u budov (cena úrovně, součet „od → do“ podle pole Úroveň, rozdíl, MSU, doba, hotovo v).
+- Ceny výzkumů změřené v Kalkulačce nákladů: ×2 za úroveň, Expediční technologie ×2,25.
+- Loděnice a Obrana: cena 1 kusu | × počet | rozdíl. Počet bere z pole hry i z tlačítka Max. Dole doba, max kusů, náklad (u lodí) a kdy budou suroviny.
+- Doba pod 1 minutu se ukazuje v sekundách.
+
+## 0.4.0 – 2026-11-12
+- Oznámení → Špionáž: tabulka jako v OGL nad seznamem hry. Kořist (suroviny × míra kořisti), trosky, flotila, obrana, počet velkých nákladních lodí.
+- Řazení od největší kořisti, nejlepší řádek zeleně, součet kořisti nahoře.
+- Filtry „jen bez obrany“ a „skrýt starší než 1 h“ si pamatuje prohlížeč.
+- Akce Kořist / Sim / Špeh jsou tlačítka a odkazy hry; klik na řádek otevře celou zprávu.
+
+## 0.3.0 – 2026-11-12
+- Horní lišta: zelený odznak „CG+ 0.3.0“ = doplněk běží. Klik otevře klávesové zkratky.
+- Čas serveru v českém tvaru „12. 11. 2026 19:09:22“. Bublina ukazuje i čas tvého počítače.
+
+## 0.2.0 – 2026-11-12
+- Budovy: detail ve stylu OGL. Mřížka cena další úrovně | součet „od → do“ | rozdíl proti zásobě, řádky kov / krystal / deuterium / MSU.
+- Součet „od → do“ se řídí polem Úroveň ve hře. Vzorec cen je změřený v Kalkulačce nákladů (shoda na jednotku).
+- Spodní řádek: doba stavby (u více úrovní odhad), energie, hotovo v (čas hry), kdy budou suroviny.
+- Zisk dolu nově s bonusy planety (+116 076 kovu/h místo 67 490), návratnost podle toho.
+
+## 0.1.0 – 2026-11-12
+- Impérium: nové řádky „Kov / Krystal / Deuterium plný za“ pro každou planetu.
+- Budovy: v detailu dolu zisk za hodinu (bez bonusů) a návratnost (kurz 3:2:1); u každé budovy co chybí a kdy to bude.
+- Galaxie: poznámka a štítek (farma / pozor / sledovat) u každého hráče, uloženo jen v prohlížeči.
+- Zkratky: B, V, L, O, F, P, G, I pro stránky, `?` nápověda. Q/E a šipky zůstávají hře.
+- Doplněk jen čte otevřenou stránku. Nic neodesílá, nestahuje ani neobnovuje (pravidlo hry č. 7).

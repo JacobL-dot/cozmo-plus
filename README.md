@@ -1,0 +1,76 @@
+# CozmoGame Plus
+
+Doplněk (userscript) do prohlížeče pro hru [CozmoGame](https://www.cozmogame.com). Pomůcky ve stylu OGLight, které jen **čtou otevřenou stránku**.
+
+## Pravidlo hry č. 7
+
+Hra zakazuje boty, automatické posílání flotil, stahování dat na pozadí a automatické obnovování stránek. CozmoGame Plus proto:
+
+- nic neodesílá na server hry a nic ze hry sám nestahuje,
+- sám na nic ve hře neklikne (tlačítka „Kořist“, „Sim“, „Špeh“ v tabulce špionáže jsou odkazy a tlačítka hry, klikáš ty),
+- stránku obnovuje jen tehdy, když to sám zapneš (⚙ → Hlídka útoků; výchozí vypnuté, jen se souhlasem podpory hry),
+- data ukládá jen v tvém prohlížeči (`localStorage`, klíče `cgplus:*`).
+
+Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) a s Discordem (jen když vložíš webhook).
+
+## Instalace (Opera, Chrome, Edge)
+
+1. Nainstaluj rozšíření **Tampermonkey**.
+2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
+3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.23.0**.
+
+## Aktualizace
+
+- Při každém načtení stránky se doplněk tiše podívá na GitHub. Když je nová verze, tečka u **CG+** zoranžoví a v horní liště je tlačítko **⬆ Nová verze**.
+- Klik na tlačítko (nebo ⚙ → Aktualizace → Nainstalovat) otevře instalaci v Tampermonkey.
+- Tampermonkey navíc sám kontroluje nové verze (výchozí jednou denně).
+
+## Co umí
+
+| Kde | Co |
+|---|---|
+| Horní lišta | Odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⟳ odpočet obnovení, ⚠ útok, ✈ přílet flotily, 🔊 zvuk, 💬 Discord, ⬆ nová verze (každé jde vypnout) |
+| Seznam planet vpravo | Lišta ⚙ ⟳ 🏗 ? (nastavení, aktualizace jedním klikem), kompaktní seznam (vejde se víc planet), kov · krystal · deuterium každé planety, odpočty 🏗 stavby a 🚀 loděnice, 🔬 výzkum v záhlaví |
+| Detail stavby | ➕ Do plánu, ▾ na více planet (cena podle úrovně každé planety) |
+| Seznam planet → 📋 | Plán planety: co chybí, odkud poslat (🚚 předvyplněný Transport), Poslat vše, 🏗 Postavit |
+| Impérium | Kdy budou sklady plné, nejlepší důl ze všech planet |
+| Budovy, Výzkum, Výzkum lodí | Detail jako OGL: cena, součet „od → do“, rozdíl, MSU, doba, hotovo v, zisk a návratnost dolu, ➕ Do plánu, klik = kopírovat cenu |
+| Loděnice, Obrana | Cena × počet, doba, max kusů, náklad, ➕ Do plánu |
+| Galaxie | Poznámky a štítky k hráčům, seznam všech poznámek, WASD |
+| Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
+| Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
+| Simulátor | Dole pod loďmi útočníka: 🧮 Spočítat + výběr lodi (i 🧩 nejefektivnější mix) a cíle (nejmenší ztráty / nejlevnější výhra / nejméně lodí); počítá z tvých výzkumů i palivo, simuluješ ty |
+| Flotila – odeslání | Odpočet další vlny: osa dopadů, tabulka vln, odstup −3 … +3 / ručně, tlačítko Odeslat šedá → oranžová → zelená „teď“, pípání (klikáš ty) |
+| Flotila – hlavička | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář) |
+| Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
+| Lišta flotil | Kolik surovin se vrací domů |
+| Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě |
+| Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
+
+## Odkud se berou data
+
+- **Suroviny planet:** Impérium (všechny planety) a horní lišta (otevřená planeta). Mezi tím odhad podle produkce.
+- **Odpočty:** Impérium → Fronty (všechny planety najednou) nebo Přehled planety. Dokud ani jedno neotevřeš, je tam „?“.
+- **Nejlepší důl:** Budovy každé planety.
+- **Lodě planet:** Impérium (všechny planety) a Flotila (otevřená planeta). **Nosnost lodí (všech typů):** Flotila.
+- **Letící vlny:** lišta flotil (lodě v bublině). Vlna vezme nejvýš tolik, kolik lodě unesou; zbytek jde dalším vlnám.
+- **Špionáž pro Flotilu:** Oznámení → Špionáž. **Úroveň piráta (t):** stránka Piráti. **Životnost pirátů:** Wiki → Piráti.
+- **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
+- **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).
+
+## Nastavení a záloha
+
+Klik na odznak **CG+**:
+- zapnout / vypnout každou pomůcku,
+- obchodní kurz (výchozí 3 : 2 : 1) pro MSU a návratnost,
+- **Zálohovat data** (stáhne soubor JSON) a **Obnovit ze zálohy**.
+
+## Pro vývoj
+
+```bash
+node test/calc.test.js
+node test/smoke.test.js
+```
+
+Historie změn: [CHANGELOG.md](CHANGELOG.md).

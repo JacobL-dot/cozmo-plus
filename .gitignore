@@ -1,0 +1,11 @@
+# Na GitHub jde jen doplněk, dokumentace a testy. Návrhy a pracovní soubor .user.json zůstávají jen na disku.
+*
+!.gitignore
+!cozmo-plus.user.js
+!cozmo-plus.meta.js
+!README.md
+!CHANGELOG.md
+!pripravit-github.js
+!test/
+!test/*.js
+!test/*.json
