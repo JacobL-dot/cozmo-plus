@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.23.0
+// @version      1.23.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -39,11 +39,16 @@
     if (h === 0) return 'PLNÝ';
     if (!isFinite(h)) return '—';
     if (h * 3600 < 60) return Math.ceil(h * 3600) + ' s';
+    if (h * 3600 < 600) { const s = Math.ceil(h * 3600); return Math.floor(s / 60) + ' m' + (s % 60 ? ' ' + (s % 60) + ' s' : ''); } // 72 s → „1 m 12 s“
     const m = Math.ceil(h * 60);
     if (m < 60) return m + ' m';
     if (m < 48 * 60) return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' m';
     return Math.floor(m / 1440) + ' d ' + Math.floor((m % 1440) / 60) + ' h';
   };
+
+  // „00:01:12“, „1d 02:03:04“ → sekundy; nic nenalezeno → 0.
+  // shortcut: jiný zápis dnů než „Nd“ hra zatím neukázala; když přibude, doplnit sem.
+  const hmsSec = (s) => { const m = /(?:(\d+)\s*d\s*)?(\d+):(\d{2}):(\d{2})/.exec(String(s || '')); return m ? (Number(m[1]) || 0) * 86400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4]) : 0; };
 
   // Obchodní kurz kov:krystal:deut. Výchozí 3:2:1, mění se v Nastavení (N6) přes setRatio.
   const RATIO = { metal: 3, crystal: 2, deuterium: 1 };
@@ -226,7 +231,8 @@
   // co neunese, zůstane na cíli dalším vlnám. Číslo v caps chybí / null = nosnost neznám → bez limitu.
   // shortcut: produkci cíle mezi vlnami nepočítá (další vlny vyjdou spíš menší); přidat, až bude produkce ve zprávě.
   // shortcut: palivo v nákladovém prostoru nepočítá; přidat, kdyby hra palivo odečítala z nosnosti.
-  const lootWaves = (res, rate, units, n, caps) => {
+  // extra = lodě navíc v % (Nastavení → Lodě navíc), přičte se k počtu lodí, ne ke kořisti.
+  const lootWaves = (res, rate, units, n, caps, extra = 0) => {
     const out = [];
     if (!(res > 0) || !(rate > 0 && rate <= 1)) return out;
     const cs = caps || [];
@@ -238,7 +244,7 @@
       const loot = cap === null ? want : Math.min(want, cap);
       left -= loot;
       const need = {};
-      for (const k of Object.keys(units || {})) need[k] = units[k] > 0 ? Math.ceil(loot / units[k]) : NaN;
+      for (const k of Object.keys(units || {})) need[k] = units[k] > 0 ? Math.ceil(loot * (1 + extra / 100) / units[k]) : NaN;
       out.push({ loot, need, sent, cap, over: want - loot });
     }
     return out;
@@ -572,18 +578,34 @@
   };
   // Doba letu (s) při 100 % podle vzdálenosti (jako cgDist) a rychlosti lodi. Konstanty změřené ve hře (Aurora,
   // 22. 11. 2026): recyklátor 18 785 → 1045: 525 s, 4315: 1063 s, 7355: 1388 s, 20000: 2287 s; Hvězda smrti 1 364 →
-  // 4315: 3940 s, 1045: 1940 s (odchylka ≤ 0,6 s). shortcut: jiná rychlost vesmíru → změřit znovu.
-  const flightSec = (dist, speed) => Math.round(2213.76 * Math.sqrt(dist / speed) + 2.55);
+  // 4315: 3940 s, 1045: 1940 s (odchylka ≤ 0,6 s).
+  // 1.23.1: vzorec jako OGame, přesně v Aurora (flotila ×5) i Atlas (×3, i při 50 %): (3500·√10 · 100/% · √(d/v) + 10) / k, nahoru.
+  const flightSec = (dist, speed, k = 5, pct = 100) => Math.ceil((3500 * Math.sqrt(10) * 100 / pct * Math.sqrt(dist / speed) + 10) / k);
+  // Rychlost flotily vesmíru (lobby 5. 12. 2026). Naučená hodnota ze stránky Flotila má přednost.
+  const FLEET_K = { aurora: 5, atlas: 3, draco: 6, polaris: 2, nexus: 4 };
+  // k z doby letu, kterou ukáže hra (vmin = nejpomalejší vybraná loď). Krátký let je nepřesný → 0.
+  const learnK = (dist, vmin, pct, t) => {
+    if (!(t > 300 && vmin > 0 && dist > 0 && pct > 0)) return 0;
+    const k = (3500 * Math.sqrt(10) * 100 / pct * Math.sqrt(dist / vmin) + 10) / t;
+    return k > 0.5 && k < 50 ? Math.round(k * 10) / 10 : 0;
+  };
   // Trosky a počet recyklátorů: trosky ze zprávy + flotila piráta × 65 % (Wiki → Piráti); u hráče jen trosky ze zprávy.
   // units.recycler = nosnost jednoho recyklátoru (ze stránky Flotila)
-  const debrisRec = (spy, units) => {
+  const debrisRec = (spy, units, extra = 0) => {
     const debris = spy ? (spy.deb > 0 ? spy.deb : 0) + (spy.pir && spy.fleet > 0 ? spy.fleet * 0.65 : 0) : 0;
     const cap = units && units.recycler > 0 ? units.recycler : 0;
-    return { debris, n: debris > 0 && cap ? Math.ceil(debris / cap) : 0 };
+    return { debris, n: debris > 0 && cap ? Math.ceil(debris * (1 + extra / 100) / cap) : 0 };
   };
   const cgDist = (a, b) => (a[0] !== b[0] ? 20000 * Math.abs(a[0] - b[0]) : a[1] !== b[1] ? 2700 + 95 * Math.abs(a[1] - b[1]) : a[2] !== b[2] ? 1000 + 5 * Math.abs(a[2] - b[2]) : 5);
-  const cgFuelBase = (fleet, dist, speed = 100) => Object.entries(fleet || {}).reduce((x, [t, n]) => x + (Number(n) || 0) * (CG_FUEL[t] || 0), 0) * dist / 35000 * (speed / 100 + 1) ** 2;
-  const cgFuel = (fleet, dist, f = CG_FUEL_F, speed = 100) => Math.round(cgFuelBase(fleet, dist, speed) * f);
+  // 1.23.1 (změna hry 1. 12. 2026): ve smíšené flotile letí rychlejší loď rychlostí nejpomalejší → faktor (% · √(vmin/v) + 1)².
+  // speeds = rychlosti lodí ze stránky Flotila; když některá chybí, počítá se každá loď svou rychlostí (jako dřív).
+  // Hra výsledek zaokrouhlí a přičte 1 (Atlas 5. 12. 2026: 11 flotil, všechny přesně).
+  const cgFuelBase = (fleet, dist, speed = 100, speeds) => {
+    const ts = Object.entries(fleet || {}).filter(([, n]) => Number(n) > 0);
+    const vmin = speeds && ts.length && ts.every(([t]) => speeds[t] > 0) ? Math.min(...ts.map(([t]) => speeds[t])) : 0;
+    return ts.reduce((x, [t, n]) => x + Number(n) * (CG_FUEL[t] || 0) * (speed / 100 * (vmin ? Math.sqrt(vmin / speeds[t]) : 1) + 1) ** 2, 0) * dist / 35000;
+  };
+  const cgFuel = (fleet, dist, f = CG_FUEL_F, speed = 100, speeds) => { const b = cgFuelBase(fleet, dist, speed, speeds); return b > 0 ? Math.round(b * f) + 1 : 0; };
 
   // Lodě, které počítáme jako bojové (návrhy flotily z nich).
   // Pathfinder od 1.17.1 (útok 832, rychlopalba na křižník a stíhačky; hráč 22. 11. 2026).
@@ -800,7 +822,7 @@
     return false;
   };
 
-  const calc = { metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -1290,11 +1312,12 @@
   };
   const SETTINGS = loadSettings();
   if (SETTINGS.ratio) setRatio(SETTINGS.ratio);
+  const SHIP_EXTRA = Math.min(100, Math.max(0, Math.round(Number(SETTINGS.extra) || 0))); // Nastavení → Lodě navíc (%)
   const isOn = (k) => !(SETTINGS.off && SETTINGS.off[k] === true);
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|simoffd?:|simsure:|atkp:)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|atkp:)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -1408,9 +1431,10 @@
     const noteText = el('span', '', '');
     note.append(noteText, cs('⟳ Obnovit stránku', '#e3b341', () => location.reload(), 'Načte stránku znovu, aby se změny projevily'));
     const off = { ...((SETTINGS.off && typeof SETTINGS.off === 'object') ? SETTINGS.off : {}) };
+    let extra = SHIP_EXTRA;
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium } }));
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra }));
         noteText.textContent = text || 'Změna je uložená. Projeví se po obnovení stránky.';
       } catch (e) { noteText.textContent = 'Nastavení se nepodařilo uložit.'; }
       note.hidden = false;
@@ -1478,6 +1502,23 @@
       rat.append(inp, i < 2 ? ' : ' : '');
       return inp;
     });
+
+    const ext = el('div', 'cgp-set-ratio');
+    ext.append(el('span', '', 'Lodě navíc k počtu nákladních lodí a recyklátorů'));
+    const eIn = el('input');
+    eIn.type = 'number';
+    eIn.min = '0';
+    eIn.max = '100';
+    eIn.step = '5';
+    eIn.value = String(extra);
+    eIn.setAttribute('aria-label', 'Lodě navíc v procentech');
+    eIn.addEventListener('change', () => {
+      const v = Number(eIn.value);
+      if (!(v >= 0 && v <= 100)) { eIn.value = String(extra); noteText.textContent = 'Lodě navíc: číslo 0 až 100.'; note.hidden = false; return; }
+      extra = Math.round(v);
+      save('Lodě navíc +' + extra + ' % jsou uložené. Projeví se po obnovení stránky.');
+    });
+    ext.append(eIn, ' %');
 
     const data = el('div', 'cgp-set-data');
     const file = el('input');
@@ -1613,7 +1654,7 @@
     ]));
 
     draw();
-    box.append(head, el('div', 'cgp-set-div'), pre, hud, exp, el('div', 'cgp-set-sec', 'Aktualizace'), updBox, el('div', 'cgp-set-sec', 'Hlídka útoků'), watchBox, el('div', 'cgp-set-sec', 'Kurz a data'), rat, data, note);
+    box.append(head, el('div', 'cgp-set-div'), pre, hud, exp, el('div', 'cgp-set-sec', 'Aktualizace'), updBox, el('div', 'cgp-set-sec', 'Hlídka útoků'), watchBox, el('div', 'cgp-set-sec', 'Kurz a data'), rat, ext, data, note);
     wrap.append(box);
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
     wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
@@ -1974,6 +2015,9 @@
     if (!hookDetail(getData, selectName, (u) => renderUnits(u, hostId))) return;
     document.getElementById('detail-build-quantity')?.addEventListener('input', safeRender);
     document.getElementById('detail-max-btn')?.addEventListener('click', () => setTimeout(safeRender, 0));
+    // čas „Celkem“ hra přepíše až po naší události input → překreslit i po jeho změně (jinak by ukázal starý čas)
+    const tot = document.getElementById('detail-total-time');
+    if (tot) new MutationObserver(safeRender).observe(tot, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
   }
 
   // 4090689 → „4,09M“ (stejné značky jako hra: K, M, B, T)
@@ -2067,7 +2111,10 @@
     const live = typeof window.getLiveResources === 'function' ? window.getLiveResources() : {};
     const grid = costGrid(['1', 'Cena 1 kusu'], ['× ' + fmt(qty), 'Cena ' + fmt(qty) + ' kusů (změň počet ve hře)'], u.cost, total, live, fmt(qty) + '× ' + (u.name || u.type));
     const { facts, fact } = factRow();
-    const secs = (u.build_time_seconds || 0) * qty;
+    // hra od 30. 11. 2026 staví levné jednotky pod 1 s rychleji → celkovou dobu ber ze hry („Celkem“), jinak počet × 1 kus
+    const tot = document.getElementById('detail-total-time');
+    const gameSecs = tot && !tot.classList.contains('hidden') ? hmsSec(tot.textContent) : 0;
+    const secs = gameSecs > 0 ? gameSecs : (u.build_time_seconds || 0) * qty;
     if (secs > 0) fact('⏳', fmtDur(secs / 3600), '', 'Doba stavby ' + fmt(qty) + ' kusů (bez fronty)');
     if (u.max_affordable >= 0) fact('🔢', 'max ' + fmt(u.max_affordable), 'cgp-mut', 'Kolik kusů zaplatíš teď (podle hry, při načtení stránky)');
     if (u.max) fact('🔒', 'limit ' + fmt(u.max), 'cgp-mut', 'Nejvyšší povolený počet');
@@ -3574,7 +3621,7 @@
       return box;
     }
     const sw = c ? sentWaves(c, units) : [];
-    const waves = lootWaves(r.res, r.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, 10, sw.map((w) => w.cap));
+    const waves = lootWaves(r.res, r.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, 10, sw.map((w) => w.cap), SHIP_EXTRA);
     if (!waves.length || !c) {
       box.append(el('span', 'cgp-soon', 'Ve zprávě chybí suroviny nebo míra kořisti.'));
       return box;
@@ -3603,7 +3650,7 @@
     });
     lab.append(sel);
     bar.append(lab, rec
-      ? el('span', 'cgp-mut', 'Máš: ' + CARGO_SHIPS.map((k) => CARGO_CS[k] + ' ' + fmt(rec.n[k])).join(' · ') + ' (' + ago(rec.t) + ')')
+      ? el('span', 'cgp-mut', 'Máš: ' + CARGO_SHIPS.map((k) => CARGO_CS[k] + ' ' + fmt(rec.n[k])).join(' · ') + ' (' + ago(rec.t) + ')' + (SHIP_EXTRA ? ' · počty lodí +' + SHIP_EXTRA + ' % navíc' : ''))
       : el('span', 'cgp-soon', 'Lodě této planety neznám: otevři Impérium nebo Flotilu.'));
 
     const miss = (td, need, k) => { if (rec && need > rec.n[k]) td.append(el('span', 'cgp-miss', 'chybí ' + fmt(need - rec.n[k]))); };
@@ -3864,13 +3911,14 @@
         const arrTxt = !isNaN(sNow) && day(arr) !== day(sNow) ? czDateTime(new Date(arr).toISOString().slice(0, 19).replace('T', ' ')) : hms(arr);
         me.append('★ Tvoje flotila dopadne ', el('b', '', arrTxt), ' → ', el('b', '', my + '. vlna'));
         if (spyOk && units.large_cargo > 0) {
-          const w = lootWaves(spy.res, spy.rate, { large_cargo: units.large_cargo }, my, before.map((x) => x.cap))[my - 1];
+          const w = lootWaves(spy.res, spy.rate, { large_cargo: units.large_cargo }, my, before.map((x) => x.cap), SHIP_EXTRA)[my - 1];
           me.append(', kořist ' + short(w.loot) + ' → potřebuješ ' + fmt(w.need.large_cargo) + ' VT.');
           const over = before.reduce((s, x, i) => s + (plan[i] ? plan[i].over : 0), 0);
           if (over >= 1) me.append(el('div', 'cgp-mut', 'Dřívější vlny neunesou ' + short(over) + ': to zůstane tobě (už je v čísle).'));
           const cap = typeof window.getCargoCapacity === 'function' ? Number(window.getCargoCapacity()) : NaN;
-          if (cap > 0 && cap < w.loot) me.append(el('div', 'cgp-miss', 'Vybrané lodě unesou ' + short(cap) + '. Chybí ' + fmt(Math.ceil((w.loot - cap) / units.large_cargo)) + ' VT.'));
-          else if (cap >= w.loot) me.append(el('div', 'cgp-ok', 'Náklad stačí (' + short(cap) + ').'));
+          const want = w.loot * (1 + SHIP_EXTRA / 100);
+          if (cap > 0 && cap < want) me.append(el('div', 'cgp-miss', 'Vybrané lodě unesou ' + short(cap) + '. Chybí ' + fmt(Math.ceil((want - cap) / units.large_cargo)) + ' VT.'));
+          else if (cap >= want) me.append(el('div', 'cgp-ok', 'Náklad stačí (' + short(cap) + ').'));
           const old = (arr - srvMs(spy.t)) / 60000;
           if (old > 30) me.append(el('div', 'cgp-soon', 'Špionáž bude při dopadu stará ' + fmtDur(old / 60) + '. Kořist se mohla změnit.'));
         } else if (!spyOk) {
@@ -3956,7 +4004,7 @@
       const wave = swc.length + 1;
       let need = {};
       if (spyOk && CARGO_SHIPS.every((k) => units[k] > 0)) {
-        const plan = lootWaves(spy.res, spy.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, wave, swc.map((w) => w.cap));
+        const plan = lootWaves(spy.res, spy.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, wave, swc.map((w) => w.cap), SHIP_EXTRA);
         const w = plan[wave - 1];
         need = w.need;
         sub.push('vlna ' + wave + ': kořist ' + short(w.loot));
@@ -3965,7 +4013,7 @@
       const pi = pirateInfo(c, spy);
       if (pi) sub.push('pirát ' + leftText(pi, sNow));
       // trosky: ty ze zprávy + odhad z flotily piráta × 65 % (Wiki → Piráti); u hráče jen trosky ze zprávy
-      const rec = spyOk ? debrisRec(spy, units).n : 0;
+      const rec = spyOk ? debrisRec(spy, units, SHIP_EXTRA).n : 0;
       info.append(el('div', 'cgp-mut sm', sub.join(' · ')));
       const btns = el('div', 'cgp-atk-bs');
       const stock = loadObj(SHIPS_KEY)[planet];
@@ -4196,6 +4244,21 @@
   // Výpočet boje i paliva běží jen v prohlížeči (cgBest, cgFuel); vyplnění je jako tlačítko hry „Z planety“.
   // Simulaci (dotaz na server) spouští vždy hráč tlačítkem hry; doplněk jen přečte výsledek, který hra vykreslí (pravidlo 7).
   const FUEL_KEY = 'cgplus:fuelf:' + UNI;
+  const SPEED_KEY = 'cgplus:speed:' + UNI;
+  const FLEETK_KEY = 'cgplus:fleetk:' + UNI;
+  const fleetK = () => Number(loadObj(FLEETK_KEY).k) || FLEET_K[UNI] || 5;
+  // Rychlosti lodí z bublin karet na stránce Flotila („Rychlost 16.150“); jinde poslední uložené.
+  const shipSpeeds = () => {
+    const out = {};
+    document.querySelectorAll('.fleet-ship-card[data-ship-type]').forEach((cd) => {
+      const tpl = document.createElement('template'); // inertní: nic se nespustí ani nenačte
+      tpl.innerHTML = cd.getAttribute('data-tooltip-rich') || '';
+      const v = parseNum((/Rychlost\s*([\d.\s]+)/.exec(tpl.content.textContent || '') || [])[1] || '');
+      if (v > 0) out[cd.dataset.shipType] = v;
+    });
+    if (Object.keys(out).length) saveObj(SPEED_KEY, { ...out, t: Date.now() });
+    return Object.keys(out).length ? out : loadObj(SPEED_KEY);
+  };
   function simButtons() {
     if (typeof window.loadFromPlanetForSlot !== 'function' || typeof window.renderResults !== 'function') return;
     const CAL_KEY = 'cgplus:simcal:' + UNI;
@@ -4241,7 +4304,8 @@
       const dist = distance();
       const fl = Number(loadObj(FUEL_KEY).f);
       const f = fl > 0.2 && fl < 1.5 ? fl : CG_FUEL_F; // hodnota i ze zálohy, mimo rozsah = výchozí
-      const fuelOf = (fleet) => (dist ? cgFuel(fleet, dist, f) : 0);
+      const speeds = loadObj(SPEED_KEY);
+      const fuelOf = (fleet) => (dist ? cgFuel(fleet, dist, f, 100, speeds) : 0);
       const mode = slot.querySelector('.cgp-sim-mode').value;
       const fuelMsu = (fleet) => msu({ deuterium: fuelOf(fleet) });
       const sure = slot.querySelector('.cgp-sim-sure').checked;
@@ -4386,9 +4450,15 @@
       const res = orig.apply(this, arguments);
       try {
         const sp = typeof window.getSelectedSpeed === 'function' ? window.getSelectedSpeed() : 100;
-        const base = cgFuelBase(window.getSelectedShips(), Number(data && data.distance) || 0, sp);
-        const f = (Number(data && data.fuel) || 0) / base;
+        const sel = window.getSelectedShips() || {};
+        const speeds = shipSpeeds();
+        const dist = Number(data && data.distance) || 0;
+        const base = cgFuelBase(sel, dist, sp, speeds);
+        const f = ((Number(data && data.fuel) || 0) - 1) / base; // hra přičítá 1
         if (base > 50 && f > 0.2 && f < 1.5) saveObj(FUEL_KEY, { f: Math.round(f * 1000) / 1000, t: Date.now() });
+        const vs = Object.keys(sel).filter((t) => sel[t] > 0).map((t) => speeds[t]);
+        const k = vs.length && vs.every((v) => v > 0) ? learnK(dist, Math.min(...vs), sp, Number(data && data.flight_time)) : 0;
+        if (k) saveObj(FLEETK_KEY, { k, t: Date.now() });
       } catch (e) { console.warn('[CozmoGame Plus]', e); }
       return res;
     };
@@ -4654,8 +4724,8 @@
       const groups = [...by.entries()].map(([to, waves]) => {
         const first = waves[0];
         const from = first.from;
-        const sec = c.recV ? flightSec(cgDist(xyz(from), xyz(to)), c.recV) : 1020;
-        const deb = debrisRec(spyDb[to], units);
+        const sec = c.recV ? flightSec(cgDist(xyz(from), xyz(to)), c.recV, fleetK()) : 1020;
+        const deb = debrisRec(spyDb[to], units, SHIP_EXTRA);
         const recsGo = rows.filter((f) => isRec(f) && !f.back && f.to === to);
         const recsBack = rows.filter((f) => isRec(f) && f.back && f.to === to && !goIds.has(f.id)); // už sbírají / vracejí se
         const hit = rows.some((f) => f.atk && f.back && f.to === to && !goIds.has(f.id)); // první vlna už dopadla
@@ -4930,8 +5000,8 @@
         bSub.textContent = 'Tento útok je další vlna; recyklátory pro něj znovu posílat nemusíš.';
         return;
       }
-      const sec = c.recV ? flightSec(cgDist(xyz(b.from), xyz(b.to)), c.recV) : 1020;
-      const deb = debrisRec(loadObj(SPYDB_KEY)[b.to], loadObj(UNITS_KEY));
+      const sec = c.recV ? flightSec(cgDist(xyz(b.from), xyz(b.to)), c.recV, fleetK()) : 1020;
+      const deb = debrisRec(loadObj(SPYDB_KEY)[b.to], loadObj(UNITS_KEY), SHIP_EXTRA);
       const sendAt = recPlan(b.at, t, sec, c.lead).sendAt;
       bTitle.textContent = '♻ Recyklátory pro tento útok';
       bBig.textContent = (deb.n ? fmt(deb.n) + ' ks' : 'počet ?') + ' · let ' + left(sec * 1000) + ' · poslat v ' + clock(sendAt);

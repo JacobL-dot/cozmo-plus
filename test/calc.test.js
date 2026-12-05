@@ -622,4 +622,43 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(verNewer('1.23.0', 'x'), false);
 }
 
+// PvE Atlas (1.23.1): čísla hry ve Flotile 5. 12. 2026, Atlas (flotila ×3), z 4:83:6
+{
+  const { flightSec, learnK, FLEET_K, cgFuel, hmsSec, fmtDur, lootWaves, debrisRec } = require('../cozmo-plus.user.js');
+  // doba letu: [vzdálenost, rychlost lodi, rychlost %, sekundy ve hře]
+  [[3365, 16150, 100, 1688], [13815, 16150, 100, 3416], [3365, 10800, 100, 2063], [13815, 10800, 100, 4176], [13815, 16150, 50, 6828]]
+    .forEach(([d, v, p, s]) => assert.strictEqual(flightSec(d, v, 3, p), s, d + '/' + v + '/' + p));
+  assert.strictEqual(FLEET_K.atlas, 3);
+  assert.strictEqual(FLEET_K.aurora, 5);
+  assert.strictEqual(learnK(3365, 16150, 100, 1688), 3);
+  assert.strictEqual(learnK(13815, 16150, 50, 6828), 3);
+  assert.strictEqual(learnK(4315, 18785, 100, 1063), 5, 'Aurora');
+  assert.strictEqual(learnK(3365, 160000000, 100, 21), 0, 'krátký let se neučí');
+  // palivo smíšené flotily: rychlejší loď letí rychlostí nejpomalejší; hra přičte 1. Atlas má F = 1.
+  const sp = { large_cargo: 16150, prospector: 10800, espionage_probe: 160000000 };
+  [[3365, { large_cargo: 1 }, 20], [3365, { prospector: 1 }, 193], [3365, { large_cargo: 1, prospector: 1 }, 209],
+    [3365, { large_cargo: 13, prospector: 1 }, 400], [3365, { large_cargo: 13, espionage_probe: 5 }, 251], [3365, { large_cargo: 1, espionage_probe: 5 }, 21],
+    [3365, { espionage_probe: 5 }, 3], [13815, { large_cargo: 1, prospector: 1 }, 856], [13815, { large_cargo: 13, prospector: 1 }, 1638],
+    [13815, { large_cargo: 13, espionage_probe: 5, prospector: 1 }, 1640]]
+    .forEach(([d, fl, s]) => assert.strictEqual(cgFuel(fl, d, 1, 100, sp), s, d + ' ' + JSON.stringify(fl)));
+  assert.strictEqual(cgFuel({ large_cargo: 13 }, 13815, 1, 50, sp), 578, 'rychlost 50 %');
+  assert.strictEqual(cgFuel({ large_cargo: 1, prospector: 1 }, 3365, 1), 213, 'bez rychlostí lodí jako dřív (každá svou rychlostí)');
+  assert.strictEqual(cgFuel({}, 3365, 1, 100, sp), 0, 'bez lodí bez paliva');
+  // čas „Celkem“ ze hry
+  assert.strictEqual(hmsSec('Celkem: 00:01:12'), 72);
+  assert.strictEqual(hmsSec('1d 02:03:04'), 93784);
+  assert.strictEqual(hmsSec(''), 0);
+  // krátké časy: minuty i sekundy do 10 minut
+  assert.strictEqual(fmtDur(72 / 3600), '1 m 12 s');
+  assert.strictEqual(fmtDur(120 / 3600), '2 m');
+  assert.strictEqual(fmtDur(599 / 3600), '9 m 59 s');
+  assert.strictEqual(fmtDur(600 / 3600), '10 m');
+  // lodě navíc: přičtou se k počtu lodí (kořist pirátské zprávy v Atlasu 185 163, hra radí 7 VT)
+  assert.strictEqual(lootWaves(185163, 1, { large_cargo: 30250 }, 1, [])[0].need.large_cargo, 7);
+  assert.strictEqual(lootWaves(185163, 1, { large_cargo: 30250 }, 1, [], 20)[0].need.large_cargo, 8);
+  assert.strictEqual(lootWaves(185163, 1, { large_cargo: 30250 }, 1, [], 20)[0].loot, 185163, 'kořist se nemění');
+  assert.strictEqual(debrisRec({ deb: 100000 }, { recycler: 20000 }).n, 5);
+  assert.strictEqual(debrisRec({ deb: 100000 }, { recycler: 20000 }, 10).n, 6);
+}
+
 console.log('OK – všechny testy výpočtů prošly');

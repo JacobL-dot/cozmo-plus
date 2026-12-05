@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.23.1 – 2026-12-05
+- **Doba letu podle vesmíru:** doplněk zná rychlost flotily každého vesmíru (Atlas ×3, Aurora ×5 …) a sám si ji ověří ze stránky Flotila. V Atlasu radil poslat recyklátory pozdě, protože počítal let o 40 % kratší.
+- **Palivo jako ve hře:** ve smíšené flotile letí rychlejší lodě pomaleji a spotřebují méně deuteria. Doplněk to teď počítá stejně jako hra, i s 1 deuteriem navíc.
+- **Doba stavby v Loděnici a Obraně:** celkovou dobu bere ze hry. Levné jednotky hra staví rychleji, než je počet × čas 1 kusu.
+- **Krátké časy přesně:** do 10 minut ukazuje minuty i sekundy, například „1 m 12 s“.
+- **Lodě navíc:** ⚙ Nastavení → Kurz a data → „Lodě navíc“. Zadáš třeba 10 % a doplněk přidá 10 % k počtu nákladních lodí a recyklátorů, které radí poslat.
+
 ## 1.23.0 – 2026-12-03
 - **Horní lišta:** uprostřed horní lišty jsou malé kapsle. ⟳ ukazuje, za kolik se stránka obnoví. Klik obnovení na této stránce pozastaví nebo spustí. ⚠ je červený odpočet do dopadu cizího útoku. ✈ je přílet nebo návrat tvé nejbližší flotily. 🔊 klikem zvuk ztlumíš nebo zapneš. 💬 Discord svítí, když je webhook nastavený.
 - **Každou kapsli můžeš vypnout:** ⚙ Nastavení → Horní lišta. Změna platí hned.
