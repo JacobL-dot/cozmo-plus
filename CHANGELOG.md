@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.27.0 – 2026-12-06
+- **🧭 Rádce růstu čte Impérium:** jedno otevření Impéria obnoví všechny planety najednou: úrovně budov, suroviny, produkci, sklady a stavební frontu. Planety už nemusíš proklikávat.
+- **Budovy stačí otevřít jednou:** z nich rádce zná ceny. Pro nové úrovně je přepočítá sám. Ve hře ověřeno na 20 planetách: ceny, produkce a energie sedí přesně.
+- **Výzkum z Impéria:** Impérium obnoví i úrovně všech výzkumů a celou frontu výzkumu. Stránku Výzkum stačí otevřít jednou, kvůli cenám a podmínkám. V Atlasu ověřeno: všech 35 výzkumů i fronta se 6 položkami sedí.
+- **Jasnější pokyn:** stará data = „Otevři Impérium“. „Otevři Budovy“ uvidíš jen u planety, kterou rádce ještě nezná.
+- **Oprava ceny u fronty:** když je v Budovách budova ve frontě, cena patří k úrovni za frontou. Rádce to teď bere v úvahu.
+
 ## 1.26.1 – 2026-12-06
 - **🧭 Rádce růstu, kapsle u vzhledu B:** kapsle teď mluví stejně jako panel Osa. Ukazuje „▶ 6 planet může stavět“, a když nemůže stavět žádná planeta, „⏳ Další stavba za 6 min“. „⛔ … stojí“ ukáže jen tehdy, když planeta nemá co stavět ani do 7 dní.
 

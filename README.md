@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.26.1**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.27.0**.
 
 ## Aktualizace
 
@@ -58,7 +58,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 - **Letící vlny:** lišta flotil (lodě v bublině). Vlna vezme nejvýš tolik, kolik lodě unesou; zbytek jde dalším vlnám.
 - **Špionáž pro Flotilu:** Oznámení → Špionáž. **Úroveň piráta (t):** stránka Piráti. **Životnost pirátů:** Wiki → Piráti.
 - **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
-- **Rádce růstu:** Budovy každé planety, Impérium (energie), Výzkum, Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“.
+- **Rádce růstu:** Budovy každé planety (stačí jednou, kvůli cenám), Impérium (úrovně, suroviny, produkce, sklady, fronta a energie všech planet najednou, úrovně a fronta výzkumu), Výzkum (stačí jednou), Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“, stará data = „Otevři Impérium“.
 - **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).
 
 ## Nastavení a záloha
