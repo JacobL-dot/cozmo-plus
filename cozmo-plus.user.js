@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.24.0
+// @version      1.25.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -248,6 +248,25 @@
       out.push({ loot, need, sent, cap, over: want - loot });
     }
     return out;
+  };
+
+  // Zpráva o špionáži nese počet lodí od hry (n = ceil(kořist / nosnost)). Když uložená nosnost (ze Flotily) dá jiné počty,
+  // je stará (např. po Hyperprostorové technologii). Vrátí opravu { typ: nosnost } = nejmenší nosnost, která sedí na všechny zprávy;
+  // {} = uložená sedí nebo z rozporných zpráv nejde poznat jedna nosnost.
+  // Bez uložené nosnosti nic nehádá (nosnost dá jen Flotila) a nosnost jen zvyšuje (výzkum ji zvedá, nikdy nesnižuje).
+  // Hra počítá lodě z celé kořisti (n = ceil(floor(kořist) / nosnost)), desetinná část kořisti se nepočítá.
+  const spyUnits = (units, list) => {
+    const fix = {};
+    for (const k of ['large_cargo', 'small_cargo', 'pathfinder']) {
+      if (!(units && units[k] > 0)) continue;
+      const ok = (list || []).filter((s) => s && s.loot >= 1 && s.n && Number.isInteger(s.n[k]) && s.n[k] > 0);
+      const F = (s) => Math.floor(s.loot);
+      if (!ok.length || ok.every((s) => Math.ceil(F(s) / units[k]) === s.n[k])) continue;
+      const lo = Math.ceil(Math.max(...ok.map((s) => F(s) / s.n[k])));
+      const hi = Math.min(...ok.map((s) => (s.n[k] > 1 ? F(s) / (s.n[k] - 1) : Infinity)));
+      if (lo < hi && lo > units[k]) fix[k] = lo;
+    }
+    return fix;
   };
 
   // Nosnost flotily = počet × nosnost 1 lodi (čísla z karet stránky Flotila, s výzkumy). Neznámý typ lodi → null.
@@ -824,7 +843,610 @@
     return false;
   };
 
-  const calc = { hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  // Rádce růstu: vypnutý, dokud není výslovně on === true; vzhled jen 'A' nebo 'B'
+  const radceCfg = (s) => {
+    const r = s && typeof s === 'object' && s.radce && typeof s.radce === 'object' && !Array.isArray(s.radce) ? s.radce : {};
+    return { on: r.on === true, view: r.view === 'B' ? 'B' : 'A' };
+  };
+
+  // Rádce růstu: vzorce úrovní (základ bez bonusu), hodnoty ověřeny proti hře
+  const RADCE_K = { metal_mine: [30, 10], crystal_mine: [20, 10], deuterium_synthesizer: [10, 20] }; // [produkce, spotřeba energie]
+  const radceProd = (type, L) => (RADCE_K[type] ? RADCE_K[type][0] : 0) * L * Math.pow(1.1, L);
+  // hra spotřebu zaokrouhluje nahoru (2059,49 -> 2060; 1345,4999 -> 1346)
+  const radceEnergy = (type, L) => Math.ceil((RADCE_K[type] ? RADCE_K[type][1] : 0) * L * Math.pow(1.1, L) - 1e-9);
+  const radceSolar = (L, energyTech = 0) => 20 * L * Math.pow(1.1, L) * (1 + 0.02 * energyTech);
+  const radceCap = (L) => 160000 * Math.pow(2, L);
+  // Záznam planety z uložiště -> Planet; vadný vstup = null, chybějící části = prázdné / 0
+  const radcePlanet = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (!raw.lv || typeof raw.lv !== 'object' || Array.isArray(raw.lv)) return null;
+    const n = (x) => { const v = Number(x); return Number.isFinite(v) ? v : 0; };
+    const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+    const RES = ['metal', 'crystal', 'deuterium'];
+    const MINE = { metal: 'metal_mine', crystal: 'crystal_mine', deuterium: 'deuterium_synthesizer' };
+    const lv = {}; for (const k of Object.keys(raw.lv)) lv[k] = n(raw.lv[k]);
+    const rows = {};
+    for (const [k, r0] of Object.entries(obj(raw.rows))) {
+      const r = obj(r0), c = obj(r.cost);
+      // L = úroveň, ke které patří cena a doba řádku (shortcut: u rozestavěné budovy hra možná ukazuje až další úroveň; ověřit ve hře)
+      rows[k] = { cost: { metal: n(c.metal), crystal: n(c.crystal), deuterium: n(c.deuterium) }, sec: n(r.sec), prod: n(r.prod), next: n(r.next), en: n(r.en), nextEn: n(r.nextEn), L: (lv[k] || 0) + 1 };
+    }
+    const fill = obj(raw.fill), stock = obj(raw.stock);
+    // bonus = celkový násobek vzorce (rychlost vesmíru ×40 na MainVersum, bonus planety); bonusOk = změřený, jinak 1 a simulace doplní medián
+    const out = { id: raw.id, name: raw.pn, t: n(raw.t), lv, bonus: {}, bonusOk: {}, stock: {}, rate: {}, cap: {}, energy: n(raw.energy), busyUntil: n(raw.busy), rows,
+      busyType: typeof raw.busyType === 'string' ? raw.busyType : '', names: obj(raw.names) };
+    for (const res of RES) {
+      const f = obj(fill[res]), t = MINE[res], base = radceProd(t, lv[t] || 0), prod = rows[t] ? rows[t].prod : 0; // prod ze hry patří k dokončené úrovni lv
+      out.rate[res] = n(f.rate); out.cap[res] = n(f.cap); out.stock[res] = n(stock[res]);
+      out.bonus[res] = base > 0 ? (out.rate[res] > 0 ? out.rate[res] / base : prod > 0 ? prod / base : 1) : 1;
+      out.bonusOk[res] = base > 0 && (out.rate[res] > 0 || prod > 0);
+    }
+    return out;
+  };
+
+  // Akademie: „Body dovedností: 10 / 22“ = volné / celkem (ověřeno ve hře 6. 12. 2026)
+  const parseAcademy = (text) => {
+    const m = /Body dovedností:\s*(\d+)\s*\/\s*(\d+)/.exec(String(text == null ? '' : text));
+    return m ? { free: Number(m[1]), total: Number(m[2]) } : null;
+  };
+  // Energie planety z hlavičky sloupce Impéria: „Energie: 970“ (záporná může mít znaménko minus). Bez čísla NaN.
+  const parseEnergy = (text) => {
+    const m = /Energie:\s*([-−]?\s*\d[\d\s.]*)/.exec(String(text == null ? '' : text));
+    return m ? parseNum(m[1].replace('−', '-')) : NaN;
+  };
+  // Úroveň velitele: text karet misí s ikonami nahrazenými značkami ([metal], [bi-lock-fill] …) -> vyzvednutelná mise + další mise.
+  // shortcut: jméno rozjeté mise (bez stavové ikony) = první dvě slova; hranice misí hledáme podle čísla n+1 za mezerou a s velkým písmenem,
+  // kdyby hra změnila rozvržení karet, upravit regulární výrazy.
+  const parseMissions = (text) => {
+    const out = { claim: null, next: [] };
+    const s = String(text == null ? '' : text).replace(/\s+/g, ' ');
+    const U = 'A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ';
+    const first = new RegExp('\\[bi-(?:check-lg|lock-fill)\\] (\\d{1,3}) (?=[' + U + '])').exec(s);
+    if (!first) return out;
+    const starts = [{ n: Number(first[1]), at: first.index + first[0].length - String(first[1]).length - 1 }];
+    for (;;) {
+      const last = starts[starts.length - 1], n = last.n + 1;
+      const re = new RegExp('(?<!úroveň) (' + n + ') (?=[' + U + '])', 'g');
+      re.lastIndex = last.at + 1;
+      const m = re.exec(s);
+      if (!m) break;
+      starts.push({ n, at: m.index + 1 });
+    }
+    const amount = (num, unit) => Number(num.replace(',', '.')) * (unit === 'M' ? 1e6 : unit === 'K' ? 1e3 : 1);
+    const resOf = (str) => {
+      const r = { metal: 0, crystal: 0, deuterium: 0 };
+      for (const m of str.matchAll(/\[(metal|crystal|deuterium|undefined)\] \+([\d.,]+)([KM]?)/g)) if (m[1] !== 'undefined') r[m[1]] += amount(m[2], m[3]);
+      return r;
+    };
+    starts.forEach((st, i) => {
+      const block = s.slice(st.at, i + 1 < starts.length ? starts[i + 1].at : s.length).replace(/ ?\[bi-(?:lock-fill|check-lg)\] ?$/, '').trim();
+      if (/\[bi-check-circle-fill\] Dokončeno/.test(block)) return;
+      const head = /^\d+ (.*?) \[bi-(?:lock-fill|check-circle-fill)\]/.exec(block);
+      const name = head ? head[1] : block.replace(/^\d+ /, '').split(' ').slice(0, 2).join(' ');
+      const mort = block.indexOf('[bi-mortarboard]');
+      const cond = (mort < 0 ? block : block.slice(0, mort)).replace(/^\d+ .*?Uzamčeno /, '');
+      const after = mort < 0 ? '' : block.slice(mort).replace(/^\[bi-mortarboard\] [^[]*?Akademie ?/, '');
+      const text2 = after.replace(/ ?\[bi-gift-fill\].*$/, '').trim();
+      // alternativy odměny dělí NEBO; bere se ta s největším MSU, při shodě první
+      let reward = { metal: 0, crystal: 0, deuterium: 0 };
+      text2.split(/ NEBO ?/).forEach((alt, k) => { const r = resOf(alt); if (k === 0 || msu(r) > msu(reward)) reward = r; });
+      if (/\[bi-gift-fill\] Získat odměnu/.test(block)) { if (!out.claim) out.claim = { n: st.n, name, text: text2 }; return; }
+      const need = {};
+      const pl = /Vlastnit (\d+) planet/.exec(cond), pts = /Dosáhnout ([\d.,]+)\s*([KM]?) celkových bodů/.exec(cond);
+      if (pl) need.planets = Number(pl[1]);
+      if (pts) need.points = amount(pts[1], pts[2]);
+      const levels = {};
+      for (const m of cond.matchAll(/([^[\]]*?) úroveň (\d+)/g)) levels[m[1].trim().replace(/^.* A(?=[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ])/, '').replace(/^A(?=[A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ])/, '')] = Number(m[2]);
+      if (Object.keys(levels).length) need.levels = levels;
+      out.next.push({ n: st.n, name, need, reward, text: text2 });
+    });
+    return out;
+  };
+
+  // Rádce růstu: kandidátní akce planety a jejich hodnota (zisk MSU/h, návratnost h, body). Čistá funkce.
+  // acc = { research, planets, maxPlanets, mission, academy, all?: Planet[] (výchozí [planet]), now?: ms (výchozí 0 = neznámý) }.
+  // Výzkum, kolonie, mise a Akademie patří účtu: dává je jen domovská planeta (nejvyšší Výzkumná laboratoř z all).
+  // chain = další úrovně, které akce postaví (elektrárna v balíku, podmínky Optimalizace), ať je simulace může zapsat.
+  const RADCE_IRO = [0, 1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 66, 78, 91, 105, 120, 136]; // % produkce podle úrovně
+  const RADCE_NAME = { metal_mine: 'Důl na kov', crystal_mine: 'Důl na krystal', deuterium_synthesizer: 'Syntetizér deuteria', solar_plant: 'Elektrárna', metal_storage: 'Sklad kovu', crystal_storage: 'Sklad krystalu', deuterium_tank: 'Nádrž deuteria', research_lab: 'Laboratoř', energy_technology: 'Energetická technologie', interplanetary_resource_optimization: 'Optimalizace surovin', astrophysics: 'Astrofyzika' };
+  const radceActions = (planet, acc) => {
+    if (!planet) return [];
+    acc = acc || {};
+    const R = acc.research || {}, all = Array.isArray(acc.all) && acc.all.length ? acc.all : [planet], pid = planet.id;
+    const lvOf = (t) => (R[t] ? Number(R[t].level) || 0 : 0), et = lvOf('energy_technology');
+    const add = (a, b) => ({ metal: a.metal + b.metal, crystal: a.crystal + b.crystal, deuterium: a.deuterium + b.deuterium });
+    const zero = () => ({ metal: 0, crystal: 0, deuterium: 0 });
+    // cena a doba úrovně L přepočtené z řádku hry pro úroveň ref.L (sleva a rychlost planety se přenesou)
+    // shortcut: bez řádku cena ze vzorce a doba 0; až bude vzorec doby (roboti, nanity, rychlost vesmíru), doplnit
+    const price = (t, L, ref) => {
+      const c = levelCost(t, L);
+      if (!c) return null;
+      if (!ref || !(ref.L >= 1) || !ref.cost || !(msu(ref.cost) > 0)) return { cost: c, sec: 0 };
+      const c0 = levelCost(t, ref.L), cost = {};
+      for (const r of RES) cost[r] = c0[r] > 0 ? Math.round(c[r] * (Number(ref.cost[r]) || 0) / c0[r]) : c[r];
+      return { cost, sec: (Number(ref.sec) || 0) * Math.pow((COST[t] || SHIP_RESEARCH)[3], L - ref.L) }; // stejný zdroj jako levelCost
+    };
+    // refL = úroveň, ke které patří cena a doba záznamu (simulace mění level, refL ne); starý záznam bez refL = level + 1
+    const rref = (t) => (R[t] ? { L: Number(R[t].refL) || lvOf(t) + 1, cost: R[t].cost, sec: R[t].sec } : null);
+    const mine = (p, t) => {
+      const res = MINE_RES[t], L = (p.lv[t] || 0) + 1;
+      return { L, pr: price(t, L, p.rows[t]), gain: msu({ [res]: (radceProd(t, L) - radceProd(t, L - 1)) * p.bonus[res] }), dEn: radceEnergy(t, L) - radceEnergy(t, L - 1) };
+    };
+    const out = [];
+    const act = (kind, type, L, cost, gain, sec, why, free) => {
+      const a = { kind, type, L, pid, cost, gain, roiH: free ? 0 : gain > 0 ? msu(cost) / gain : Infinity, pts: (cost.metal + cost.crystal + cost.deuterium) / 1000, sec, why };
+      out.push(a);
+      return a;
+    };
+
+    // budova, kterou stránka Budov planety nemá (měsíc nemá doly ani sklady), se neradí; prázdné rows = nová kolonie / neznámo
+    const hasRow = (t) => !Object.keys(planet.rows || {}).length || !!planet.rows[t];
+    // doly; když nestačí energie, balík s elektrárnou (cena i doba součtem)
+    for (const t of Object.keys(MINE_RES)) {
+      if (!hasRow(t)) continue;
+      const m = mine(planet, t);
+      if (!m.pr) continue;
+      let cost = m.pr.cost, sec = m.pr.sec, why = RADCE_NAME[t] + ' ' + m.L;
+      const deficit = m.dEn - planet.energy, s0 = planet.lv.solar_plant || 0;
+      let s = s0;
+      if (deficit > 0) {
+        while (radceSolar(s, et) - radceSolar(s0, et) < deficit && s < s0 + 30) s++;
+        for (let k = s0 + 1; k <= s; k++) { const q = price('solar_plant', k, planet.rows.solar_plant); cost = add(cost, q.cost); sec += q.sec; }
+        why += ' + elektrárna ' + s;
+      }
+      const a = act('b', t, m.L, cost, m.gain, sec, why);
+      if (s > s0) a.chain = [{ type: 'solar_plant', L: s }];
+    }
+
+    // sklad: přeteče dřív, než planeta dostaví, co staví (aspoň hodina = krok simulace)
+    const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
+    const now = Number(acc.now) || 0;
+    const hrs = Math.max(1, now && planet.busyUntil > now ? (planet.busyUntil - now) / 3.6e6 : 0);
+    for (const res of RES) {
+      if (!(planet.cap[res] > 0) || planet.stock[res] + planet.rate[res] * hrs <= planet.cap[res] || !hasRow(STORE[res])) continue;
+      const t = STORE[res], L = (planet.lv[t] || 0) + 1, q = price(t, L, planet.rows[t]);
+      act('b', t, L, q.cost, 0, q.sec, RADCE_NAME[t] + ' ' + L + ': sklad se plní', true);
+    }
+
+    const lab = (p) => p.lv.research_lab || 0;
+    const home = all.reduce((h, p) => (lab(p) > lab(h) ? p : h), all[0]);
+    if (home.id !== pid) return out;
+
+    // Energetická technologie: +2 % elektráren. Energie má cenu jen tam, kde na ni čeká důl.
+    // shortcut: jednotka energie = zisk čekajícího dolu / jeho spotřeba (nejlepší důl planety); hrubý odhad
+    if (R.energy_technology) {
+      const L = et + 1, q = price('energy_technology', L, rref('energy_technology'));
+      let gain = 0;
+      for (const p of all) {
+        const s = p.lv.solar_plant || 0, dE = radceSolar(s, L) - radceSolar(s, et);
+        let best = 0;
+        for (const t of Object.keys(MINE_RES)) { const m = mine(p, t); if (p.energy - m.dEn < 0 && m.dEn > 0) best = Math.max(best, m.gain * Math.min(1, dE / m.dEn)); }
+        gain += best;
+      }
+      act('r', 'energy_technology', L, q.cost, gain, q.sec, RADCE_NAME.energy_technology + ' ' + L + ': +2 % energie');
+    }
+
+    // Meziplanetární optimalizace surovin: celý řetěz podmínek jako jedna akce, zisk = přírůstek % z příjmu všech planet (odhad)
+    const iro = R.interplanetary_resource_optimization;
+    if (iro && lvOf('interplanetary_resource_optimization') + 1 < RADCE_IRO.length) {
+      const t0 = 'interplanetary_resource_optimization', L = lvOf(t0) + 1, q = price(t0, L, rref(t0));
+      const req = iro.req && typeof iro.req === 'object' && Object.keys(iro.req).length ? iro.req : { lab_level: 10, energy_technology: 8 };
+      let cost = q.cost, sec = q.sec, ok = true;
+      const chain = [];
+      for (const [k, v] of Object.entries(req)) {
+        const t = k === 'lab_level' ? 'research_lab' : k, to = Number(v);
+        const from = t === 'research_lab' ? lab(planet) : lvOf(t), ref = t === 'research_lab' ? planet.rows.research_lab : rref(t);
+        if (!(to - from <= 30)) { ok = false; break; } // nesmysl z úložiště (1e7, text): řetěz se neradí, smyčka nezamrzne
+        for (let x = from + 1; x <= to; x++) {
+          const c = price(t, x, ref);
+          if (!c) { ok = false; break; }
+          cost = add(cost, c.cost); sec += c.sec;
+        }
+        if (to > from) chain.push({ type: t, L: to });
+      }
+      if (ok) {
+        const pct = RADCE_IRO[L] - RADCE_IRO[L - 1];
+        const gain = all.reduce((s, p) => s + msu(p.rate), 0) * pct / 100;
+        const why = RADCE_NAME[t0] + ' ' + L + (chain.length ? ' (+ ' + chain.map((c) => (RADCE_NAME[c.type] || c.type) + ' ' + c.L).join(', ') + ')' : '') + ': +' + pct + ' % produkce (odhad)';
+        act('r', t0, L, cost, gain, sec, why).chain = chain;
+      }
+    }
+
+    // Astrofyzika -> nová planeta; hodnota = příjem nejmenší planety
+    if (R.astrophysics && (Number(acc.planets) || all.length) < (acc.maxPlanets > 0 ? acc.maxPlanets : Infinity)) {
+      const L = lvOf('astrophysics') + 1, q = price('astrophysics', L, rref('astrophysics'));
+      act('col', 'astrophysics', L, q.cost, Math.min(...all.map((p) => msu(p.rate))), q.sec, RADCE_NAME.astrophysics + ' ' + L + ' → nová planeta');
+    }
+
+    // nevyzvednutá odměna mise: zdarma; „+1 <budova/výzkum>“ zruší rozběhnutou stavbu stejné budovy nebo výzkum
+    const cl = acc.mission && acc.mission.claim;
+    if (cl) {
+      const strip = (s) => String(s == null ? '' : s).replace(/\u00AD/g, '');
+      const text = strip(cl.text);
+      const names = Object.entries(planet.names || {}).concat(Object.entries(R).map(([t, r]) => [t, r && r.name]));
+      const hit = names.find(([t, nm]) => nm && text.includes('+1 ' + strip(nm)) && (t === planet.busyType || (R[t] && R[t].busy > 0)));
+      const a = act('claim', '', 0, zero(), 0, 0, 'Vyzvedni odměnu mise ' + cl.n, true);
+      if (hit) a.warn = 'Odměna +1 ' + strip(hit[1]) + (R[hit[0]] ? ' zruší rozběhnutý výzkum' : ' zruší rozběhnutou stavbu') + '. Vyzvedni ji až po dokončení.';
+    }
+
+    const free = acc.academy ? Number(acc.academy.free) || 0 : 0;
+    if (free > 0) act('acad', '', 0, zero(), 0, 0, 'Rozděl ' + free + ' bodů Akademie', true);
+    return out;
+  };
+
+  // Rádce růstu: plán po hodinách (výchozí 7 dní). Čistá funkce, vstup nemění.
+  // state = { now, planets: Planet[], acc, cargo: [{ pid, at, res }], loot: průměr za den, points }. Domov = nejvyšší Výzkumná laboratoř:
+  // platí výzkum, dostává kořist ze Statistik a odměny misí. Cena a body při startu akce, úroveň až po dokončení.
+  // kandidáti na stavbu / výzkum / kolonii bez rizikových, seřazení podle návratnosti (sdílí simulace i „Teď“)
+  const radceRank = (list) => list.filter((a) => (a.kind === 'b' || a.kind === 'r' || a.kind === 'col') && !a.warn && Number.isFinite(a.roiH))
+    .sort((a, b) => a.roiH - b.roiH || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
+  const RADCE_FLIGHT = 2 * 3.6e6; // let kolonizační lodi (odhad)
+  // shortcut: základní příjem nové kolonie z OGame v jednotkách radceProd (× násobek planety); změřit ve hře
+  const RADCE_BASE = { metal: 30, crystal: 15, deuterium: 0 };
+  const radceSim = (state, opt) => {
+    const st = state || {}, acc0 = st.acc || {}, now = Number(st.now) || 0;
+    const H = 3.6e6 * ((opt && opt.stepH) || 1), ticks = Math.round(((opt && opt.hours) || 168) * 3.6e6 / H), perDay = Math.round(24 * 3.6e6 / H);
+    const planets = (Array.isArray(st.planets) ? st.planets : []).filter(Boolean).map((p) => JSON.parse(JSON.stringify(p)));
+    if (!planets.length) return { steps: [], curve: [] };
+    const R = JSON.parse(JSON.stringify(acc0.research || {}));
+    for (const r of Object.values(R)) if (r && typeof r === 'object') r.refL = Number(r.refL) || (Number(r.level) || 0) + 1; // kotva ceny se nehýbe
+    const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
+    const STORE_RES = { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' };
+    for (const p of planets) for (const x of RES) if (!(p.cap[x] > 0)) p.cap[x] = radceCap(p.lv[STORE[x]] || 0);
+    // planeta bez změřeného násobku (nová kolonie, chybějící data): medián ostatních planet, jinak 1
+    const MUL = {};
+    for (const x of RES) {
+      const v = planets.filter((p) => p.bonusOk && p.bonusOk[x]).map((p) => p.bonus[x]).sort((a, b) => a - b);
+      MUL[x] = v.length ? (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2 : 1;
+    }
+    const fixMul = (p) => { for (const x of RES) if (!(p.bonusOk && p.bonusOk[x])) p.bonus[x] = MUL[x]; };
+    planets.forEach(fixMul);
+    const lvR = (t) => (R[t] ? Number(R[t].level) || 0 : 0);
+    const homeOf = () => planets.reduce((h, p) => ((p.lv.research_lab || 0) > (h.lv.research_lab || 0) ? p : h), planets[0]);
+    // strop skladu brzdí jen těžbu (cap = true); náklad, kořist a odměny smějí sklad přeplnit
+    const add = (p, c, f, cap) => { for (const x of RES) { const v = (Number(c && c[x]) || 0) * f; if (v) p.stock[x] = cap ? Math.max(p.stock[x], Math.min(p.cap[x], p.stock[x] + v)) : p.stock[x] + v; } };
+
+    // dokončená úroveň: příjem, energie a sklad planety; výzkum mění všechny planety
+    const lvUp = (p, t, L) => {
+      const old = p.lv[t] || 0;
+      if (!(L > old)) return;
+      p.lv[t] = L;
+      const res = MINE_RES[t];
+      if (res) { p.rate[res] += (radceProd(t, L) - radceProd(t, old)) * p.bonus[res]; p.energy -= radceEnergy(t, L) - radceEnergy(t, old); }
+      else if (t === 'solar_plant') p.energy += radceSolar(L, lvR('energy_technology')) - radceSolar(old, lvR('energy_technology'));
+      else if (STORE_RES[t]) p.cap[STORE_RES[t]] *= Math.pow(2, L - old);
+    };
+    const resUp = (t, L) => {
+      const old = lvR(t);
+      if (!(L > old)) return;
+      R[t].level = L;
+      if (t === 'energy_technology') for (const p of planets) { const s = p.lv.solar_plant || 0; p.energy += radceSolar(s, L) - radceSolar(s, old); }
+      if (t === 'interplanetary_resource_optimization') {
+        const f = (100 + (RADCE_IRO[L] || 0)) / (100 + (RADCE_IRO[old] || 0));
+        for (const p of planets) for (const x of RES) p.rate[x] *= f;
+      }
+    };
+    const up = (p, t, L) => (R[t] ? resUp(t, L) : lvUp(p, t, L));
+
+    // rozběhnuté stavby a výzkum: úroveň +1 v čase konce
+    let jobs = [], rEnd = 0;
+    for (const p of planets) if (p.busyUntil > now && p.busyType) { const t = p.busyType; jobs.push({ end: p.busyUntil, run: () => lvUp(p, t, (p.lv[t] || 0) + 1) }); }
+    for (const [t, r] of Object.entries(R)) if (r && Number(r.busy) > now) { rEnd = Math.max(rEnd, Number(r.busy)); jobs.push({ end: Number(r.busy), run: () => resUp(t, lvR(t) + 1) }); }
+
+    // doba bez řádku hry: k = doba · (1 + roboti) · 2^nanity / (kov + krystal), medián ze známých řádků všech planet
+    const fac = (p) => (1 + (p.lv.robotics_factory || 0)) * Math.pow(2, p.lv.nanite_factory || 0);
+    const ks = [];
+    for (const p of planets) for (const r of Object.values(p.rows || {})) { const mc = r.cost.metal + r.cost.crystal; if (r.sec > 0 && mc > 0) ks.push(r.sec * fac(p) / mc); }
+    ks.sort((a, b) => a - b);
+    const kSec = ks.length ? (ks[(ks.length - 1) >> 1] + ks[ks.length >> 1]) / 2 : 0;
+    const secOf = (a, p) => (a.sec > 0 ? a.sec : a.kind === 'b' && kSec ? kSec * (a.cost.metal + a.cost.crystal) / fac(p) : 3600);
+
+    const cargo = (Array.isArray(st.cargo) ? st.cargo : []).filter((c) => c && Number.isFinite(Number(c.at))).slice().sort((a, b) => a.at - b.at);
+    const lastAt = cargo.length ? Number(cargo[cargo.length - 1].at) : -Infinity;
+    const loot = st.loot || {};
+    let pts = Number(st.points) || 0, ci = 0, pend = 0, colN = 0;
+    // planety účtu bez záznamu (acc.planets = všechny): drží slot kolonie i podmínku misí, i když je simulace nezná
+    const unrec = Math.max(0, (Number(acc0.planets) || 0) - planets.length);
+
+    // mise: jména úrovní z podmínek -> typ; co nejde ověřit, se nesimuluje
+    const strip = (s) => String(s == null ? '' : s).replace(/\u00AD/g, '').trim();
+    const byName = {};
+    for (const p of planets) for (const [t, nm] of Object.entries(p.names || {})) if (nm) byName[strip(nm)] = t;
+    for (const [t, r] of Object.entries(R)) if (r && r.name) byName[strip(r.name)] = t;
+    const lvMax = (t) => (R[t] ? lvR(t) : Math.max(0, ...planets.map((p) => p.lv[t] || 0)));
+    const missions = [];
+    for (const m of (acc0.mission && Array.isArray(acc0.mission.next) ? acc0.mission.next : [])) {
+      const need = (m && m.need) || {}, lv = Object.entries(need.levels || {}).map(([nm, L]) => [byName[strip(nm)], Number(L)]);
+      if (!m || !m.reward || !(msu(m.reward) > 0) || !Object.keys(need).length || lv.some(([t]) => !t)) continue;
+      const ok = () => (!need.planets || planets.length + unrec >= need.planets) && (!need.points || pts >= need.points) && lv.every(([t, L]) => lvMax(t) >= L);
+      if (!ok()) missions.push({ m, ok }); // splněná už teď, a přesto ne k vyzvednutí = chybí nepřečtená podmínka
+    }
+
+    const step = (t, pid, kind, type, L, why, extra) => ({ t, pid, act: Object.assign({ kind, type, L, pid, cost: { metal: 0, crystal: 0, deuterium: 0 }, gain: 0, roiH: 0, pts: 0, sec: 0, why }, extra) });
+    const newPlanet = (n) => {
+      const p = radcePlanet({ id: 'kolonie-' + n, pn: 'Nová kolonie ' + n, lv: {} });
+      fixMul(p);
+      for (const x of RES) { p.cap[x] = radceCap(0); p.rate[x] = RADCE_BASE[x] * p.bonus[x]; }
+      return p;
+    };
+    const maxP = acc0.maxPlanets > 0 ? acc0.maxPlanets : Infinity;
+    const steps = [], curve = [];
+    for (let i = 0; i <= ticks; i++) {
+      const t = now + i * H;
+      const done = jobs.filter((j) => j.end <= t).sort((a, b) => a.end - b.end);
+      if (done.length) { jobs = jobs.filter((j) => j.end > t); for (const j of done) j.run(); }
+      for (; ci < cargo.length && cargo[ci].at <= t; ci++) { const p = planets.find((q) => String(q.id) === String(cargo[ci].pid)); if (p) add(p, cargo[ci].res, 1); }
+      const home = homeOf();
+      for (const ms of missions) {
+        if (ms.done || !ms.ok()) continue;
+        ms.done = true; add(home, ms.m.reward, 1);
+        steps.push(step(t, home.id, 'mis', '', ms.m.n, 'Mise ' + ms.m.n + ' splněna: odměna na ' + (home.name || 'domovskou planetu') + ' (odhad)', { gain: msu(ms.m.reward) }));
+      }
+      if (i % perDay === 0) curve.push({ t, pts, inc: planets.reduce((s, p) => s + msu(p.rate), 0) + (t >= lastAt ? msu(loot) / 24 : 0) });
+      if (i === ticks) break;
+
+      // volný slot planety (Astrofyzika + 1) -> kolonizace, nová planeta po letu
+      // shortcut: kolonizační loď není v COST; počítá se jako hotová (hráč ji má), bez ceny
+      const slots = Math.min(maxP, R.astrophysics ? lvR('astrophysics') + 1 : 0);
+      while (planets.length + unrec + pend < slots) {
+        const n = ++colN;
+        pend++;
+        steps.push(step(t, home.id, 'kol', 'colony', 0, 'Kolonizuj novou pozici (let asi 2 h, odhad)', { sec: RADCE_FLIGHT / 1000 }));
+        jobs.push({ end: t + RADCE_FLIGHT, run: () => { pend--; planets.push(newPlanet(n)); } });
+      }
+
+      // volná fronta: nejlepší dostupná akce (nejmenší návratnost), kterou planeta zaplatí ze svého
+      const accT = { research: R, planets: planets.length + unrec + pend, maxPlanets: maxP, all: planets, now: t };
+      for (const p of planets) {
+        let bFree = !(p.busyUntil > t), rFree = p === home && !(rEnd > t);
+        if (!bFree && !rFree) continue;
+        const list = radceRank(radceActions(p, accT));
+        for (const a of list) {
+          const isB = a.kind === 'b', useB = isB || (a.chain || []).some((c) => !R[c.type]); // řetěz s budovou (laboratoř) drží i stavbu
+          if (isB ? !bFree : !rFree || (useB && !bFree)) continue;
+          if (!RES.every((x) => a.cost[x] <= p.stock[x])) continue;
+          for (const x of RES) p.stock[x] -= a.cost[x];
+          pts += a.pts;
+          a.sec = secOf(a, p);
+          const end = t + a.sec * 1000;
+          steps.push({ t, pid: p.id, act: a });
+          if (useB) { bFree = false; p.busyUntil = end; }
+          if (!isB) { rFree = false; rEnd = end; }
+          jobs.push({ end, run: () => { for (const c of a.chain || []) up(p, c.type, c.L); up(p, a.type, a.L); } });
+          if (!bFree && !rFree) break;
+        }
+      }
+
+      for (const p of planets) add(p, p.rate, H / 3.6e6, true);
+      if (t >= lastAt) add(home, loot, H / 3.6e6 / 24);
+    }
+    return { steps, curve };
+  };
+
+  // Rádce růstu: „Teď“. Co má dělat každá planeta právě teď; stará nebo chybějící data = stale (todo „Otevři Budovy“).
+  // state = { now, planets: Planet[], missing?: [{ id, name }], acc, cargo: [{ pid, at, res }] }. Čistá funkce, bez Date.now().
+  const RADCE_STALE = 24 * 3.6e6, RADCE_WAIT = 7 * 24 * 3.6e6;
+  const radceNow = (state) => {
+    const st = state || {}, now = Number(st.now) || 0, acc0 = st.acc || {};
+    const planets = (Array.isArray(st.planets) ? st.planets : []).filter(Boolean);
+    const cargo = (Array.isArray(st.cargo) ? st.cargo : []).filter((c) => c && Number(c.at) > now);
+    const items = [], todo = [];
+    // all = všechny planety (i stale), ať je domov v radceNow a radceActions tentýž
+    const accT = { research: acc0.research, planets: acc0.planets, maxPlanets: acc0.maxPlanets, mission: acc0.mission, academy: acc0.academy, all: planets, now };
+    const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
+    const resBusy = Object.values(acc0.research || {}).some((r) => r && Number(r.busy) > now);
+    const home = planets.length ? planets.reduce((h, p) => ((p.lv.research_lab || 0) > (h.lv.research_lab || 0) ? p : h), planets[0]) : null;
+
+    if (home && acc0.mission && acc0.mission.claim) {
+      const cl = radceActions(home, accT).find((a) => a.kind === 'claim');
+      if (cl) items.push({ pid: home.id, name: home.name, act: cl });
+    }
+    // čas (ms od teď), kdy planeta zaplatí cenu: příjem do stropu + náklad na cestě; null = do 7 dní ne
+    const waitMs = (p, cost) => {
+      const RS = ['metal', 'crystal', 'deuterium'];
+      const arr = cargo.filter((c) => c.pid === p.id).sort((a, b) => a.at - b.at);
+      const starts = [0].concat(arr.map((c) => c.at - now));
+      for (let i = 0; i < starts.length; i++) {
+        const s = starts[i], end = i + 1 < starts.length ? starts[i + 1] : Infinity;
+        if (s > RADCE_WAIT) break;
+        let T = s;
+        for (const r of RS) {
+          const got = arr.filter((c) => c.at - now <= s).reduce((x, c) => x + (Number(c.res && c.res[r]) || 0), 0);
+          const need = cost[r] - p.stock[r] - got;
+          if (need <= 0) continue;
+          const cap = p.cap[r] > 0 ? p.cap[r] : radceCap(p.lv[STORE[r]] || 0), room = Math.max(0, cap - p.stock[r]); // strop platí jen pro výrobu
+          if (!(p.rate[r] > 0) || need > room) { T = Infinity; break; }
+          T = Math.max(T, need / p.rate[r] * 3.6e6);
+        }
+        if (T < end && T <= RADCE_WAIT) return T;
+      }
+      return null;
+    };
+    for (const p of planets) {
+      if (now - p.t > RADCE_STALE) { items.push({ pid: p.id, name: p.name, stale: true }); todo.push('Otevři Budovy planety ' + p.name); continue; }
+      const busy = p.busyUntil > now, it = { pid: p.id, name: p.name };
+      if (busy) { it.busy = true; it.until = p.busyUntil; }
+      // fronta výzkumu je zvláštní: domov zaneprázdněný budovou (ne laboratoří) může dál zadat výzkum
+      const onlyR = busy && p === home && p.busyType !== 'research_lab';
+      if (busy && !onlyR) { items.push(it); continue; }
+      const a = radceRank(radceActions(p, accT)).find((x) => (x.kind === 'r' || x.kind === 'col' ? !resBusy && !(onlyR && (x.chain || []).some((c) => !(acc0.research || {})[c.type])) : !onlyR)); // řetěz s budovou (laboratoř) potřebuje i volnou stavbu, jako v simulaci
+      if (a) {
+        it.act = a;
+        if (!['metal', 'crystal', 'deuterium'].every((r) => a.cost[r] <= p.stock[r])) {
+          const w = waitMs(p, a.cost);
+          it.waitMin = w === null ? Infinity : Math.ceil(w / 6e4 - 1e-9);
+          if (w === null) it.why = 'Suroviny nestačí ani do 7 dnů';
+        }
+      }
+      items.push(it);
+    }
+    for (const m of Array.isArray(st.missing) ? st.missing : []) {
+      if (!m) continue;
+      items.push({ pid: m.id, name: m.name, stale: true });
+      todo.push('Otevři Budovy planety ' + m.name);
+    }
+    const free = acc0.academy ? Number(acc0.academy.free) || 0 : 0;
+    if (free > 0) todo.push('Rozdej ' + free + ' bodů v Akademii');
+    return { items, todo };
+  };
+  // Hlavní krok „Teď“ z radceNow().items: z hned proveditelných ten s nejkratší návratností (odměna mise vždy první);
+  // jinak ten, na který se čeká nejkratší dobu. null = nic.
+  const radcePick = (items) => {
+    const ok = (Array.isArray(items) ? items : []).filter((it) => it && it.act && !it.act.warn);
+    const key = (it) => (it.act.kind === 'claim' ? -1 : Number(it.act.roiH));
+    return ok.filter((it) => !(it.waitMin > 0)).sort((a, b) => key(a) - key(b))[0] ||
+      ok.filter((it) => Number.isFinite(it.waitMin)).sort((a, b) => a.waitMin - b.waitMin)[0] || null;
+  };
+
+  // Rádce růstu, vzhled B: časová osa front na `hours` od now. Čistá funkce. items = radceNow(state).items.
+  // Řádek stavby na planetu + řádek výzkumu. Bloky = běžící stavba / výzkum (run) a kroky radceSim; mezera = „stojí“ s důvodem.
+  // l, w jsou % okna (0–100, bez překryvu). useNow = doba běžících, usePlan = doba všech bloků (% času řádků s čerstvými daty). pts = body za okno z křivky.
+  const radceLanes = (state, sim, items, hours) => {
+    const st = state || {}, now = Number(st.now) || 0, win = (Number(hours) > 0 ? Number(hours) : 24) * 3.6e6, end = now + win;
+    const R = st.acc && st.acc.research && typeof st.acc.research === 'object' && !Array.isArray(st.acc.research) ? st.acc.research : {};
+    const steps = (sim && Array.isArray(sim.steps) ? sim.steps : []).filter((s) => s && s.act && Number.isFinite(Number(s.t)) && Number(s.act.sec) > 0);
+    const its = (Array.isArray(items) ? items : []).filter(Boolean);
+    const pct = (x) => Math.min(100, Math.max(0, (x - now) / win * 100));
+    const lanes = [];
+    let on = 0, runMs = 0, planMs = 0;
+    const stale = (id, name, kind, why) => lanes.push({ id, name, kind, stale: true, blocks: [], gaps: [{ l: 0, w: 100, why }] });
+    const lane = (id, name, kind, jobs, waiting) => {
+      const L = { id, name, kind, blocks: [], gaps: [] };
+      // mezera kratší než hodinový krok simulace se jen nekreslí; využití počítá jen skutečnou dobu bloků, ne skryté mezery
+      const gap = (a, b, why) => { if (b - a < 3.6e6) return; const l = pct(a), w = pct(b) - l; if (w > 0) L.gaps.push({ l, w, why }); };
+      let at = now;
+      on++;
+      for (const j of jobs.filter((x) => Number.isFinite(x.from) && Number.isFinite(x.to) && x.to > x.from).sort((x, y) => x.from - y.from)) {
+        gap(at, j.from, 'čeká na suroviny');
+        const l = pct(Math.max(j.from, at)), w = pct(j.to) - l;
+        if (w > 0) { L.blocks.push({ l, w, act: j.act, run: !!j.run }); planMs += w / 100 * win; if (j.run) runMs += w / 100 * win; }
+        at = Math.max(at, j.to);
+      }
+      gap(at, end, waiting ? 'čeká na suroviny' : 'nic výhodného');
+      lanes.push(L);
+    };
+    const job = (s) => ({ from: Number(s.t), to: Number(s.t) + Number(s.act.sec) * 1000, act: s.act });
+    for (const p of (Array.isArray(st.planets) ? st.planets : []).filter(Boolean)) {
+      if (now - p.t > RADCE_STALE) { stale(p.id, p.name, 'b', 'otevři Budovy'); continue; }
+      const lv = p.lv || {}, jobs = [];
+      if (p.busyUntil > now) jobs.push({ from: now, to: Number(p.busyUntil), run: true, act: { kind: 'b', type: p.busyType || '', L: p.busyType ? (lv[p.busyType] || 0) + 1 : 0, pid: p.id } });
+      // výzkum s budovou v řetězu (laboratoř) drží i stavbu planety, stejně jako v simulaci
+      for (const s of steps) if (String(s.pid) === String(p.id) && (s.act.kind === 'b' || (s.act.kind === 'r' && (s.act.chain || []).some((c) => c && !R[c.type])))) jobs.push(job(s));
+      const it = its.find((x) => String(x.pid) === String(p.id));
+      lane(p.id, p.name, 'b', jobs, !!(it && it.act && it.waitMin > 0));
+    }
+    for (const m of Array.isArray(st.missing) ? st.missing : []) if (m) stale(m.id, m.name, 'b', 'otevři Budovy');
+    if (!Object.keys(R).length) stale('r', 'Výzkum', 'r', 'otevři Výzkum');
+    else {
+      const jobs = [];
+      for (const [t, r] of Object.entries(R)) if (r && Number(r.busy) > now) jobs.push({ from: now, to: Number(r.busy), run: true, act: { kind: 'r', type: t, L: (Number(r.level) || 0) + 1 } });
+      // 'col' = Astrofyzika z radceActions (výzkum); 'kol' = let kolonizační lodi ze simulace, není fronta, nekreslí se
+      for (const s of steps) if (s.act.kind === 'r' || s.act.kind === 'col') jobs.push(job(s));
+      lane('r', 'Výzkum', 'r', jobs, its.some((x) => x.act && (x.act.kind === 'r' || x.act.kind === 'col') && x.waitMin > 0));
+    }
+    const cv = sim && Array.isArray(sim.curve) ? sim.curve : [], i = Math.min(Math.round(win / 864e5), cv.length - 1);
+    const pts = i > 0 ? Number(cv[i] && cv[i].pts) - Number(cv[0] && cv[0].pts) : 0;
+    return { lanes, useNow: on ? runMs / (on * win) * 100 : 0, usePlan: on ? planMs / (on * win) * 100 : 0, pts: Number.isFinite(pts) ? pts : 0 };
+  };
+
+  // Rádce růstu: state pro radceNow / radceSim z uložených záznamů. Čistá funkce; vadná část se přeskočí, nic nevyhodí.
+  // src = { b, e, r, m, a, c: obsah klíčů cgplus:radce:*, tm: cgplus:timers: (konce front planet), known: [{ id, name, coord }] planety účtu, days + today: Statistiky, dev: Date.now() }.
+  // Hodiny: now, konce staveb (busy) a přílety nákladu (at) jsou hodiny hry; záznamy mají t z hodin počítače (Date.now()).
+  // t se proto posune o rozdíl hodin (now − dev), ať se všude porovnává jen čas hry.
+  // shortcut: body hráče doplněk nečte (points 0): křivka ukazuje přírůstek a mise s podmínkou bodů se v plánu splní později; až bude zdroj bodů, doplnit
+  const radceStateOf = (src, now) => {
+    const s = src || {}, RS = ['metal', 'crystal', 'deuterium'];
+    const obj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+    const num = (x) => { const v = Number(x); return Number.isFinite(v) ? v : 0; };
+    const res = (x) => { const o = obj(x), r = {}; for (const k of RS) r[k] = Math.max(0, num(o[k])); return r; };
+    const ck = (x) => { const m = /(\d+):(\d+):(\d+)/.exec(String(x == null ? '' : x)); return m ? m[1] + ':' + m[2] + ':' + m[3] : ''; };
+    const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
+    const known = (Array.isArray(s.known) ? s.known : []).filter((k) => k && k.id != null && String(k.id) !== '');
+    const ids = new Set(known.map((k) => String(k.id)));
+    const e = obj(s.e), byCoord = {}, planets = [], hints = [];
+    const shift = s.dev != null && Number.isFinite(Number(s.dev)) ? now - Number(s.dev) : 0;
+    // měsíc má souřadnice své planety: vyhrává první odkaz seznamu (planeta je nad svým měsícem)
+    // shortcut: seznam planet měsíc od planety nerozliší (oba bez aria-label); až bude znak měsíce, brát jen planety
+    for (const k of known) if (ck(k.coord) && !byCoord[ck(k.coord)]) byCoord[ck(k.coord)] = String(k.id);
+    // úrovně z úložiště 0–60: nesmysl (1e6) by jinak zahltil simulaci
+    const lvl = (x) => Math.min(60, Math.max(0, num(x)));
+    const lvs = (o) => { const x = {}; for (const [k, v] of Object.entries(o)) x[k] = lvl(v); return x; };
+    const moons = new Set(), tm = obj(s.tm);
+    for (const [id, rec] of Object.entries(obj(s.b))) {
+      if (ids.size && !ids.has(id)) continue; // planeta už v seznamu účtu není
+      const r = obj(rec), en = obj(e[id]), rw = obj(r.rows);
+      // ⚠️ ověřit ve hře: Budovy měsíce nemají Důl na kov (jako v OGame); měsíc není planeta rádce
+      if (Object.keys(rw).length && !rw.metal_mine) { moons.add(id); continue; }
+      const lv = r.lv && typeof r.lv === 'object' && !Array.isArray(r.lv) ? lvs(r.lv) : null;
+      const p = radcePlanet(Object.assign({}, r, { id, lv, energy: en.energy != null ? en.energy : r.energy }));
+      if (!p) continue;
+      const k0 = known.find((k) => String(k.id) === id);
+      p.name = String(p.name || (k0 && k0.name) || '#' + id);
+      if (p.t > 0) p.t += shift;
+      // zásoba od záznamu do teď: roste příjmem do stropu skladu
+      const h = Math.max(0, (now - p.t) / 3.6e6);
+      for (const x of RS) p.stock[x] = projectStock(Math.max(0, p.stock[x]), p.rate[x], p.cap[x] > 0 ? p.cap[x] : radceCap(p.lv[STORE[x]] || 0), h);
+      // stavba zadaná bez nového načtení Budov: konec fronty z časovačů (cgplus:timers:, hodiny hry), pozdější než záznam
+      const tb = num(obj(tm[id]).building);
+      if (tb > p.busyUntil && tb > p.t) {
+        if (!p.busyType && tb <= now) p.t = 0; // po záznamu se postavila neznámá budova: úrovně jsou staré
+        p.busyUntil = tb;
+      }
+      // stavba ze záznamu už skončila, úrovně jsou staré: planeta potřebuje nová data z Budov, nic za ni nehádat
+      if (p.busyType && p.busyUntil > 0 && p.busyUntil <= now) p.t = 0;
+      planets.push(p);
+    }
+    // souřadnice ze jména záznamu (bez seznamu planet): přednost má záznam s doly (měsíc doly nemá jako v OGame; ve hře neověřeno)
+    const mines = (p) => ((p.lv.metal_mine || 0) + (p.lv.crystal_mine || 0) + (p.lv.deuterium_synthesizer || 0) > 0 ? 1 : 0);
+    for (const p of planets.slice().sort((x, y) => mines(y) - mines(x))) if (ck(p.name) && !byCoord[ck(p.name)]) byCoord[ck(p.name)] = String(p.id);
+    const have = new Set(planets.map((p) => String(p.id))), missing = [], seen = new Set();
+    for (const k of known) {
+      // bez záznamu a se souřadnicí planety nad ním = měsíc (⚠️ ověřit ve hře); nechybí
+      const c = ck(k.coord), moon = moons.has(String(k.id)) || (c && seen.has(c));
+      if (c) seen.add(c);
+      if (!moon && !have.has(String(k.id)) && !missing.some((m) => m.id === String(k.id))) missing.push({ id: String(k.id), name: String(k.name || '#' + k.id) });
+    }
+    const cargo = [];
+    for (const c of Array.isArray(s.c) ? s.c : []) {
+      // vracející se flotila: domov je ⚠️ (ověřit ve hře) from, to = cíl (pirát, expedice); starý záznam jen s to
+      const at = num(c && c.at), pid = c ? byCoord[ck(c.from)] || byCoord[ck(c.to)] : '';
+      if (at > now && pid) cargo.push({ pid, at, res: res(c.res) });
+    }
+    const research = {};
+    for (const [t, v] of Object.entries(obj(obj(s.r).list))) {
+      if (!/^[a-z_]+$/.test(t) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const r = { level: lvl(v.level), refL: lvl(v.refL) || lvl(v.level) + 1, cost: res(v.cost), req: obj(v.req), sec: num(v.sec), busy: num(v.busy), name: typeof v.name === 'string' ? v.name : '' };
+      // výzkum ze záznamu už doběhl: úroveň +1, cena dál ze své kotvy refL
+      if (r.busy > 0 && r.busy <= now) { r.level += 1; r.busy = 0; }
+      research[t] = r;
+    }
+    const m = obj(s.m), cl = m.claim && typeof m.claim === 'object' && !Array.isArray(m.claim) ? m.claim : null;
+    const mission = {
+      claim: cl ? { n: num(cl.n), name: String(cl.name || ''), text: String(cl.text || '') } : null,
+      next: (Array.isArray(m.next) ? m.next : []).filter((x) => x && typeof x === 'object').map((x) => {
+        const nd = obj(x.need), need = {};
+        if (nd.planets != null) need.planets = num(nd.planets);
+        if (nd.points != null) need.points = num(nd.points);
+        if (Object.keys(obj(nd.levels)).length) { need.levels = {}; for (const [k, v] of Object.entries(nd.levels)) need.levels[k] = num(v); }
+        return { n: num(x.n), name: String(x.name || ''), need, reward: res(x.reward), text: String(x.text || '') };
+      }),
+    };
+    const a = obj(s.a);
+    // kořist: průměr za den ze Statistik, poslední 3 dny před dneškem (jen dny se záznamem)
+    const loot = { metal: 0, crystal: 0, deuterium: 0 }, today = String(s.today);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(today) && !isNaN(Date.parse(today + 'T00:00:00Z'))) {
+      const days = obj(s.days), list = [1, 2, 3].map((i) => days[shiftDay(today, -i)]).filter((d) => d && typeof d === 'object' && !Array.isArray(d)).map(fixDay);
+      if (list.length) { const t = dayTotal(sumDays(list)); for (const x of RS) loot[x] = Math.max(0, t[x] / list.length); }
+    }
+    if (planets.some((p) => !(String(p.id) in e))) hints.push('Otevři Impérium (energie planet)');
+    if (!Object.keys(research).length) hints.push('Otevři Výzkum');
+    if (!cl && !mission.next.length) hints.push('Otevři Úroveň velitele (mise)');
+    if (!('free' in a)) hints.push('Otevři Akademii');
+    return { now, planets, missing, cargo, acc: { research, planets: planets.length + missing.length, mission, academy: { free: num(a.free), total: num(a.total) }, all: planets },
+      loot, points: 0, hints };
+  };
+
+  const calc = { spyUnits, radceStateOf, radceNow, radcePick, radceLanes, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -989,6 +1611,53 @@
     @media (prefers-reduced-motion:reduce){.cgp-tb .atk{animation:none}}
     @media (max-width:1100px){.cgp-tb .snd,.cgp-tb .dc{display:none}}
     @media (max-width:860px){.cgp-tb .fl{display:none}}
+    .cgp-tb .radce{display:inline-block;max-width:340px;overflow:hidden;text-overflow:ellipsis}
+    .cgp-tb .radce.go{color:#7ee787;border-color:rgba(63,185,80,.55);background:rgba(63,185,80,.14);font-weight:600}
+    .cgp-radce>div{width:min(700px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto;position:relative}
+    .cgp-rd-al{border:1px solid rgba(248,81,73,.45);background:rgba(248,81,73,.08);border-radius:6px;padding:8px 10px;margin-bottom:12px;color:#ffa198;font-size:13px}
+    .cgp-rd-al b{color:#ff7b72}
+    .cgp-rd-now{display:block;border:1px solid rgba(63,185,80,.5);background:rgba(63,185,80,.08);border-radius:6px;padding:10px 12px;margin-bottom:12px;color:inherit;text-decoration:none}
+    a.cgp-rd-now:hover,a.cgp-rd-now:focus-visible{background:rgba(63,185,80,.16)}
+    .cgp-rd-now b{display:block;color:#7ee787;font-size:14px}
+    .cgp-rd-now span{display:block;color:var(--c-dark-300,#8b949e);font-size:12px}
+    .cgp-rd-now .w{color:#e3b341}
+    .cgp-rd-day{color:var(--c-dark-400,#484f58);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:10px 0 4px}
+    .cgp-rd-s{display:grid;grid-template-columns:22px 1fr auto auto;gap:10px;align-items:center;padding:5px 6px;border-radius:4px;color:var(--c-dark-100,#e6edf3);text-decoration:none;font-size:13px}
+    .cgp-rd-s:nth-child(odd){background:rgba(255,255,255,.02)}
+    a.cgp-rd-s:hover,a.cgp-rd-s:focus-visible{background:rgba(88,166,255,.1)}
+    .cgp-rd-s .n{font:700 11px ui-monospace,monospace;color:var(--c-dark-400,#484f58);text-align:right}
+    .cgp-rd-s small{color:var(--c-dark-300,#8b949e);margin-left:6px}
+    .cgp-rd-s .w{color:#e3b341}
+    .cgp-rd-m{font:11px ui-monospace,monospace;color:var(--c-dark-300,#8b949e);white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+    .cgp-rd-s>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+    .cgp-rd-s small.cgp-rd-warn{display:block;margin:2px 0 0;color:#e3b341;white-space:normal}
+    .cgp-rd-p{color:#e3b341}
+    .cgp-rd-f{display:flex;align-items:center;flex-wrap:wrap;gap:12px;border-top:1px solid var(--c-dark-600,#21262d);margin-top:10px;padding-top:10px;color:var(--c-dark-300,#8b949e);font-size:12px}
+    .cgp-rd-f b{color:#e3b341}
+    .cgp-rd-todo{margin:10px 0 0;padding-left:18px;font-size:12.5px}
+    .cgp-tb .radce.warn{color:#ff7b72;border-color:rgba(248,81,73,.55);background:rgba(248,81,73,.12)}
+    .cgp-radce.b>div{width:min(960px,calc(100vw - 32px))}
+    .cgp-rd-mt{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;font-size:12px;color:var(--c-dark-300,#8b949e)}
+    .cgp-rd-mt>div{flex-shrink:0;background:#0d1117;border:1px solid #21262d;border-radius:6px;padding:6px 10px}
+    .cgp-rd-mt b{font:600 15px ui-monospace,monospace;color:#e6edf3}
+    .cgp-rd-mt .bad{color:#f85149}
+    .cgp-rd-mt .good{color:#3fb950}
+    .cgp-rd-mt .pts{color:#e3b341}
+    .cgp-rd-ln{display:grid;grid-template-columns:170px minmax(0,1fr);gap:4px 10px;align-items:center}
+    .cgp-rd-lb{color:var(--c-dark-100,#e6edf3);font-size:12px;min-width:0;overflow-wrap:anywhere}
+    .cgp-rd-lb small{display:block;color:var(--c-dark-400,#484f58);font-size:10px}
+    .cgp-rd-tr{position:relative;height:22px;background:#0d1117;border:1px solid #21262d;border-radius:3px;overflow:hidden}
+    .cgp-rd-sg{position:absolute;top:2px;bottom:2px;box-sizing:border-box;border-radius:2px;font:10px/16px ui-monospace,monospace;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#0d1117;text-decoration:none}
+    .cgp-rd-sg.plan{background:rgba(88,166,255,.75)}
+    .cgp-rd-sg.res{background:rgba(163,113,247,.8)}
+    .cgp-rd-sg.run{box-shadow:inset 0 0 0 1px #e6edf3}
+    .cgp-rd-sg.idle{background:repeating-linear-gradient(45deg,rgba(248,81,73,.35) 0 6px,rgba(248,81,73,.12) 6px 12px);color:#ffa198}
+    a.cgp-rd-sg:hover,a.cgp-rd-sg:focus-visible{outline:2px solid #e6edf3;outline-offset:-2px}
+    .cgp-rd-nl{position:absolute;top:0;bottom:0;left:0;width:2px;background:#3fb950}
+    .cgp-rd-ax{display:flex;justify-content:space-between;color:var(--c-dark-400,#484f58);font:10px ui-monospace,monospace}
+    .cgp-rd-wk{margin-left:auto;border:1px solid #30363d;background:#1c2128;color:#c9d1d9;border-radius:4px;font-size:12px;padding:3px 10px;cursor:pointer}
+    .cgp-rd-wk:hover,.cgp-rd-wk:focus-visible{border-color:#484f58;color:#e6edf3}
+    @media (max-width:820px){.cgp-rd-ln{grid-template-columns:110px minmax(0,1fr)}}
     .cgp-set-ratio{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;margin-bottom:8px}
     .cgp-set-ratio input{width:56px;background:var(--c-dark-900,#0d1117);color:var(--c-dark-100,#e6edf3);border:1px solid var(--c-dark-500,#30363d);border-radius:0;padding:3px 5px;font:13px ui-monospace,monospace;text-align:center}
     .cgp-set-note{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border:1px solid rgba(227,179,65,.5);background:rgba(227,179,65,.07);font-size:12.5px}
@@ -1316,6 +1985,7 @@
   if (SETTINGS.ratio) setRatio(SETTINGS.ratio);
   const SHIP_EXTRA = Math.min(100, Math.max(0, Math.round(Number(SETTINGS.extra) || 0))); // Nastavení → Lodě navíc (%)
   const isOn = (k) => !(SETTINGS.off && SETTINGS.off[k] === true);
+  const RADCE_ON = radceCfg(SETTINGS).on; // Rádce růstu: výchozí vypnuto, výslovná značka
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
@@ -1434,9 +2104,10 @@
     note.append(noteText, cs('⟳ Obnovit stránku', '#e3b341', () => location.reload(), 'Načte stránku znovu, aby se změny projevily'));
     const off = { ...((SETTINGS.off && typeof SETTINGS.off === 'object') ? SETTINGS.off : {}) };
     let extra = SHIP_EXTRA;
+    const rc = radceCfg(SETTINGS);
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra }));
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view } }));
         noteText.textContent = text || 'Změna je uložená. Projeví se po obnovení stránky.';
       } catch (e) { noteText.textContent = 'Nastavení se nepodařilo uložit.'; }
       note.hidden = false;
@@ -1655,8 +2326,20 @@
       uInst, uLog,
     ]));
 
+    // Rádce růstu: jen čte stránky a radí; výchozí vypnuto
+    const radBox = el('div', 'cgp-set-watch');
+    const radView = el('select');
+    radView.setAttribute('aria-label', 'Vzhled rádce růstu');
+    [['A', 'A Navigátor'], ['B', 'B Fronty']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; radView.append(o); });
+    radView.value = rc.view;
+    radView.addEventListener('change', () => { rc.view = radView.value === 'B' ? 'B' : 'A'; save('Vzhled rádce je uložený. Projeví se po obnovení stránky.'); });
+    radBox.append(wcard('#3fb950', '🧭 Rádce růstu', 'Radí, co stavět a zkoumat. Jen čte stránky, nic za tebe neklikne.', [
+      el('span', '', 'Vzhled'), radView,
+    ], wsw(rc.on, 'Rádce růstu zapnuto', (v) => { rc.on = v; save('Rádce je ' + (v ? 'zapnutý' : 'vypnutý') + '. Projeví se po obnovení stránky.'); })));
+
+
     draw();
-    box.append(head, el('div', 'cgp-set-div'), pre, hud, exp, el('div', 'cgp-set-sec', 'Aktualizace'), updBox, el('div', 'cgp-set-sec', 'Hlídka útoků'), watchBox, el('div', 'cgp-set-sec', 'Kurz a data'), rat, ext, data, note);
+    box.append(head, el('div', 'cgp-set-div'), pre, hud, exp, el('div', 'cgp-set-sec', 'Aktualizace'), updBox, el('div', 'cgp-set-sec', 'Hlídka útoků'), watchBox, el('div', 'cgp-set-sec', 'Kurz a data'), rat, ext, el('div', 'cgp-set-sec', 'Rádce růstu'), radBox, data, note);
     wrap.append(box);
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
     wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
@@ -2267,6 +2950,9 @@
   // ---------- N9: náklad vracejících se flotil ----------
   // Sečte suroviny z bublin řádků lišty, které letí domů (šipka doleva), a ukáže je v záhlaví lišty.
 
+  // řádky lišty flotil, které letí domů (čtečka readFleetRow je níž; volá se až po startu)
+  const backRows = () => [...document.querySelectorAll('#fleet-bar .fleet-row')].map(readFleetRow).filter((f) => f && f.back);
+
   function cargoBack() {
     const btn = [...document.querySelectorAll('button')].find((x) => /toggleFleetBar/.test(x.getAttribute('onclick') || ''));
     const host = btn && btn.querySelector('span');
@@ -2275,14 +2961,7 @@
     host.append(tag);
     const draw = () => {
       const sum = { metal: 0, crystal: 0, deuterium: 0 };
-      document.querySelectorAll('#fleet-bar .fleet-row').forEach((r) => {
-        if (!r.querySelector('img[src*="fleet-movement/left"]')) return;
-        r.querySelectorAll('.fleet-movement-tooltip .resource-icon').forEach((ic) => {
-          const k = RES.find((x) => ic.classList.contains(x));
-          const v = parseNum(ic.parentElement?.lastElementChild?.textContent);
-          if (k && v > 0) sum[k] += v;
-        });
-      });
+      backRows().forEach((f) => RES.forEach((k) => { sum[k] += f.cargoRes[k]; }));
       const any = RES.some((k) => sum[k] > 0);
       tag.hidden = !any;
       tag.textContent = any ? '↩ ' + RES.map((k) => short(sum[k])).join(' · ') : '';
@@ -2290,6 +2969,381 @@
     };
     draw();
     setInterval(draw, 15000); // jen přepočet z lišty na stránce
+  }
+
+  // ---------- Rádce růstu: sběr dat ze stránek ----------
+  // Jen čtení stránky (pravidlo 7). Volá se jen se zapnutým rádcem; klíče cgplus:radce:* nejsou v zálohách, dají se znovu sebrat.
+  const RADCE_KEY = (p) => 'cgplus:radce:' + p + ':' + UNI;
+  const pageText = (cont) => (cont && cont.textContent ? cont.textContent : '').replace(/\s+/g, ' ');
+
+  // Budovy planety: ceny, produkce, energie, doby, úrovně + sklady a zásoba z horní lišty.
+  function recordRadceBuildings() {
+    let data;
+    try { data = buildingsData; } catch (e) { return; } // eslint-disable-line no-undef
+    const pl = activePlanet();
+    if (!Array.isArray(data) || !pl.id) return;
+    const fillIn = window.RESOURCE_FILL || {};
+    const live = typeof window.getLiveResources === 'function' ? window.getLiveResources() : null;
+    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+    const lv = {}, rows = {}, names = {};
+    let busyType = '';
+    data.forEach((b) => {
+      if (!b || !/^[a-z_]+$/.test(b.type || '')) return;
+      // shortcut: úroveň = level (hotová); rozestavěnou úroveň rádce bere z busy, ne z lv
+      lv[b.type] = num(b.level);
+      if (typeof b.name === 'string') names[b.type] = b.name; // pro odměny misí „+1 <jméno>“
+      const c = b.cost || {};
+      rows[b.type] = { cost: { metal: num(c.metal), crystal: num(c.crystal), deuterium: num(c.deuterium) }, sec: num(b.construction_time_seconds), prod: num(b.production), next: num(b.next_production), en: num(b.energy_consumption), nextEn: num(b.next_energy_consumption) };
+      if (b.is_upgrading) busyType = b.type;
+    });
+    const fill = {};
+    RES.forEach((k) => { fill[k] = { rate: num(fillIn[k] && fillIn[k].rate), cap: num(fillIn[k] && fillIn[k].cap) }; });
+    const stock = {};
+    RES.forEach((k) => { stock[k] = live ? num(live[k]) : 0; });
+    // konec stavby: čas z Impéria (cgplus:timers:), jinak odhad podle doby stavby; 0 = nic nestaví
+    let busy = 0;
+    if (busyType) {
+      const tEnd = Number((loadTimers()[pl.id] || {}).building) || 0;
+      busy = tEnd > nowAbs() ? tEnd : nowAbs() + rows[busyType].sec * 1000;
+    }
+    const all = loadObj(RADCE_KEY('b'));
+    all[pl.id] = { t: Date.now(), pn: pl.label, lv, rows, fill, stock, busy, busyType, names };
+    saveObj(RADCE_KEY('b'), all);
+  }
+
+  // Impérium: energie každé planety z hlavičky sloupce („Energie: 970“); sloupce se k planetám berou stejně jako jinde (podle odkazu planety).
+  function recordRadceEnergy() {
+    const out = { t: Date.now() };
+    let n = 0;
+    document.querySelectorAll('.empire-col').forEach((col) => {
+      const a = col.querySelector('.empire-planet-name a[href*="planet="]');
+      const id = a ? planetIdOf(a) : null;
+      const e = parseEnergy(col.textContent);
+      if (id && Number.isFinite(e)) { out[id] = { energy: e }; n++; }
+    });
+    if (n) saveObj(RADCE_KEY('e'), out);
+  }
+
+  // Výzkum: stav všech výzkumů účtu. Stránky Výzkum a Lodě mají každá jinou část, proto se záznamy slučují.
+  function recordRadceResearch() {
+    let src;
+    try { src = typeof researchesByType !== 'undefined' ? researchesByType : null; } catch (e) { return; } // eslint-disable-line no-undef
+    if (!src || typeof src !== 'object') return;
+    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
+    const old = loadObj(RADCE_KEY('r'));
+    const list = old.list && typeof old.list === 'object' ? old.list : {};
+    const endAll = Number(loadTimers()._research) || 0;
+    (Array.isArray(src) ? src : Object.values(src)).forEach((r) => {
+      if (!r || !/^[a-z_]+$/.test(r.type || '')) return;
+      const c = r.cost || {};
+      const sec = num(r.research_time_seconds);
+      list[r.type] = {
+        level: num(r.level), refL: num(r.level) + 1, eff: num(r.effective_level != null ? r.effective_level : r.level),
+        cost: { metal: num(c.metal), crystal: num(c.crystal), deuterium: num(c.deuterium) },
+        req: r.requirements && typeof r.requirements === 'object' ? r.requirements : {}, sec,
+        busy: r.is_researching ? (endAll > nowAbs() ? endAll : nowAbs() + sec * 1000) : 0,
+        name: typeof r.name === 'string' ? r.name : '',
+      };
+    });
+    saveObj(RADCE_KEY('r'), { t: Date.now(), list });
+  }
+
+  // Úroveň velitele: ikony nahradíme značkami ([metal], [bi-lock-fill]), ať je z textu poznat surovina i stav karty.
+  function recordRadceMissions() {
+    const root = document.querySelector('main');
+    if (!root || !root.cloneNode) return;
+    const cl = root.cloneNode(true);
+    cl.querySelectorAll('.resource-icon').forEach((ic) => {
+      const k = [...ic.classList].find((x) => RES.includes(x)) || 'undefined';
+      ic.replaceWith(' [' + k + '] ');
+    });
+    cl.querySelectorAll('i.bi').forEach((ic) => {
+      const k = [...ic.classList].find((x) => /^bi-/.test(x));
+      ic.replaceWith(k ? ' [' + k + '] ' : ' ');
+    });
+    const m = parseMissions(pageText(cl));
+    if (!m.claim && !m.next.length) return; // nic nepoznáno (jiné rozvržení): starý záznam nepřepisovat
+    saveObj(RADCE_KEY('m'), { t: Date.now(), claim: m.claim, next: m.next });
+  }
+
+  function recordRadceAcademy() {
+    const a = parseAcademy(pageText(document.querySelector('main')));
+    if (a) saveObj(RADCE_KEY('a'), { t: Date.now(), ...a });
+  }
+
+  // Náklad flotil, které letí domů: kam a kdy přiletí a co vezou (jen s nákladem).
+  // U vracejícího se řádku je to = cíl (pirát, expedice; jako v attackStatus), domov je from (⚠️ ověřit ve hře); radceStateOf zkusí obě.
+  function recordRadceCargo() {
+    if (!document.getElementById('fleet-bar')) return; // bez lišty nevíme nic: starý záznam nechat
+    const list = backRows().filter((f) => RES.some((k) => f.cargoRes[k] > 0)).map((f) => ({ from: f.from, to: f.to, at: f.at, res: { ...f.cargoRes } }));
+    try { localStorage.setItem(RADCE_KEY('c'), JSON.stringify(list)); } catch (e) { /* nic */ }
+  }
+
+  // ---------- Rádce růstu: stav a vzhled A (Navigátor) ----------
+  // Jeden stav pro oba vzhledy. Planety účtu = seznam planet vpravo, bez něj id z Impéria.
+  function radceState(now) {
+    let known = planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim(), coord: coordKey(a.textContent) })).filter((p) => p.id);
+    if (!known.length) known = Object.keys(loadPlanets()).map((id) => ({ id, name: '', coord: '' }));
+    const raw = (k) => { try { return JSON.parse(localStorage.getItem(RADCE_KEY(k)) || 'null'); } catch (e) { return null; } };
+    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now() }, now);
+  }
+  const radceLabel = (a) => {
+    if (!a) return '';
+    const L = a.L > 0 ? ' ' + a.L : '';
+    if (a.kind === 'b' || a.kind === 'r' || a.kind === 'col') return (RADCE_NAME[a.type] || (typeof a.type === 'string' && a.type) || 'Stavba') + L;
+    if (a.kind === 'mis') return 'Mise' + L + ' splněna';
+    if (a.kind === 'kol') return 'Kolonizace nové planety';
+    return typeof a.why === 'string' && a.why ? a.why : 'Krok plánu';
+  };
+  // jen odkaz na stránku hry (pravidlo 7); highlight rozbliká budovu, stejně jako Plán planety
+  const radceHref = (a) => {
+    const pid = /^\d+$/.test(String(a.pid)) ? String(a.pid) : '';
+    const q = pid ? '?planet=' + pid + (/^[a-z_]+$/.test(a.type || '') ? '&highlight=' + a.type : '') : '';
+    if (a.kind === 'b') return pid ? '/' + UNI + '/buildings' + q : '';
+    if (a.kind === 'r' || a.kind === 'col') return '/' + UNI + '/researches' + q;
+    if (a.kind === 'claim' || a.kind === 'mis') return '/' + UNI + '/leveling';
+    if (a.kind === 'acad') return '/' + UNI + '/academy';
+    if (a.kind === 'kol') return '/' + UNI + '/galaxy';
+    return '';
+  };
+  const radceWait = (min) => (Number.isFinite(min) ? 'za ' + (min < 60 ? min + ' min' : fmtDur(min / 60)) : 'nestihneš za 7 dní');
+  const radcePts = (p) => '+' + (p < 1 ? '<1' : fmt(p)) + ' b.';
+  // Více planet stejného jména (např. „Kolonie“) se rozliší souřadnicí.
+  let radceDup = new Set();
+  const radceShort = (name) => {
+    const s = String(name || ''), b = s.replace(/\s*\[\d+:\d+:\d+\]\s*$/, '');
+    return radceDup.has(b) ? s.replace(/\s*\[(\d+:\d+:\d+)\]\s*$/, ' $1') : b;
+  };
+  const radceDupOf = (planets) => {
+    const seen = new Set(), dup = new Set();
+    for (const p of planets) { const b = String(p.name || '').replace(/\s*\[\d+:\d+:\d+\]\s*$/, ''); (seen.has(b) ? dup : seen).add(b); }
+    return dup;
+  };
+
+  function radceUi() {
+    const B = radceCfg(SETTINGS).view === 'B'; // vzhled B (Fronty): stejná kapsle, stav i přepočet; jiný text a panel
+    const tb = document.querySelector('.cgp-tb');
+    if (!tb) return;
+    const cap = el('button', 'radce');
+    cap.type = 'button';
+    cap.setAttribute('aria-haspopup', 'dialog');
+    const fl = tb.querySelector('.fl');
+    if (fl) fl.before(cap); else tb.append(cap);
+    let st = null, out = { items: [], todo: [] }, sim = { steps: [], curve: [] }, wrap = null, box = null;
+    const pick = () => radcePick(out.items);
+    // planety s čerstvými daty a z nich ty, kde nic nestaví (stejné pro kapsli i panel)
+    const idleOf = (now) => {
+      const fresh = st.planets.filter((p) => now - p.t <= RADCE_STALE);
+      return { fresh, idle: fresh.filter((p) => !(p.busyUntil > now)) };
+    };
+    const stoji = (idle) => '⛔ ' + (idle.length === 1 ? radceShort(idle[0].name) + ' stojí' : idle.length + (idle.length < 5 ? ' planety stojí' : ' planet stojí'));
+    const paintCap = () => {
+      if (B) {
+        const { fresh, idle } = idleOf(nowAbs());
+        cap.className = 'radce ' + (idle.length ? 'warn' : fresh.length ? 'go' : 'soon');
+        cap.textContent = idle.length ? stoji(idle) : fresh.length ? '✓ fronty běží' : '▶ ' + (out.todo[0] || 'Rádce: otevři Budovy planety');
+        cap.title = 'Rádce růstu: fronty staveb a výzkumu (odhad). Klik otevře časovou osu.';
+        return;
+      }
+      const it = pick(), { idle } = idleOf(nowAbs());
+      const ready = !!it && !(it.waitMin > 0);
+      cap.className = 'radce ' + (ready ? 'go' : 'soon');
+      cap.textContent = it ? '▶ ' + (ready ? 'Teď' : radceWait(it.waitMin).replace(/^z/, 'Z')) + ': ' + radceLabel(it.act) + ' · ' + radceShort(it.name)
+        : idle.length ? stoji(idle)
+          : out.todo.length ? '▶ ' + out.todo[0] : !st.planets.length ? '▶ Rádce: otevři Budovy planety' : '▶ Fronty běží';
+      cap.title = 'Rádce růstu: co dělat teď (odhad). Klik otevře plán na 7 dní.';
+    };
+    const close = () => { if (wrap) wrap.remove(); wrap = null; cap.focus(); };
+    const row = (k, href, n, label, sub, mono, pts, warn) => {
+      const r = el(href ? 'a' : 'div', 'cgp-rd-s');
+      if (href) { r.href = href; r.setAttribute('data-k', k); }
+      const w = el('span', warn ? 'w' : '', label);
+      if (sub) w.append(el('small', '', sub));
+      if (warn) w.append(el('small', 'cgp-rd-warn', String(warn))); // dlouhé varování se zalomí pod název, ne do úzkého sloupce
+      const m = el('span', 'cgp-rd-m', mono);
+      if (mono) m.title = mono;
+      r.append(el('span', 'n', n), w, m, el('span', 'cgp-rd-m cgp-rd-p', pts));
+      return r;
+    };
+    // „odhad“ + stáří dat a seznam „Otevři …“: stejné pro oba vzhledy
+    const dataAge = (now, fresh) => (fresh.length ? 'data před ' + fmtDur((now - Math.min(...fresh.map((p) => p.t))) / 3.6e6) : 'bez dat');
+    const todoList = () => {
+      const todo = out.todo.concat(st.hints).filter((t) => typeof t === 'string');
+      if (!todo.length) return null;
+      const ul = el('ul', 'cgp-rd-todo');
+      ul.append(...todo.map((t) => el('li', '', t)));
+      return ul;
+    };
+    const partsA = (now) => {
+      const kids = [modalHead('▶ Rádce růstu · plán na 7 dní', close)];
+      kids[0].querySelector('.cgp-mx')?.setAttribute('data-k', 'x');
+      // každá část a každý řádek zvlášť přes run(): vadný krok se jen vynechá, zbytek panelu se vykreslí
+      const { fresh, idle } = idleOf(now);
+      if (idle.length) run(() => {
+        const al = el('div', 'cgp-rd-al');
+        const lying = idle.reduce((s, p) => s + RES.reduce((x, k) => x + p.stock[k], 0), 0);
+        al.append(el('b', '', idle.length === fresh.length ? (fresh.length > 1 ? 'Všechny planety stojí (' + fresh.length + ').' : 'Planeta stojí.') : 'Stojí: ' + idle.map((p) => radceShort(p.name)).join(', ') + '.'),
+          ' Ve skladu leží ' + short(lying) + ' surovin. Suroviny ve skladu body nedávají.');
+        kids.push(al);
+      });
+      // Teď: hlavní krok v zeleném rámečku, ostatní planety pod ním
+      const main = pick();
+      if (main) run(() => {
+        const a = main.act, href = radceHref(a);
+        const nb = el(href ? 'a' : 'div', 'cgp-rd-now');
+        if (href) { nb.href = href; nb.setAttribute('data-k', 'now'); }
+        const meta = [msu(a.cost) > 0 ? 'Cena ' + resText(a.cost) + '.' : '', main.waitMin > 0 ? 'Suroviny budou ' + radceWait(main.waitMin) + '.' : '',
+          Number.isFinite(a.roiH) && a.roiH > 0 ? 'Vrátí se za ' + fmtDur(a.roiH) + '.' : '', a.gain > 0 ? 'Potom příjem +' + short(a.gain) + ' / h.' : ''].filter(Boolean).join(' ');
+        nb.append(...[el('b', '', (main.waitMin > 0 ? 'Další' : 'Teď') + ': ' + radceLabel(a) + ' · ' + main.name), meta ? el('span', '', meta) : null,
+          typeof a.why === 'string' && a.why !== radceLabel(a) ? el('span', '', a.why) : null].filter(Boolean));
+        kids.push(nb);
+      });
+      const rest = out.items.filter((it) => it !== main);
+      if (rest.length) {
+        kids.push(el('div', 'cgp-rd-day', 'Planety teď'));
+        rest.forEach((it, i) => run(() => {
+          const k = 'p' + i;
+          if (it.stale) { kids.push(row(k, radceHref({ kind: 'b', pid: it.pid }), '', 'Otevři Budovy planety', it.name, 'stará data', '')); return; }
+          if (it.act) {
+            const a = it.act;
+            kids.push(row(k, radceHref(a), '', radceLabel(a), it.name, a.warn ? 'počkej' : it.waitMin > 0 ? radceWait(it.waitMin) : 'hned', a.pts > 0 ? radcePts(a.pts) : '', a.warn));
+            return;
+          }
+          kids.push(row(k, radceHref({ kind: 'b', pid: it.pid }), '', it.busy ? 'Staví' : 'Nic výhodného', it.name, it.busy && it.until ? 'do ' + hms(it.until).slice(0, 5) : '', ''));
+        }));
+      }
+      // kroky plánu po dnech (časy hry, UTC), nejvýš 5 na den
+      const today = Date.parse(new Date(now).toISOString().slice(0, 10));
+      const days = new Map();
+      // planeta se starými daty: v plánu nic nehádáme (stejně jako „Teď“)
+      const old = new Set(st.planets.filter((p) => !fresh.includes(p)).map((p) => String(p.id)));
+      sim.steps.filter((s) => s && !old.has(String(s.pid))).forEach((s) => run(() => { const d = Math.round((Date.parse(new Date(s.t).toISOString().slice(0, 10)) - today) / 864e5); if (!days.has(d)) days.set(d, []); days.get(d).push(s); }));
+      let n = 0;
+      for (const [d, list] of days) {
+        kids.push(el('div', 'cgp-rd-day', d === 0 ? 'Dnes' : d === 1 ? 'Zítra' : 'Za ' + d + (d < 5 ? ' dny' : ' dní')));
+        list.slice(0, 5).forEach((s) => run(() => {
+          const a = s.act || {}, p = st.planets.find((q) => String(q.id) === String(s.pid));
+          const sub = a.kind === 'r' || a.kind === 'col' ? 'výzkum' : p ? radceShort(p.name) : a.kind === 'b' ? 'nová kolonie' : '';
+          kids.push(row('s' + (n + 1), radceHref(a), String(n + 1), radceLabel(a), sub, s.t <= now ? 'hned' : 've ' + hms(s.t).slice(0, 5), a.pts > 0 ? radcePts(a.pts) : a.kind === 'kol' ? '+příjem' : ''));
+          n++;
+        }));
+        if (list.length > 5) kids.push(el('div', 'cgp-mut', '+ ' + (list.length - 5) + ' dalších kroků'));
+      }
+      if (!days.size && st.planets.length) kids.push(el('div', 'cgp-mut', 'Plán nemá další kroky (chybí data nebo suroviny).'));
+      // křivka bodů na 7 dní + slovo „odhad“ a stáří dat
+      const foot = el('div', 'cgp-rd-f');
+      const cv = sim.curve;
+      if (cv.length > 1) run(() => {
+        const NS = 'http://www.w3.org/2000/svg', W = 190, H = 40;
+        const lo = cv[0].pts, hi = Math.max(lo + 1, ...cv.map((c) => c.pts));
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+        svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Odhad bodů na 7 dní');
+        const pl = document.createElementNS(NS, 'polyline');
+        pl.setAttribute('fill', 'none'); pl.setAttribute('stroke', '#e3b341'); pl.setAttribute('stroke-width', '2');
+        pl.setAttribute('points', cv.map((c, i) => (i * (W - 1) / (cv.length - 1)).toFixed(1) + ',' + (H - 2 - (c.pts - lo) / (hi - lo) * (H - 4)).toFixed(1)).join(' '));
+        svg.append(pl);
+        const last = cv[cv.length - 1], txt = el('span', '', 'Odhad: ');
+        txt.append(el('b', '', '+' + short(last.pts - lo) + ' bodů'), ' za 7 dní · příjem ' + short(cv[0].inc) + ' → ' + short(last.inc) + ' / h');
+        foot.append(svg, txt);
+      });
+      if (!foot.children.length) foot.append(el('span', '', 'Odhad'));
+      foot.append(el('span', '', dataAge(now, fresh)));
+      kids.push(foot, todoList());
+      return kids;
+    };
+    // vzhled B: fronta stavby každé planety + fronta výzkumu na časové ose; prázdné místo = stojí (ztracené body)
+    let wk = false; // přepínač Týden (7 dní) / 24 h
+    const partsB = (now) => {
+      const h = wk ? 168 : 24, win = wk ? '7 dní' : '24 h', lz = radceLanes(st, sim, out.items, h);
+      const kids = [modalHead('Rádce růstu · fronty na ' + win, close)];
+      kids[0].querySelector('.cgp-mx')?.setAttribute('data-k', 'x');
+      run(() => {
+        const mt = el('div', 'cgp-rd-mt');
+        const cell = (label, val, cls) => { const d = el('div', '', label + ' '); d.append(el('b', cls, val)); return d; };
+        const pc = (x) => Math.round(x) + ' %';
+        mt.append(cell('Využití front teď', pc(lz.useNow), lz.useNow < 90 ? 'bad' : 'good'), cell('S plánem', pc(lz.usePlan), lz.usePlan < 90 ? 'bad' : 'good'),
+          cell('Body za ' + win, '+' + short(Math.max(0, lz.pts)), 'pts'));
+        kids.push(mt);
+      });
+      const ln = el('div', 'cgp-rd-ln');
+      // blok = jen odkaz na stránku hry (pravidlo 7); šířky jsou % okna z radceLanes (0–100)
+      const seg = (cls, b, text, title, href, k) => {
+        const s = el(href ? 'a' : 'span', 'cgp-rd-sg ' + cls, text);
+        if (href) { s.href = href; s.setAttribute('data-k', k); }
+        s.style.left = b.l.toFixed(2) + '%';
+        s.style.width = b.w.toFixed(2) + '%';
+        s.title = title;
+        return s;
+      };
+      lz.lanes.forEach((L, i) => run(() => {
+        const nm = L.kind === 'r' ? 'Výzkum' : String(L.name || '').replace(/\s*\[\d+:\d+:\d+\]\s*$/, ''), co = /\[\d+:\d+:\d+\]/.exec(String(L.name || ''));
+        const lab = el('div', 'cgp-rd-lb', nm);
+        lab.append(el('small', '', L.kind === 'r' ? 'pro celý účet' : (co ? co[0] + ' · ' : '') + 'stavba'));
+        const tr = el('div', 'cgp-rd-tr');
+        tr.append(el('span', 'cgp-rd-nl'));
+        if (L.stale) {
+          const t = L.kind === 'r' ? 'Otevři Výzkum' : 'Otevři Budovy planety ' + nm;
+          tr.append(seg('idle', L.gaps[0], t, t + ' (stará nebo chybí data)', radceHref(L.kind === 'r' ? { kind: 'r' } : { kind: 'b', pid: L.id }), 'l' + i));
+        } else {
+          L.blocks.forEach((b, j) => { const t = radceLabel(b.act); tr.append(seg((L.kind === 'r' ? 'res' : 'plan') + (b.run ? ' run' : ''), b, t, t + (b.run ? ' · běží' : ' · plán (odhad)'), radceHref(b.act), 'l' + i + '-' + j)); });
+          L.gaps.forEach((g) => tr.append(seg('idle', g, 'stojí – ' + g.why, 'Fronta stojí: ' + g.why, '', '')));
+        }
+        ln.append(lab, tr);
+      }));
+      const ax = el('div', 'cgp-rd-ax');
+      ax.append(...(wk ? ['teď', '+1 d', '+2 d', '+3 d', '+4 d', '+5 d', '+6 d', '+7 d'] : ['teď', '+6 h', '+12 h', '+18 h', '+24 h']).map((t) => el('span', '', t)));
+      ln.append(el('div'), ax);
+      kids.push(ln);
+      const foot = el('div', 'cgp-rd-f');
+      const bt = el('button', 'cgp-rd-wk', wk ? '◂ 24 h' : 'Týden ▸');
+      bt.type = 'button';
+      bt.setAttribute('data-k', 'wk');
+      bt.setAttribute('aria-pressed', String(wk));
+      bt.addEventListener('click', () => { wk = !wk; run(fill); });
+      foot.append(el('span', '', 'Odhad · ' + dataAge(now, idleOf(now).fresh)), el('span', '', 'modrá = plán · fialová = výzkum · červená = stojí'), bt);
+      kids.push(foot, todoList());
+      return kids;
+    };
+    const fill = () => {
+      const now = nowAbs(), act = document.activeElement;
+      const keep = act && box.contains(act) ? act.getAttribute('data-k') : null;
+      box.replaceChildren(...(B ? partsB(now) : partsA(now)).filter(Boolean));
+      if (keep) (box.querySelector('[data-k="' + keep + '"]') || box).focus();
+    };
+    const open = () => {
+      if (wrap && wrap.isConnected) return;
+      wrap = el('div', 'cgp-help cgp-radce' + (B ? ' b' : ''));
+      box = el('div');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Rádce růstu');
+      box.tabIndex = -1;
+      wrap.append(box);
+      wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+      wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+      document.body.append(wrap);
+      run(fill);
+      box.focus();
+    };
+    cap.addEventListener('click', () => run(open));
+    const compute = () => {
+      st = radceState(nowAbs());
+      radceDup = radceDupOf(st.planets.concat(st.missing || []));
+      out = radceNow(st);
+      sim = st.planets.length ? radceSim(st) : { steps: [], curve: [] };
+      paintCap();
+      if (wrap && wrap.isConnected) fill();
+    };
+    // přepočet nejvýš 1× za 15 s; změna během čekání se nezahodí, spočítá se na konci
+    let last = Date.now(), tm = 0;
+    const later = () => {
+      if (tm) return;
+      tm = setTimeout(() => { tm = 0; last = Date.now(); run(compute); }, Math.max(0, last + 15000 - Date.now()));
+    };
+    compute();
+    addEventListener('storage', (e) => { if (e.key && /^cgplus:(timers|radce):/.test(e.key)) later(); });
+    setInterval(later, 60000); // konec stavby a odpočty bez nového načtení stránky
   }
 
   // ---------- N10: plán staveb ----------
@@ -3278,6 +4332,11 @@
       loot: res * rate,
       debris: debrisHead ? parseNum(debrisHead.querySelector('[data-tooltip]')?.getAttribute('data-tooltip')) : 0,
       lcCount: lcM ? Number(lcM[1]) : NaN,
+      // počty lodí od hry (menu „Kořist“): podle nich se pozná stará nosnost (spyUnits)
+      cnt: Object.fromEntries(['large_cargo', 'small_cargo', 'pathfinder'].map((k) => {
+        const m = new RegExp(k + '%5D=(\\d+)').exec(d.querySelector('.loot-menu a[href*="' + k + '"]')?.getAttribute('href') || '');
+        return [k, m ? Number(m[1]) : NaN];
+      })),
       lootHref: lc ? lc.getAttribute('href') : '',
       simHref: d.querySelector('a[href*="combat-simulator"]')?.getAttribute('href') || '',
       spyBtn: d.querySelector('button[onclick^="notifSendSpy("]'),
@@ -3296,6 +4355,9 @@
     const rows = [...document.querySelectorAll('details.spy-row')];
     if (!header || !rows.length || document.getElementById('cgp-spy')) return;
     const data = rows.map(readSpyRow);
+    // stará nosnost (po výzkumu, Flotila neotevřená): opravit podle počtů lodí od hry, Flotila ji pak přepíše přesnou
+    const fixU = spyUnits(loadObj(UNITS_KEY), data.map((r) => ({ loot: r.loot, n: r.cnt })));
+    if (Object.keys(fixU).length) saveObj(UNITS_KEY, { ...loadObj(UNITS_KEY), ...fixU });
     const W = isOn('waves');
     const openW = new Set(); // rozbalené vlny (souřadnice)
     const st = {}; // st.from = planeta, ze které posílám
@@ -5238,6 +6300,16 @@
   if (PAGE === 'fleet' && isOn('waves')) run(fleetAttacks);
   if (PAGE === 'fleet' && isOn('guard')) run(fleetGuard);
   if (PAGE === 'fleet' && isOn('fsq')) run(fsGuard);
+  // Rádce růstu: sběr dat jen se zapnutým rádcem
+  if (RADCE_ON) {
+    if (PAGE === 'buildings') run(recordRadceBuildings);
+    if (PAGE === 'empire') run(recordRadceEnergy);
+    if (PAGE === 'researches' || PAGE === 'researches/ships') run(recordRadceResearch);
+    if (PAGE === 'leveling') run(recordRadceMissions);
+    if (PAGE === 'academy') run(recordRadceAcademy);
+    if (inGame) { run(recordRadceCargo); setInterval(() => run(recordRadceCargo), 15000); }
+    if (inGame) run(radceUi); // po watch() (kapsle .cgp-tb) a po sběru dat
+  }
   if (PAGE === 'buildings' && isOn('fsq')) run(() => scanQueue('building'));
   if ((PAGE === 'researches' || PAGE === 'researches/ships') && isOn('fsq')) run(() => scanQueue('research'));
 })();

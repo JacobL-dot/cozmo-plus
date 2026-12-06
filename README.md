@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.24.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.25.0**.
 
 ## Aktualizace
 
@@ -46,6 +46,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
 | Lišta flotil | Kolik surovin se vrací domů |
 | Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě |
+| Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (fronty na časové ose). Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
 
 ## Odkud se berou data
@@ -57,6 +58,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 - **Letící vlny:** lišta flotil (lodě v bublině). Vlna vezme nejvýš tolik, kolik lodě unesou; zbytek jde dalším vlnám.
 - **Špionáž pro Flotilu:** Oznámení → Špionáž. **Úroveň piráta (t):** stránka Piráti. **Životnost pirátů:** Wiki → Piráti.
 - **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
+- **Rádce růstu:** Budovy každé planety, Impérium (energie), Výzkum, Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“.
 - **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).
 
 ## Nastavení a záloha

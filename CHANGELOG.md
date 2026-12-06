@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.25.0 – 2026-12-06
+- **🧭 Rádce růstu (nový, výchozí vypnutý):** radí, co stavět a zkoumat, aby účet rostl co nejrychleji. Zapneš ho v ⚙ Nastavení → Rádce růstu. V horní liště je pak kapsle s krokem „Teď“, například „▶ Teď: Sklad kovu 1 · Kolonie“. Klik otevře plán na 7 dní.
+- **Dva vzhledy:** A = seznam kroků po dnech s křivkou bodů. B = fronty staveb a výzkumu na časové ose (24 h nebo týden), červeně čas, kdy planeta stojí, a proč.
+- **Každá planeta zvlášť:** rádce hlídá planety, které nic nestaví, suroviny, které leží ve skladu, a planety se starými daty („Otevři Budovy planety X“). Počítá i náklad z flotil na cestě domů, nevyzvednuté odměny misí a novou kolonii po Astrofyzice.
+- **Jen radí:** každý krok je odkaz na stránku hry. Klikáš ty (pravidlo 7). Data čte jen ze stránek, které otevřeš.
+- **Oprava kořisti ve Špionáži:** vlny kořisti počítaly se starou nosností lodí (třeba po výzkumu). Nosnost se teď opraví jen nahoru a jen podle počtů lodí od hry. Bez nosnosti z Flotily nic nehádá.
+
 ## 1.24.0 – 2026-12-06
 - **Simulátor: „🛡 Nejmenší ztráty + nejméně lodí“:** výpočet nejdřív najde nejmenší ztráty. Z flotil se ztrátami nejvýš o 5 % vyššími pak vybere tu s nejméně loďmi (dřív s nejmenším palivem). Proti 100 malým nákladním lodím teď radí 2 Reapery místo 10 těžkých stíhaček. Platí pro „⭐ Nejlepší“ i „🧩 Nejefektivnější mix“.
 - **Simulátor si pamatuje poslední volbu** typu lodi i cíle u 🧮 Spočítat, pro každý vesmír zvlášť. Volba je i v záloze.
