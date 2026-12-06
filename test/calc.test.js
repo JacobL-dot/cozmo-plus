@@ -661,4 +661,32 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(debrisRec({ deb: 100000 }, { recycler: 20000 }, 10).n, 6);
 }
 
+// Cíl „Nejmenší ztráty + nejméně lodí“ (1.24.0): v pásmu nejmenších ztrát (+5 %) vyhraje flotila s nejméně loďmi
+{
+  const { cgBest, cgMix, cgFuel } = require('../cozmo-plus.user.js');
+  const hra = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'sim-hra.json'), 'utf8')).list;
+  const ta = hra[0].ta;
+  const td = hra[0].td;
+  const cnt = (f) => Object.values(f).reduce((x, n) => x + n, 0);
+  const avail = { battleship: 5000, light_fighter: 200000, cruiser: 20000, heavy_fighter: 30000, reaper: 2000 };
+  // malá nákladní: bez ztrát vyhraje 10 těžkých stíhaček (nejmenší palivo) i 2 Reapery; staré pravidlo vybralo 10 stíhaček
+  const cases = [[avail, { small_cargo: 100 }], [avail, { light_fighter: 500 }], [avail, { rocket_launcher: 50 }], [avail, { light_fighter: 2000, rocket_launcher: 500 }]];
+  let differs = 0;
+  for (const [avail, def] of cases) {
+    const fuel = (f) => cgFuel(f, 20000) * 3;
+    const plans = cgBest(avail, def, ta, td, 10, fuel, 'loss');
+    const minL = Math.min(...plans.map((p) => p.res.lossA.msu));
+    const tol = Math.max(minL * 0.05, Math.max(...plans.map((p) => p.res.lossD.msu)) * 0.001);
+    const band = plans.filter((p) => p.res.lossA.msu <= minL + tol);
+    assert.strictEqual(cnt(plans[0].fleet), Math.min(...band.map((p) => cnt(p.fleet))), 'v pásmu ztrát není nejméně lodí: ' + JSON.stringify(band.map((p) => [p.type, cnt(p.fleet), Math.round(p.res.lossA.msu)])));
+    if (band.length > 1 && new Set(band.map((p) => cnt(p.fleet))).size > 1) differs++;
+    // mix: ztráty nejvýš jako nejlepší plán, lodí nejvýš jako plán se stejnými ztrátami (nikdy víc lodí za stejné ztráty)
+    const mx = cgMix(avail, def, ta, td, 10, fuel, 'loss', plans.map((p) => p.fleet));
+    assert.ok(mx.res.lossA.msu <= minL + 1e-6, 'mix horší ve ztrátách');
+    const same = plans.filter((p) => p.res.lossA.msu <= mx.res.lossA.msu + 1e-6);
+    if (same.length) assert.ok(cnt(mx.fleet) <= Math.min(...same.map((p) => cnt(p.fleet))), 'mix má víc lodí než plán se stejnými ztrátami');
+  }
+  assert.ok(differs >= 1, 'žádný případ nemá v pásmu ztrát flotily s různým počtem lodí – test nic neověřuje');
+}
+
 console.log('OK – všechny testy výpočtů prošly');

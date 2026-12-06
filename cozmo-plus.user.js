@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.23.1
+// @version      1.24.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -442,7 +442,7 @@
   };
   // Plán pro každý bojový typ zvlášť (type = klíč lodi) a pro všechny bojové dohromady (type = 'all').
   // Pro každý: nejmenší vítězná velikost (půlením) a pár větších. Cíl (mode), výchozí podle hráče 22. 11. 2026:
-  //  'loss'  = nejmenší ztráty; mezi flotilami se ztrátami nejvýš o 5 % vyššími vybere nejmenší palivo, pak nejlevnější,
+  //  'loss'  = nejmenší ztráty; mezi flotilami se ztrátami nejvýš o 5 % vyššími vybere nejméně lodí, pak nejmenší palivo (1.24.0, Jakub),
   //  'cheap' = nejlevnější výhra: skóre ztráty + palivo, nejlevnější flotila se skóre nejvýš o 10 % horším,
   //  'few'   = nejméně lodí (při shodě nejlevnější).
   // Vrátí všechny plány { type, label, fleet, res, fuel, score } – první je nejlepší, ostatní podle ztrát.
@@ -470,7 +470,7 @@
       }
       const min = Math.min(...c.map((x) => x.res.lossA.msu));
       const tol = Math.max(min * 0.05, Math.max(...c.map((x) => x.res.lossD.msu)) * 0.001);
-      return c.filter((x) => x.res.lossA.msu <= min + tol).sort((x, y) => x.fuel - y.fuel || cost(x.fleet) - cost(y.fleet))[0];
+      return c.filter((x) => x.res.lossA.msu <= min + tol).sort((x, y) => count(x.fleet) - count(y.fleet) || x.fuel - y.fuel || cost(x.fleet) - cost(y.fleet))[0];
     };
     const search = (make, type, label) => {
       if (!run(make(1)).ok) return;
@@ -490,7 +490,7 @@
   // Nejefektivnější mix (1.17.1): kombinace více typů lodí proti složení nepřítele. Lokální hledání nad výpočtem boje:
   // ze startů (plány cgBest) zkouší přidat / ubrat kousek každého typu a vyměnit kus jednoho typu za stejně drahý kus jiného
   // (tak najde protiváhy: rychlopalbu, štít proti slabé zbrani …). Kroky se zjemňují 25 % → 0,2 % dostupných lodí.
-  // Cíl jako u cgBest: 'loss' = nejdřív nejmenší ztráty, pak v pásmu +5 % co nejméně paliva a nejlevnější flotila;
+  // Cíl jako u cgBest: 'loss' = nejdřív nejmenší ztráty, pak v pásmu +5 % co nejméně lodí a nejmenší palivo;
   // 'cheap' = ztráty + palivo, pak v pásmu +10 % nejlevnější; 'few' = nejméně lodí. Mix nikdy nevyjde hůř než nejlepší start
   // v hlavní veličině (ztráty / ztráty + palivo / počet lodí).
   // shortcut: najde velmi dobrý mix, ne zaručeně nejlepší ze všech kombinací; strop 4000 bitev (desítky ms).
@@ -554,8 +554,10 @@
       // pásmo pro levnější flotilu, ale nikdy horší než nejlepší start (jinak by mix prohrál s jedním typem lodi)
       const startVal = Math.min(...st.map(run).filter((x) => x && win(x)).map(val));
       const lim = Math.min(startVal, val(r1) * (mode === 'cheap' ? 1.1 : 1.05) + r1.res.lossD.msu * (mode === 'cheap' ? 0.002 : 0.001));
-      const o2 = mode === 'cheap' ? (x) => x.cost : (x) => x.fuel * 1e6 + x.cost;
-      r = descend(r1.fleet, o2, (x) => win(x) && val(x) <= lim) || r1;
+      // loss: počet lodí rozhoduje; palivo jen při shodě (fuel / (fuel + 1) < 1 nepřebije ani 1 loď)
+      const o2 = mode === 'cheap' ? (x) => x.cost : (x) => x.count + x.fuel / (x.fuel + 1);
+      // lokální hledání nemusí dojít k menšímu startu (krok je zlomek dostupných lodí) → vezmi i start ze stejného pásma
+      r = bestOf([descend(r1.fleet, o2, (x) => win(x) && val(x) <= lim) || r1, ...st.map(run).filter((x) => x && win(x) && val(x) <= lim)], o2);
     }
     return r && { type: 'mix', label: 'nejefektivnější mix', fleet: r.fleet, res: r.res, fuel: r.fuel, score: r.score, evals };
   };
@@ -1317,7 +1319,7 @@
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|atkp:)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -4263,6 +4265,7 @@
     if (typeof window.loadFromPlanetForSlot !== 'function' || typeof window.renderResults !== 'function') return;
     const CAL_KEY = 'cgplus:simcal:' + UNI;
     const SURE_KEY = 'cgplus:simsure:' + UNI; // { off: true } = jistá výhra vypnutá (výchozí zapnutá)
+    const PICK_KEY = 'cgplus:simpick:' + UNI; // { ship, mode } = poslední volba u 🧮 Spočítat
     const fit = () => cgFitK(loadObj(CAL_KEY).list);
     const OFF = { a: 'cgplus:simoff:' + UNI, d: 'cgplus:simoffd:' + UNI }; // jednotky, které výpočet nemá brát ({ typ: true })
     const isOff = (side, t) => !!loadObj(OFF[side])[t];
@@ -4390,9 +4393,15 @@
       sel.append(new Option('⭐ Nejlepší', 'best'), new Option('🧩 Nejefektivnější mix', 'mix'), ...SIM_COMBAT.map((t) => new Option(CG_U[t][8], t)));
       const mode = el('select', 'px-2 py-1.5 bg-dark-600 text-dark-200 border border-dark-500 rounded text-sm cgp-sim-mode');
       mode.setAttribute('aria-label', 'Co je nejdůležitější');
-      mode.append(new Option('🛡 Nejmenší ztráty', 'loss'), new Option('💰 Nejlevnější výhra', 'cheap'), new Option('⚡ Nejméně lodí', 'few'));
-      mode.title = 'Nejmenší ztráty: co nejméně zničených lodí, pak nejmenší palivo.\nNejlevnější výhra: nejmenší součet ztrát a paliva.\nNejméně lodí: nejmenší počet lodí, který ještě vyhraje.';
-      [sel, mode].forEach((x) => x.addEventListener('change', () => { if (slot.querySelector('.cgp-sim-ans')) compute(slot); }));
+      mode.append(new Option('🛡 Nejmenší ztráty + nejméně lodí', 'loss'), new Option('💰 Nejlevnější výhra', 'cheap'), new Option('⚡ Nejméně lodí', 'few'));
+      mode.title = 'Nejmenší ztráty + nejméně lodí: co nejméně zničených lodí; ze flotil se ztrátami nejvýš o 5 % vyššími ta s nejméně loďmi.\nNejlevnější výhra: nejmenší součet ztrát a paliva.\nNejméně lodí: nejmenší počet lodí, který ještě vyhraje.';
+      // poslední volba typu lodi a cíle (1.24.0); neznámá hodnota (stará záloha, zmizelá loď) → výchozí
+      const pick = loadObj(PICK_KEY);
+      [[sel, pick.ship], [mode, pick.mode]].forEach(([x, v]) => { if (typeof v === 'string' && [...x.options].some((o) => o.value === v)) x.value = v; });
+      [sel, mode].forEach((x) => x.addEventListener('change', () => {
+        saveObj(PICK_KEY, { ship: sel.value, mode: mode.value });
+        if (slot.querySelector('.cgp-sim-ans')) compute(slot);
+      }));
       const row = el('div', 'flex items-center gap-2 flex-wrap');
       const sure = el('input', 'bg-dark-900 border border-dark-500 rounded text-accent-blue focus:ring-1 focus:ring-accent-blue cgp-sim-sure');
       sure.type = 'checkbox';

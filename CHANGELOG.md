@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.24.0 – 2026-12-06
+- **Simulátor: „🛡 Nejmenší ztráty + nejméně lodí“:** výpočet nejdřív najde nejmenší ztráty. Z flotil se ztrátami nejvýš o 5 % vyššími pak vybere tu s nejméně loďmi (dřív s nejmenším palivem). Proti 100 malým nákladním lodím teď radí 2 Reapery místo 10 těžkých stíhaček. Platí pro „⭐ Nejlepší“ i „🧩 Nejefektivnější mix“.
+- **Simulátor si pamatuje poslední volbu** typu lodi i cíle u 🧮 Spočítat, pro každý vesmír zvlášť. Volba je i v záloze.
+
 ## 1.23.1 – 2026-12-05
 - **Doba letu podle vesmíru:** doplněk zná rychlost flotily každého vesmíru (Atlas ×3, Aurora ×5 …) a sám si ji ověří ze stránky Flotila. V Atlasu radil poslat recyklátory pozdě, protože počítal let o 40 % kratší.
 - **Palivo jako ve hře:** ve smíšené flotile letí rychlejší lodě pomaleji a spotřebují méně deuteria. Doplněk to teď počítá stejně jako hra, i s 1 deuteriem navíc.
