@@ -7,6 +7,18 @@ assert.strictEqual(parseNum(' 38.587.723 '), 38587723);
 assert.strictEqual(parseNum('0'), 0);
 assert.ok(Number.isNaN(parseNum('—')));
 
+// parseAmt: zkrácená čísla z lišty flotil (Aurora, 6. 12. 2026: „1,9B“ se četlo jako 19)
+{
+  const { parseAmt } = require('../cozmo-plus.user.js');
+  assert.strictEqual(parseAmt('1,9B'), 1.9e9);
+  assert.strictEqual(parseAmt('691M'), 691e6);
+  assert.strictEqual(parseAmt(' 38,8K '), 38800);
+  assert.strictEqual(parseAmt('2T'), 2e12);
+  assert.strictEqual(parseAmt('38.587.723'), 38587723);
+  assert.strictEqual(parseAmt('168549'), 168549);
+  assert.ok(Number.isNaN(parseAmt('—')));
+}
+
 // fillHours: skutečná čísla z Impéria (Aurora, 12. 11. 2026)
 assert.strictEqual(fillHours(38587723, 10240000, 833366), 0);           // Homelab přeplněný
 assert.ok(Math.abs(fillHours(1010894, 2560000, 241471) - 6.415) < 0.01); // kolonie [8:449:11]
@@ -1258,6 +1270,9 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(s.acc.all, s.planets, 'acc.all = všechny planety');
   assert.strictEqual(s.loot.metal, 3000, 'kořist: průměr dnů se záznamem, dnešek se nepočítá');
   assert.ok(s.hints.includes('Otevři Úroveň velitele (mise)') && !s.hints.includes('Otevři Impérium (energie planet)'), JSON.stringify(s.hints));
+  // všechny mise hotové (Aurora 50/50): záznam bez misí s done → žádná výzva „Otevři Úroveň velitele“
+  const sd = radceStateOf({ b: { 1: rec() }, known: known.slice(0, 1), m: { t: NOW, claim: null, next: [], done: true } }, NOW);
+  assert.ok(!sd.hints.includes('Otevři Úroveň velitele (mise)'), JSON.stringify(sd.hints));
   const n = radceNow(s);
   assert.ok(n.items[0].act && n.todo.includes('Otevři Budovy planety Beta'), JSON.stringify(n.todo));
   assert.ok(Array.isArray(radceSim(s).steps));
@@ -1494,6 +1509,39 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(radcePick([it('1', 'b', 50), it('2', 'b', 1, { waitMin: 30 })]).pid, '1', 'čekající nepředběhne hotový');
   assert.strictEqual(radcePick([it('1', 'b', 5, { waitMin: 90 }), it('2', 'b', 9, { waitMin: 20 }), it('3', 'b', 1, { waitMin: Infinity })]).pid, '2');
   assert.strictEqual(radcePick([{ pid: '1', act: { kind: 'claim', roiH: 0, warn: 'x' } }, { pid: '2', stale: true }]), null);
+}
+
+// Rádce růstu, vzhled B (Osa): řádky z radceNow().items, logaritmická osa teď … 7 dní (Aurora: stavba minuty, čekání dny)
+{
+  const { radceAxis, radceAxisX } = require('../cozmo-plus.user.js');
+  const NOW = 1.7e12, b = (L) => ({ kind: 'b', type: 'metal_mine', L, cost: {}, roiH: 10 });
+  const ax = radceAxis({ now: NOW, acc: { research: { astrophysics: { level: 18, busy: NOW + 90 * 6e4 }, energy_technology: { level: 3, busy: 0 } } } }, [
+    { pid: 'W', name: 'Gemini [5:449:9]', act: b(51), waitMin: 3137 },
+    { pid: 'O', name: 'Trans-08', stale: true },
+    { pid: 'G', name: 'Fable', act: b(43) },
+    { pid: 'S', name: 'Trans-11', act: b(31), waitMin: 4 },
+    { pid: 'B', name: 'Astra', busy: true, until: NOW + 125 * 6e4 },
+    { pid: 'N', name: 'Sol', act: b(46), waitMin: Infinity, why: 'Suroviny nestačí ani do 7 dnů' },
+    { pid: 'X', name: 'Opus' },
+    { pid: 'G', name: 'Fable', act: { kind: 'claim', roiH: 0 } },
+    null, 'x',
+  ]);
+  assert.deepStrictEqual(ax.rows.map((r) => r.pid + ':' + r.kind), ['G:go', 'G:go', 'S:soon', 'B:busy', 'W:wait', 'N:none', 'X:none', 'O:old'], 'pořadí: hned (odměna první), podle času, nic, stará data');
+  assert.strictEqual(ax.rows[0].act.kind, 'claim', 'odměna mise první');
+  assert.strictEqual(ax.ready, 1, 'odměna mise ani dvojí řádek planety se nepočítá dvakrát');
+  assert.strictEqual(ax.nextMin, 4, 'další krok za 4 min');
+  assert.strictEqual(ax.rows.find((r) => r.kind === 'busy').min, 125);
+  assert.strictEqual(ax.rows.find((r) => r.pid === 'N').why, 'Suroviny nestačí ani do 7 dnů');
+  assert.deepStrictEqual(ax.research, { kind: 'run', type: 'astrophysics', L: 19, end: NOW + 90 * 6e4, min: 90 });
+  for (const r of ax.rows) assert.ok(Number.isFinite(r.min) && r.min >= 0, r.pid + ' min');
+  const e = radceAxis(null, null);
+  assert.deepStrictEqual([e.rows, e.ready, e.nextMin, e.research], [[], 0, null, { kind: 'free' }], 'bez dat nic nevyhodí');
+  assert.strictEqual(radceAxisX(0), 0);
+  assert.strictEqual(radceAxisX(-5), 0);
+  assert.strictEqual(radceAxisX(NaN), 0);
+  assert.strictEqual(radceAxisX(7 * 1440), 100);
+  assert.strictEqual(radceAxisX(1e9), 100, 'za koncem osy = okraj');
+  assert.ok(radceAxisX(4) > 10 && radceAxisX(60) < radceAxisX(1440), 'minuty jsou vidět, osa roste');
 }
 
 console.log('OK – všechny testy výpočtů prošly');

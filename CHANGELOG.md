@@ -1,5 +1,10 @@
 # Changelog – CozmoGame Plus
 
+## 1.26.0 – 2026-12-06
+- **🧭 Rádce růstu, nový vzhled B „Osa“:** větší a čitelnější okno. Nahoře jedna věta, například „6 planet může stavět teď. Další za 6 min.“ Pod ní každá planeta na jednom řádku a tečka na ose teď → 15 min → 1 h → 6 h → 1 den → 3 dny → 7 dní. Zelená = stav teď, žlutá = brzy, modrá = čeká na suroviny, kroužek = staví. Klik na řádek otevře Budovy planety. Výzkum má fialový pruh.
+- **Oprava misí:** když jsou všechny mise hotové, rádce už nehlásí „Otevři Úroveň velitele“.
+- **Oprava nákladu flotil:** náklad zkrácený na K/M/B (např. 1,2M) se teď čte správně. U těžby rádce bere přesný výnos.
+
 ## 1.25.0 – 2026-12-06
 - **🧭 Rádce růstu (nový, výchozí vypnutý):** radí, co stavět a zkoumat, aby účet rostl co nejrychleji. Zapneš ho v ⚙ Nastavení → Rádce růstu. V horní liště je pak kapsle s krokem „Teď“, například „▶ Teď: Sklad kovu 1 · Kolonie“. Klik otevře plán na 7 dní.
 - **Dva vzhledy:** A = seznam kroků po dnech s křivkou bodů. B = fronty staveb a výzkumu na časové ose (24 h nebo týden), červeně čas, kdy planeta stojí, a proč.

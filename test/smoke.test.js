@@ -63,10 +63,9 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy']) for (const page of page
     const from = made.length;
     (rc[0].on.click || []).forEach((f) => f());
     assert.ok(made.length > from + 5, page + ': panel se nevykreslil');
-    const wk = made.slice(from).filter((n) => n.className === 'cgp-rd-wk'); // vzhled B: přepnout na Týden
-    assert.strictEqual(wk.length, /^B/.test(String(radce)) ? 1 : 0, page + ': přepínač Týden');
-    wk.forEach((n) => n.on.click.forEach((f) => f()));
-    if (wk.length) assert.ok(made.slice(from).some((n) => /^cgp-rd-sg plan/.test(n.className) && /^\/aurora\/buildings\?planet=1/.test(n.href)), page + ': blok plánu s odkazem');
+    // vzhled B (Osa): řádek planety je odkaz na její Budovy; přepínač Týden už není (osa ukazuje 7 dní)
+    if (/^B/.test(String(radce))) assert.ok(made.slice(from).some((n) => n.className === 'lb' && /^\/aurora\/buildings\?planet=1/.test(n.href)), page + ': řádek osy s odkazem');
+    assert.ok(!made.slice(from).some((n) => n.className === 'cgp-rd-wk'), page + ': přepínač Týden');
     const bad = made.slice(from).map((n) => [n.textContent, n.href, n.style.left, n.style.width, n.title].filter((x) => x != null).join(' ')).filter((t) => /undefined|null|NaN/.test(t));
     assert.deepStrictEqual(bad, [], page + ': panel');
   }
