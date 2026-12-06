@@ -24,13 +24,13 @@ const node = () => {
 // průchody: vypnuto (bez nastavení se nesmí zapsat žádný klíč cgplus:radce:*), zapnuto s bohatou planetou,
 // zapnuto s planetou bez surovin a příjmu (nic se do 7 dní nezaplatí: kapsle musí říct, že planeta stojí, ne „Fronty běží“)
 // vzhled B (Fronty): planeta bez stavby = „⛔ Atlas stojí“, planeta, která staví = „✓ fronty běží“
-for (const radce of [false, true, 'idle', 'B', 'Bbusy']) for (const page of pages) {
+for (const radce of [false, true, 'idle', 'B', 'Bbusy', 'Bwait']) for (const page of pages) {
   const warnings = [];
   const store = {};
   if (radce) {
-    const B = radce === 'B' || radce === 'Bbusy';
+    const B = /^B/.test(String(radce));
     store['cgplus:settings'] = JSON.stringify({ radce: B ? { on: true, view: 'B' } : { on: true } });
-    const rich = radce !== 'idle', rate = rich ? 1 : 0;
+    const rich = radce !== 'idle' && radce !== 'Bwait', rate = radce !== 'idle' ? 1 : 0;
     store['cgplus:radce:b:aurora'] = JSON.stringify({ 1: { t: Date.now(), pn: 'Atlas [1:2:3]', lv: { metal_mine: 10, crystal_mine: 8, deuterium_synthesizer: 5, solar_plant: 12 },
       fill: { metal: { rate: 3000 * rate, cap: 1e8 }, crystal: { rate: 1500 * rate, cap: 1e8 }, deuterium: { rate: 800 * rate, cap: 1e8 } },
       stock: rich ? { metal: 1e7, crystal: 1e7, deuterium: 1e7 } : { metal: 0, crystal: 0, deuterium: 0 },
@@ -74,7 +74,8 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy']) for (const page of page
   if (!radce) assert.strictEqual(rc.length, 0, 'vypnutý rádce nekreslí kapsli: ' + page);
   else {
     assert.strictEqual(rc.length, 1, 'kapsle rádce: ' + page);
-    const want = radce === true ? /^▶ Teď: .+ · Atlas$/ : radce === 'Bbusy' ? /^✓ fronty běží$/ : /^⛔ Atlas stojí$/;
+    // B mluví stejně jako věta nahoře v panelu Osa („… může stavět“), ne „stojí“
+    const want = radce === true ? /^▶ Teď: .+ · Atlas$/ : radce === 'Bbusy' ? /^✓ fronty běží$/ : radce === 'B' ? /^▶ Atlas může stavět$/ : radce === 'Bwait' ? /^⏳ Další stavba za .+$/ : /^⛔ Atlas stojí$/;
     assert.ok(want.test(rc[0].textContent) && !/undefined|null|NaN/.test(rc[0].textContent), page + ': ' + rc[0].textContent);
   }
 }

@@ -1,5 +1,8 @@
 # Changelog – CozmoGame Plus
 
+## 1.26.1 – 2026-12-06
+- **🧭 Rádce růstu, kapsle u vzhledu B:** kapsle teď mluví stejně jako panel Osa. Ukazuje „▶ 6 planet může stavět“, a když nemůže stavět žádná planeta, „⏳ Další stavba za 6 min“. „⛔ … stojí“ ukáže jen tehdy, když planeta nemá co stavět ani do 7 dní.
+
 ## 1.26.0 – 2026-12-06
 - **🧭 Rádce růstu, nový vzhled B „Osa“:** větší a čitelnější okno. Nahoře jedna věta, například „6 planet může stavět teď. Další za 6 min.“ Pod ní každá planeta na jednom řádku a tečka na ose teď → 15 min → 1 h → 6 h → 1 den → 3 dny → 7 dní. Zelená = stav teď, žlutá = brzy, modrá = čeká na suroviny, kroužek = staví. Klik na řádek otevře Budovy planety. Výzkum má fialový pruh.
 - **Oprava misí:** když jsou všechny mise hotové, rádce už nehlásí „Otevři Úroveň velitele“.

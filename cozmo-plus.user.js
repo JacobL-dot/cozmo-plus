@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.26.0
+// @version      1.26.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -3194,13 +3194,19 @@
       const fresh = st.planets.filter((p) => now - p.t <= RADCE_STALE);
       return { fresh, idle: fresh.filter((p) => !(p.busyUntil > now)) };
     };
+    const planetN = (n) => (n === 1 ? '1 planeta může' : n < 5 ? n + ' planety můžou' : n + ' planet může');
     const stoji = (idle) => '⛔ ' + (idle.length === 1 ? radceShort(idle[0].name) + ' stojí' : idle.length + (idle.length < 5 ? ' planety stojí' : ' planet stojí'));
     const paintCap = () => {
       if (B) {
-        const { fresh, idle } = idleOf(nowAbs());
-        cap.className = 'radce ' + (idle.length ? 'warn' : fresh.length ? 'go' : 'soon');
-        cap.textContent = idle.length ? stoji(idle) : fresh.length ? '✓ fronty běží' : '▶ ' + (out.todo[0] || 'Rádce: otevři Budovy planety');
-        cap.title = 'Rádce růstu: fronty staveb a výzkumu (odhad). Klik otevře časovou osu.';
+        // stejná věta jako nahoře v panelu Osa: kolik planet může stavět teď, jinak kdy další
+        const { fresh, idle } = idleOf(nowAbs()), ax = radceAxis(st, out.items);
+        const go = ax.rows.filter((r) => r.kind === 'go' && r.act.kind !== 'claim');
+        const next = ax.rows.filter((r) => r.kind === 'soon' || r.kind === 'wait').map((r) => r.min);
+        cap.className = 'radce ' + (ax.ready ? 'go' : next.length ? 'soon' : idle.length ? 'warn' : fresh.length ? 'go' : 'soon');
+        cap.textContent = ax.ready ? '▶ ' + (ax.ready === 1 ? radceShort(go[0].name) + ' může' : planetN(ax.ready)) + ' stavět'
+          : next.length ? '⏳ Další stavba ' + radceWait(Math.min(...next))
+            : idle.length ? stoji(idle) : fresh.length ? '✓ fronty běží' : '▶ ' + (out.todo[0] || 'Rádce: otevři Budovy planety');
+        cap.title = 'Rádce růstu: kdy může která planeta stavět (odhad). Klik otevře osu.';
         return;
       }
       const it = pick(), { idle } = idleOf(nowAbs());
@@ -3312,7 +3318,6 @@
     };
     // vzhled B (Osa): kdy může každá planeta stavět, na logaritmické ose teď … 7 dní (radceAxis); body, výzkum a „Otevři …“ dole
     const AX_TICKS = [[0, 'teď'], [15, '15 min'], [60, '1 h'], [360, '6 h'], [1440, '1 den'], [4320, '3 dny'], [RADCE_AXIS_MAX, '7 dní']];
-    const planetN = (n) => (n === 1 ? '1 planeta může' : n < 5 ? n + ' planety můžou' : n + ' planet může');
     const partsB = (now) => {
       const ax = radceAxis(st, out.items);
       const kids = [modalHead('Rádce růstu', close)];
