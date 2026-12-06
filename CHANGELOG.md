@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.27.1 – 2026-12-06
+- **🧭 Rádce růstu vidí přivezené suroviny:** když se flotila vrátí s kořistí (pirát, expedice), rádce náklad přičte k planetě. Planeta, která čekala na suroviny, hned ukáže, že může stavět.
+- **Čerstvé suroviny z horní lišty:** když otevřeš planetu, rádce vezme její skutečné suroviny z horní lišty. Nemusíš kvůli tomu otevírat Impérium.
+
 ## 1.27.0 – 2026-12-06
 - **🧭 Rádce růstu čte Impérium:** jedno otevření Impéria obnoví všechny planety najednou: úrovně budov, suroviny, produkci, sklady a stavební frontu. Planety už nemusíš proklikávat.
 - **Budovy stačí otevřít jednou:** z nich rádce zná ceny. Pro nové úrovně je přepočítá sám. Ve hře ověřeno na 20 planetách: ceny, produkce a energie sedí přesně.

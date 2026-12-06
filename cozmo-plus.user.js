@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.27.0
+// @version      1.27.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1441,8 +1441,15 @@
     return { t, list };
   };
 
+  // Záznam nákladu: nový seznam z lišty + přistálý náklad ze starého záznamu (24 h), každý jednou (lišta ho chvíli ukazuje i po přistání).
+  const radceCargoMerge = (old, list, now) => {
+    const key = (c) => c.from + '|' + c.to + '|' + c.at, have = new Set(list.map(key));
+    const keep = (Array.isArray(old) ? old : []).filter((c) => c && typeof c === 'object' && Number(c.at) <= now && Number(c.at) > now - 24 * 3.6e6 && !have.has(key(c)));
+    return keep.concat(list);
+  };
+
   // Rádce růstu: state pro radceNow / radceSim z uložených záznamů. Čistá funkce; vadná část se přeskočí, nic nevyhodí.
-  // src = { b, e, r, m, a, c: obsah klíčů cgplus:radce:*, tm: cgplus:timers: (konce front planet), known: [{ id, name, coord }] planety účtu, days + today: Statistiky, dev: Date.now() }.
+  // src = { b, e, r, m, a, c: obsah klíčů cgplus:radce:*, pl: cgplus:planets: (zásoba z horní lišty a Impéria), tm: cgplus:timers: (konce front planet), known: [{ id, name, coord }] planety účtu, days + today: Statistiky, dev: Date.now() }.
   // Hodiny: now, konce staveb (busy) a přílety nákladu (at) jsou hodiny hry; záznamy mají t z hodin počítače (Date.now()).
   // t se proto posune o rozdíl hodin (now − dev), ať se všude porovnává jen čas hry.
   // shortcut: body hráče doplněk nečte (points 0): křivka ukazuje přírůstek a mise s podmínkou bodů se v plánu splní později; až bude zdroj bodů, doplnit
@@ -1455,7 +1462,7 @@
     const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
     const known = (Array.isArray(s.known) ? s.known : []).filter((k) => k && k.id != null && String(k.id) !== '');
     const ids = new Set(known.map((k) => String(k.id)));
-    const e = obj(s.e), byCoord = {}, planets = [], hints = [];
+    const e = obj(s.e), pl = obj(s.pl), stock0 = new Map(), byCoord = {}, planets = [], hints = [];
     const shift = s.dev != null && Number.isFinite(Number(s.dev)) ? now - Number(s.dev) : 0;
     // měsíc má souřadnice své planety: vyhrává první odkaz seznamu (planeta je nad svým měsícem)
     // shortcut: seznam planet měsíc od planety nerozliší (oba bez aria-label); až bude znak měsíce, brát jen planety
@@ -1475,9 +1482,11 @@
       const k0 = known.find((k) => String(k.id) === id);
       p.name = String(p.name || (k0 && k0.name) || '#' + id);
       if (p.t > 0) p.t += shift;
-      // zásoba od záznamu do teď: roste příjmem do stropu skladu
-      const h = Math.max(0, (now - p.t) / 3.6e6);
-      for (const x of RS) p.stock[x] = projectStock(Math.max(0, p.stock[x]), p.rate[x], p.cap[x] > 0 ? p.cap[x] : radceCap(p.lv[STORE[x]] || 0), h);
+      // zásoba: novější čtení horní lišty nebo Impéria (cgplus:planets:) vyhrává; úrovně a stáří dál ze záznamu (p.t)
+      const lr = obj(pl[id]), ls = obj(lr.s), lt = num(lr.t) + shift;
+      const s0 = lt > p.t && lt <= now && RS.every((x) => typeof ls[x] === 'number' && ls[x] >= 0) ? { t: lt, s: res(ls) } : { t: p.t, s: res(p.stock) };
+      stock0.set(p, s0);
+      p.stock = Object.assign({}, s0.s);
       // stavba zadaná bez nového načtení Budov: konec fronty z časovačů (cgplus:timers:, hodiny hry), pozdější než záznam
       const tb = num(obj(tm[id]).building);
       if (tb > p.busyUntil && tb > p.t) {
@@ -1498,11 +1507,25 @@
       if (c) seen.add(c);
       if (!moon && !have.has(String(k.id)) && !missing.some((m) => m.id === String(k.id))) missing.push({ id: String(k.id), name: String(k.name || '#' + k.id) });
     }
-    const cargo = [];
+    const cargo = [], landed = [];
     for (const c of Array.isArray(s.c) ? s.c : []) {
       // vracející se flotila: domov je ⚠️ (ověřit ve hře) from, to = cíl (pirát, expedice); starý záznam jen s to
       const at = num(c && c.at), pid = c ? byCoord[ck(c.from)] || byCoord[ck(c.to)] : '';
       if (at > now && pid) cargo.push({ pid, at, res: res(c.res) });
+      else if (at > 0 && pid) landed.push({ pid, at, res: res(c.res) });
+    }
+    // zásoba do teď: příjem do stropu skladu; náklad přistálý po čtení zásoby se přičte (může přes strop, výroba pak stojí)
+    landed.sort((a, b) => a.at - b.at);
+    for (const p of planets) {
+      const s0 = stock0.get(p), cap = (x) => (p.cap[x] > 0 ? p.cap[x] : radceCap(p.lv[STORE[x]] || 0));
+      let t = s0.t;
+      const st = Object.assign({}, s0.s);
+      for (const c of landed) {
+        if (c.pid !== String(p.id) || !(c.at > s0.t)) continue;
+        for (const x of RS) st[x] = projectStock(st[x], p.rate[x], cap(x), Math.max(0, (c.at - t) / 3.6e6)) + c.res[x];
+        t = c.at;
+      }
+      for (const x of RS) p.stock[x] = projectStock(st[x], p.rate[x], cap(x), Math.max(0, (now - t) / 3.6e6));
     }
     const research = {};
     for (const [t, v] of Object.entries(obj(obj(s.r).list))) {
@@ -1538,7 +1561,7 @@
       loot, points: 0, hints };
   };
 
-  const calc = { spyUnits, radceStateOf, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -3249,7 +3272,9 @@
   function recordRadceCargo() {
     if (!document.getElementById('fleet-bar')) return; // bez lišty nevíme nic: starý záznam nechat
     const list = backRows().filter((f) => RES.some((k) => f.cargoRes[k] > 0)).map((f) => ({ from: f.from, to: f.to, at: f.at, res: { ...f.cargoRes } }));
-    try { localStorage.setItem(RADCE_KEY('c'), JSON.stringify(list)); } catch (e) { /* nic */ }
+    let old = null;
+    try { old = JSON.parse(localStorage.getItem(RADCE_KEY('c')) || 'null'); } catch (e) { /* vadný záznam: bez přistálého nákladu */ }
+    try { localStorage.setItem(RADCE_KEY('c'), JSON.stringify(radceCargoMerge(old, list, nowAbs()))); } catch (e) { /* nic */ }
   }
 
   // ---------- Rádce růstu: stav a vzhled A (Navigátor) ----------
@@ -3258,7 +3283,7 @@
     let known = planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim(), coord: coordKey(a.textContent) })).filter((p) => p.id);
     if (!known.length) known = Object.keys(loadPlanets()).map((id) => ({ id, name: '', coord: '' }));
     const raw = (k) => { try { return JSON.parse(localStorage.getItem(RADCE_KEY(k)) || 'null'); } catch (e) { return null; } };
-    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now() }, now);
+    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now() }, now);
   }
   const radceLabel = (a) => {
     if (!a) return '';

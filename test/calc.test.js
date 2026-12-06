@@ -1263,7 +1263,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   }, NOW);
   assert.deepStrictEqual(s.planets.map((p) => p.id), ['1'], 'planeta mimo seznam účtu vypadne');
   assert.strictEqual(s.planets[0].energy, 500, 'energie z Impéria');
-  assert.strictEqual(s.planets[0].stock.metal, 4000, 'zásoba dopočtená do teď (1 h × 3000), text -> číslo');
+  assert.strictEqual(s.planets[0].stock.metal, 4001, 'zásoba dopočtená do teď (1 h × 3000) + náklad přistálý teď (1), text -> číslo');
   assert.deepStrictEqual(s.cargo, [{ pid: '1', at: NOW + HR, res: { metal: 5000, crystal: 0, deuterium: 0 } }], 'náklad: at <= now pryč, cizí souřadnice pryč, text -> číslo');
   assert.deepStrictEqual(s.missing, [{ id: '2', name: 'Beta' }], 'planeta bez záznamu Budov -> missing');
   assert.deepStrictEqual(Object.keys(s.acc.research), ['astrophysics']);
@@ -1304,6 +1304,45 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const bad = [undefined, null, [], 'x', 5, { b: [], e: [], r: { list: [] }, m: [], a: [], c: {}, known: 'x', days: [], today: '2026-13-45' },
     { b: { 1: { lv: 'x' }, 2: [], 3: null, 4: rec({ fill: [], stock: 'x', rows: [] }) }, r: { list: { energy_technology: { level: 'x', cost: 'y', req: [] } } }, m: { claim: [], next: [null, { need: [], reward: 'x' }] }, c: [{}, { at: 'NaN' }, { to: 5, at: NOW + 1 }] }];
   for (const b of bad) assert.doesNotThrow(() => { const z = radceStateOf(b, NOW); radceNow(z); radceSim(z); }, JSON.stringify(b));
+}
+
+// Rádce: přistálý náklad a novější zásoba z horní lišty (pirát se vrátil, planeta už má na stavbu)
+{
+  const { radceStateOf, radceCargoMerge } = require('../cozmo-plus.user.js');
+  const NOW = 1.7e12, HR = 3.6e6, MIN = 6e4;
+  const FILL = { metal: { rate: 3000, cap: 1e8 }, crystal: { rate: 0, cap: 1e8 }, deuterium: { rate: 0, cap: 1e8 } };
+  const rec = (o) => Object.assign({ t: NOW - HR, pn: 'Atlas [1:2:3]', lv: { metal_mine: 10 }, rows: {}, fill: FILL, stock: { metal: 1000, crystal: 0, deuterium: 0 }, busy: 0, busyType: '', names: {} }, o);
+  const known = [{ id: '1', name: 'Atlas', coord: '1:2:3' }];
+  const st = (o) => radceStateOf(Object.assign({ b: { 1: rec() }, known }, o), NOW);
+  const land = (at, metal) => ({ from: '1:2:3', to: '5:5:5', at, res: { metal } });
+
+  // náklad přistál po záznamu: přičte se, na cestě už není
+  let s = st({ c: [land(NOW - 30 * MIN, 50000)] });
+  assert.strictEqual(s.planets[0].stock.metal, 54000, '1000 + 1 h × 3000 + 50000');
+  assert.deepStrictEqual(s.cargo, [], 'přistálý náklad není na cestě');
+  // přistál před záznamem: záznam ho už obsahuje
+  assert.strictEqual(st({ c: [land(NOW - 2 * HR, 50000)] }).planets[0].stock.metal, 4000);
+  // sklad: po přistání nad strop výroba stojí (0 → 1500 za 30 min, +9000 = 10500 > strop 10000)
+  const capped = rec({ fill: { metal: { rate: 3000, cap: 10000 }, crystal: FILL.crystal, deuterium: FILL.deuterium }, stock: { metal: 0, crystal: 0, deuterium: 0 } });
+  assert.strictEqual(st({ b: { 1: capped }, c: [land(NOW - 30 * MIN, 9000)] }).planets[0].stock.metal, 10500);
+
+  // novější zásoba z horní lišty (cgplus:planets:) vyhraje; náklad přistálý před ní už je v ní
+  const pl = { 1: { t: NOW - 10 * MIN, s: { metal: 70000, crystal: 5, deuterium: 6 }, r: {}, c: {} } };
+  s = st({ pl, c: [land(NOW - 30 * MIN, 50000)] });
+  assert.deepStrictEqual(s.planets[0].stock, { metal: 70500, crystal: 5, deuterium: 6 }, 'lišta + 10 min × 3000');
+  assert.strictEqual(s.planets[0].t, NOW - HR, 'čas záznamu (úrovně) se nemění: stará data zůstanou stará');
+  // starší lišta než záznam: nic
+  assert.strictEqual(st({ pl: { 1: { t: NOW - 2 * HR, s: { metal: 9, crystal: 0, deuterium: 0 } } } }).planets[0].stock.metal, 4000);
+  // vadná lišta: nic, nevyhodí
+  for (const bad of ['x', [], { 1: 'x' }, { 1: { t: 'x', s: { metal: 5 } } }, { 1: { t: NOW, s: { metal: -5, crystal: 0, deuterium: 0 } } }, { 1: { t: NOW + HR, s: { metal: 5, crystal: 0, deuterium: 0 } } }])
+    assert.strictEqual(st({ pl: bad }).planets[0].stock.metal, 4000, JSON.stringify(bad));
+
+  // záznam nákladu: přistálý drží 24 h, bez dvojího započtení (lišta ho chvíli ukazuje i po přistání)
+  const a = land(NOW - MIN, 100), b = land(NOW + HR, 200), oldL = land(NOW - 25 * HR, 300);
+  assert.deepStrictEqual(radceCargoMerge([a, oldL, b], [a, land(NOW + 2 * HR, 400)], NOW), [a, land(NOW + 2 * HR, 400)], 'a jen jednou, starý pryč, b už lišta nemá');
+  assert.deepStrictEqual(radceCargoMerge([a], [], NOW), [a], 'přistálý zůstane, i když ho lišta už nemá');
+  assert.deepStrictEqual(radceCargoMerge('x', [b], NOW), [b]);
+  assert.deepStrictEqual(radceCargoMerge([null, 5, { at: 'x' }], [], NOW), []);
 }
 
 // Rádce, vzhled B: časová osa front (bloky, mezery s důvodem, využití)
