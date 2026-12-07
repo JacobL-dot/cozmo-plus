@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.28.0
+// @version      1.28.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -242,6 +242,30 @@
   const atkChipState = (groupsAts, now) => {
     const fut = groupsAts.map((l) => l.filter((a) => a > now)).filter((l) => l.length);
     return { n: fut.length, at: fut.length ? Math.min(...fut.map((l) => Math.min(...l))) : 0 };
+  };
+  // Vracející se útok patří do plánu vln, jen když dopadl po špionáži (since); jinak už je ve špionáži započtený.
+  // imp = { id flotily: dopad } zapamatovaný, když letěla tam; neznámý dopad = starý útok. Bez špionáže (NaN) beru vše.
+  // Útok, který žádná stránka neviděla letět tam (starý, jiné zařízení), dostane odhad est(f) = backImpact; NaN = starý.
+  const afterSpy = (f, imp, since, est) => !f.back || !(since >= 0) || (imp[f.id] > 0 ? imp[f.id] : est ? est(f) : NaN) > since;
+  // Dopad vracející se flotily = návrat − doba letu (tam i zpět letí stejně dlouho) podle nejpomalejší lodi.
+  // shortcut: počítá s rychlostí 100 % (nejpozdější možný dopad); flotila poslaná pomaleji dopadla dřív, než vyjde.
+  const backImpact = (f, speeds, k, gal = 0) => {
+    const v = Object.keys(f.shipN || {}).map((s) => Number(speeds[s]));
+    if (!v.length || v.some((x) => !(x > 0))) return NaN;
+    const xyz = (c) => String(c).split(':').map(Number);
+    return f.at - flightSec(cgDist(xyz(f.from), xyz(f.to), gal), Math.min(...v), k) * 1000;
+  };
+  // Id flotil (útok, recyklátor), které letěly na cíl, dokud na něj letí útok. Vracející se flotila, která tu není,
+  // je ze staršího útoku a nesmí schovat nabídku recyklátorů. Cíl bez letícího útoku (active) zapomene.
+  // shortcut: vlnu, kterou žádná stránka neviděla letět tam (hra zavřená do dopadu), nepozná → nabídku raději ukáže, než schová.
+  const atkEpoch = (prev, rows, active, isRec) => {
+    const out = {};
+    active.forEach((to) => { out[to] = Array.isArray(prev[to]) ? prev[to].filter((x) => typeof x === 'string').slice(-100) : []; });
+    rows.forEach((f) => {
+      if (f.back || !f.id || !out[f.to] || !(f.atk || isRec(f)) || out[f.to].includes(f.id)) return;
+      out[f.to].push(f.id);
+    });
+    return out;
   };
   const lootWaves = (res, rate, units, n, caps, extra = 0) => {
     const out = [];
@@ -615,6 +639,7 @@
   const flightSec = (dist, speed, k = 5, pct = 100) => Math.ceil((3500 * Math.sqrt(10) * 100 / pct * Math.sqrt(dist / speed) + 10) / k);
   // Rychlost flotily vesmíru (lobby 5. 12. 2026). Naučená hodnota ze stránky Flotila má přednost.
   const FLEET_K = { aurora: 5, atlas: 3, draco: 6, polaris: 2, nexus: 4 };
+  const CG_GAL = { aurora: 5 }; // počet galaxií; na stránce Flotila ho řekne pole Galaxie (max)
   // k z doby letu, kterou ukáže hra (vmin = nejpomalejší vybraná loď). Krátký let je nepřesný → 0.
   const learnK = (dist, vmin, pct, t) => {
     if (!(t > 300 && vmin > 0 && dist > 0 && pct > 0)) return 0;
@@ -628,7 +653,9 @@
     const cap = units && units.recycler > 0 ? units.recycler : 0;
     return { debris, n: debris > 0 && cap ? Math.ceil(debris * (1 + extra / 100) / cap) : 0 };
   };
-  const cgDist = (a, b) => (a[0] !== b[0] ? 20000 * Math.abs(a[0] - b[0]) : a[1] !== b[1] ? 2700 + 95 * Math.abs(a[1] - b[1]) : a[2] !== b[2] ? 1000 + 5 * Math.abs(a[2] - b[2]) : 5);
+  // gal = počet galaxií: galaxie jsou do kruhu (z 5 do 1 je 1 skok, ověřeno doba letu 7. 12. 2026); 0 = neznám, bez kruhu.
+  // shortcut: kruh u systémů neověřen; doplnit, kdyby odhad letu mezi okraji galaxie nesedel.
+  const cgDist = (a, b, gal = 0) => (a[0] !== b[0] ? 20000 * (gal > 0 ? Math.min(Math.abs(a[0] - b[0]), gal - Math.abs(a[0] - b[0])) : Math.abs(a[0] - b[0])) : a[1] !== b[1] ? 2700 + 95 * Math.abs(a[1] - b[1]) : a[2] !== b[2] ? 1000 + 5 * Math.abs(a[2] - b[2]) : 5);
   // 1.23.1 (změna hry 1. 12. 2026): ve smíšené flotile letí rychlejší loď rychlostí nejpomalejší → faktor (% · √(vmin/v) + 1)².
   // speeds = rychlosti lodí ze stránky Flotila; když některá chybí, počítá se každá loď svou rychlostí (jako dřív).
   // Hra výsledek zaokrouhlí a přičte 1 (Atlas 5. 12. 2026: 11 flotil, všechny přesně).
@@ -1580,7 +1607,7 @@
   // Nové pořadí bloků na stránce (dom) vepíše do uloženého pořadí; bloky, které na stránce nejsou, drží své místo.
   const layoutReorder = (order, dom) => { const on = new Set(dom); let i = 0; return order.map((id) => (on.has(id) ? dom[i++] : id)); };
 
-  const calc = { layoutMerge, layoutReorder, spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { layoutMerge, layoutReorder, spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -4949,7 +4976,7 @@
       box.append(el('span', 'cgp-soon', 'Nosnost lodí zatím neznám. Otevři jednou stránku Flotila.'));
       return box;
     }
-    const sw = c ? sentWaves(c, units) : [];
+    const sw = c ? sentWaves(c, units, srvMs(r.ageDate)) : [];
     const waves = lootWaves(r.res, r.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, 10, sw.map((w) => w.cap), SHIP_EXTRA);
     if (!waves.length || !c) {
       box.append(el('span', 'cgp-soon', 'Ve zprávě chybí suroviny nebo míra kořisti.'));
@@ -5132,6 +5159,18 @@
     });
     return [...m.values()];
   };
+  // Dopad každého mého útoku, dokud letí tam ({ id: dopad }); vracející se řádek už dopad nemá (afterSpy). Den po dopadu pryč.
+  const IMP_KEY = 'cgplus:fimp:' + UNI;
+  const noteImpacts = () => {
+    const o = loadObj(IMP_KEY);
+    let ch = false;
+    document.querySelectorAll('#fleet-bar .fleet-row').forEach((r) => {
+      const f = readFleetRow(r);
+      if (f && f.atk && !f.back && f.id && o[f.id] !== f.at) { o[f.id] = f.at; ch = true; }
+    });
+    Object.keys(o).forEach((k) => { if (!(o[k] > Date.now() - 86400000)) { delete o[k]; ch = true; } });
+    if (ch) saveObj(IMP_KEY, o);
+  };
   // Každý útok je vlastní vlna (vlastní boj), i když dopadne 1 s po předchozím; spojí se jen opravdový svaz ACS (do 60 s).
   // Pozor: „ACS“ u každého útoku je jen tlačítko „Vytvořit svaz“ (hasAcs ho vynechá). Útoky 17:05:17, 17:05:22 a 17:06:03
   // na jednom cíli (21. 11. 2026) byly podle bojových zpráv tři boje, každý s vlastní kořistí; hráč potvrdil tři samostatné
@@ -5146,8 +5185,12 @@
   };
   // Vlny na cíl `c`: nejdřív dopadlé (vracejí se), pak letící podle dopadu; ACS do 60 s = jedna vlna.
   // cap = kolik vlna vezme nejvýš: u vracející se flotily skutečný náklad, jinak nosnost lodí (null = neznám).
-  const sentWaves = (c, units) => {
-    const all = fleetToTarget(c);
+  // spyT = čas špionáže (ms UTC): vracející se útok, který dopadl před ní, se nepočítá (afterSpy).
+  const estImpact = () => { const sp = loadObj(SPEED_KEY); const k = fleetK(); const g = galN(); return (f) => backImpact(f, sp, k, g); };
+  const sentWaves = (c, units, spyT) => {
+    noteImpacts();
+    const imp = loadObj(IMP_KEY);
+    const all = fleetToTarget(c).filter((f) => afterSpy(f, imp, spyT, estImpact()));
     const out = [];
     const group = (list, back) => {
       let prev = null;
@@ -5188,12 +5231,12 @@
       try { nowMs = getServerNow().getTime(); } catch (e) { nowMs = Date.now(); } // eslint-disable-line no-undef
       const rows = [...document.querySelectorAll('#fleet-bar .fleet-row')].map(readFleetRow).filter((f) => f && f.to === c);
       const out = rows.filter((f) => !f.back).sort((a, b) => a.at - b.at);
-      const landed = fleetToTarget(c).filter((f) => f.back);
-      const backAtk = landed.length;
       const spy = loadObj(SPYDB_KEY)[c];
       const spyOk = !!spy && spy.res >= 0 && spy.rate > 0 && !isNaN(srvMs(spy.t));
+      const imp = loadObj(IMP_KEY);
+      const backAtk = fleetToTarget(c).filter((f) => f.back && afterSpy(f, imp, spyOk ? srvMs(spy.t) : NaN, estImpact())).length;
       const units = loadObj(UNITS_KEY);
-      const sw = sentWaves(c, units);
+      const sw = sentWaves(c, units, spyOk ? srvMs(spy.t) : NaN);
       const plan = spyOk ? lootWaves(spy.res, spy.rate, {}, sw.length, sw.map((w) => w.cap)) : [];
       const atkM = /attack|acs/i.test(mission);
       if (!out.length && !spyOk && !backAtk && !atkM) { box.replaceChildren(); return; } // vlastní planeta apod.: nic neukazovat
@@ -5231,7 +5274,7 @@
         });
         kids.push(t);
       }
-      if (backAtk) kids.push(el('div', 'cgp-soon', 'Útoky, které už dopadly a vracejí se: ' + backAtk + '. Když jsou novější než špionáž, je kořist menší: pošli novou sondu.'));
+      if (backAtk) kids.push(el('div', 'cgp-soon', spyOk ? 'Útoky, které dopadly po špionáži a vracejí se: ' + backAtk + '. Kořist je menší, plán vln počítá s tím, co vezou.' : 'Útoky, které už dopadly a vracejí se: ' + backAtk + '. Když jsou novější než špionáž, je kořist menší: pošli novou sondu.'));
 
       const arr = srvMs(document.getElementById('info-arrival')?.textContent || '');
       if (atkM && !isNaN(arr)) {
@@ -5359,7 +5402,7 @@
       else if (list.length > 1) head.append(' · ACS ' + list.length + ' flotil');
       info.append(head);
       const sub = [];
-      const swc = sentWaves(c, units);
+      const swc = sentWaves(c, units, spyOk ? srvMs(spy.t) : NaN);
       const wave = swc.length + 1;
       let need = {};
       if (spyOk && CARGO_SHIPS.every((k) => units[k] > 0)) {
@@ -5610,6 +5653,7 @@
   const SPEED_KEY = 'cgplus:speed:' + UNI;
   const FLEETK_KEY = 'cgplus:fleetk:' + UNI;
   const fleetK = () => Number(loadObj(FLEETK_KEY).k) || FLEET_K[UNI] || 5;
+  const galN = () => Number(document.getElementById('target-galaxy')?.max) || CG_GAL[UNI] || 0;
   // Rychlosti lodí z bublin karet na stránce Flotila („Rychlost 16.150“); jinde poslední uložené.
   const shipSpeeds = () => {
     const out = {};
@@ -5648,7 +5692,7 @@
       const ds = document.querySelector('[data-def-slot]');
       const api = ds && [...ds.querySelectorAll('input')].find((x) => /^coords;/.test(x.value));
       const to = coordsOf(api && api.value) || (ds && coordsOf([ds.dataset.targetGalaxy, ds.dataset.targetSystem, ds.dataset.targetPosition].join(':')));
-      return from && to ? cgDist(from, to) : null;
+      return from && to ? cgDist(from, to, galN()) : null;
     };
     const compute = (slot) => {
       const out = slot.querySelector('.cgp-sim-out');
@@ -6298,6 +6342,7 @@
         recV: Number(o.recV) > 0 ? Number(o.recV) : 0, // rychlost recyklátoru (ze stránky Flotila)
         seen: obj(o.seen),
         pins: obj(o.pins), // sledované útoky { fleetId: dopad }
+        ep: obj(o.ep), // { cíl: [id flotil této sady útoků] } – viz atkEpoch
         pend: Array.isArray(o.pend) ? o.pend.filter((p) => p && typeof p.to === 'string' && p.at > 0 && p.t > 0) : [], // odeslané, čekají na řádek v liště
       };
     };
@@ -6350,6 +6395,7 @@
         .filter((f) => { const id = pinKey(f); if (ids.has(id)) return false; ids.add(id); return true; })
         .sort((a, b) => a.at - b.at);
       const isRec = (f) => !f.atk && (/trosek|recycl|harvest/i.test(f.mission) || f.shipN.recycler > 0);
+      const ep = atkEpoch(c.ep, rows, new Set(atks.map((f) => f.to)), isRec);
       const spyDb = loadObj(SPYDB_KEY);
       const units = loadObj(UNITS_KEY);
       const by = new Map();
@@ -6357,11 +6403,12 @@
       const groups = [...by.entries()].map(([to, waves]) => {
         const first = waves[0];
         const from = first.from;
-        const sec = c.recV ? flightSec(cgDist(xyz(from), xyz(to)), c.recV, fleetK()) : 1020;
+        const sec = c.recV ? flightSec(cgDist(xyz(from), xyz(to), galN()), c.recV, fleetK()) : 1020;
         const deb = debrisRec(spyDb[to], units, SHIP_EXTRA);
         const recsGo = rows.filter((f) => isRec(f) && !f.back && f.to === to);
-        const recsBack = rows.filter((f) => isRec(f) && f.back && f.to === to && !goIds.has(f.id)); // už sbírají / vracejí se
-        const hit = rows.some((f) => f.atk && f.back && f.to === to && !goIds.has(f.id)); // první vlna už dopadla
+        const mine = new Set(ep[to]); // vracející se flotila ze staršího útoku na stejný cíl se nepočítá
+        const recsBack = rows.filter((f) => isRec(f) && f.back && f.to === to && !goIds.has(f.id) && mine.has(f.id)); // už sbírají / vracejí se
+        const hit = rows.some((f) => f.atk && f.back && f.to === to && !goIds.has(f.id) && mine.has(f.id)); // první vlna už dopadla
         const done = recsGo.length > 0 || recsBack.length > 0;
         const recN = recsGo.reduce((s, f) => s + (f.shipN.recycler || f.n || 0), 0);
         const p = recPlan(first.at, t, sec, c.lead);
@@ -6369,13 +6416,14 @@
         const early = !hit && recsGo.length > 0 && recsGo.every((f) => f.at < first.at); // dorazí před bitvou → prázdné
         return { to, from, waves, first, sec, exact: !!c.recV, deb, recsGo, recsBack, recN, hit, done, early, sendAt: p.sendAt, state, pinned: waves.some((f) => c.pins[pinKey(f)]) };
       }).sort((a, b) => a.first.at - b.first.at);
-      return { rows, atks, groups };
+      return { rows, atks, groups, ep };
     };
 
     const tick = () => {
       const c = cfg();
       const t = now();
-      const { atks, groups } = plan(c, t);
+      const { atks, groups, ep } = plan(c, t);
+      if (JSON.stringify(ep) !== JSON.stringify(c.ep)) save({ ep });
       // odeslané ze stránky Flotila → sledovat, jakmile se objeví v liště (stejný cíl, dopad ±5 s)
       if (c.pend.length) {
         const pins = { ...c.pins };
@@ -6633,7 +6681,7 @@
         bSub.textContent = 'Tento útok je další vlna; recyklátory pro něj znovu posílat nemusíš.';
         return;
       }
-      const sec = c.recV ? flightSec(cgDist(xyz(b.from), xyz(b.to)), c.recV, fleetK()) : 1020;
+      const sec = c.recV ? flightSec(cgDist(xyz(b.from), xyz(b.to), galN()), c.recV, fleetK()) : 1020;
       const deb = debrisRec(loadObj(SPYDB_KEY)[b.to], loadObj(UNITS_KEY), SHIP_EXTRA);
       const sendAt = recPlan(b.at, t, sec, c.lead).sendAt;
       bTitle.textContent = '♻ Recyklátory pro tento útok';
@@ -6855,6 +6903,7 @@
   if (PAGE === 'fleet' && isOn('waves')) run(fleetTarget);
   if (PAGE === 'combat-simulator' && isOn('sim')) run(simButtons);
   if (PAGE === 'pirates' && isOn('waves')) run(pirateFlying);
+  if (inGame) { run(noteImpacts); setInterval(() => run(noteImpacts), 20000); } // dopady útoků pro plán vln (jen čtení lišty)
   if (inGame && (isOn('atkp') || isOn('atkbar'))) run(attackPanel);
   if (inGame) run(watch); // hlídka útoků: bez webhooku a obnovování jen okno a zvuk
   if (PAGE === 'fleet' && isOn('sim')) run(fuelLearn);

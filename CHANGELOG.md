@@ -1,5 +1,10 @@
 # Changelog – CozmoGame Plus
 
+## 1.28.1 – 2026-12-07
+- **♻ Nabídka recyklátorů se znovu ukáže:** když útočíš na cíl, kam už dřív letěl tvůj útok nebo sběr trosek, panel útoků dál radí poslat recyklátory. Dřív ho zmátla flotila, která se ze staršího útoku ještě vracela, a nabídka zmizela.
+- **Vlny pirátů počítají jen útoky po špionáži:** útok, který dopadl před špionáží, už je ve špionáži započtený. Dřív se ukázal jako vlna 1 a tvoje letící flotila byla až vlna 3. Teď je letící flotila vlna 1 a další řádky se počítají podle lodí, které opravdu letí. Když pošleš méně lodí, zbytek se přičte dalším vlnám. U starších útoků doplněk dopad spočítá z času návratu a doby letu.
+- **Galaxie jsou do kruhu:** z galaxie 5 do galaxie 1 je to jeden skok. Odhad doby letu (recyklátory, palivo) teď mezi galaxiemi sedí.
+
 ## 1.28.0 – 2026-12-07
 - **✎ Vlastní rozvržení Flotily:** v obou krocích Flotily (Vyberte lodě, Cíl a mise) klikni na „✎ Rozvržení“. Bloky přesuneš úchytem ⠿ myší nebo šipkami. Blok má půl nebo celou šířku, dva poloviční bloky stojí vedle sebe. Rychlost a „Odeslat flotilu“ tak dáš nahoru a nemusíš se posouvat dolů.
 - **Rozvržení se ukládá hned:** platí pro všechny planety a zůstane i po F5. „Výchozí rozvržení“ vrátí podobu hry. Skrýt jde jen Nosnost, API, ACS svaz, Doba obrany a Odpočet vlny. Odeslat a ostatní důležité bloky skrýt nejdou.

@@ -154,6 +154,56 @@ assert.strictEqual(msu({ metal: 1000, crystal: 1000, deuterium: 1000 }), 5500);
   assert.deepStrictEqual(atkChipState([[100], [200]], 250), { n: 0, at: 0 });
   assert.deepStrictEqual(atkChipState([], 0), { n: 0, at: 0 });
 }
+// atkEpoch – vracející se flotila ze STARŠÍHO útoku na stejný cíl nesmí schovat nabídku recyklátorů (chyba 1.28.0)
+{
+  const { atkEpoch } = require('../cozmo-plus.user.js');
+  const T = '5:432:2';
+  const isRec = (f) => !f.atk && /trosek/i.test(f.mission);
+  const row = (id, atk, back, mission) => ({ id, to: T, atk, back, mission: mission || (atk ? 'Útok' : 'Sběr trosek') });
+  // starý útok A a starý sběr R se vracejí, nové vlny W1 a W2 letí
+  const rows = [row('A', true, true), row('R', false, true), row('W1', true, false), row('W2', true, false)];
+  const ep = atkEpoch({}, rows, new Set([T]), isRec);
+  assert.deepStrictEqual(ep, { [T]: ['W1', 'W2'] }, 'staré A a R nepatří k nové sadě');
+  // W1 dopadla a vrací se, W2 letí, recyklátor Q letí → W1 i Q patří k sadě
+  const rows2 = [row('A', true, true), row('W1', true, true), row('W2', true, false), row('Q', false, false)];
+  assert.deepStrictEqual(atkEpoch(ep, rows2, new Set([T]), isRec), { [T]: ['W1', 'W2', 'Q'] });
+  // na cíl už žádný útok neletí → cíl zapomene
+  assert.deepStrictEqual(atkEpoch(ep, rows2, new Set(), isRec), {});
+  // W1 jsme nikdy neviděli letět tam (hra zavřená do dopadu) → nepatří k sadě, nabídka se raději ukáže
+  assert.deepStrictEqual(atkEpoch({}, rows2, new Set([T]), isRec), { [T]: ['W2', 'Q'] });
+  // poškozená uložená data a řádek bez id
+  assert.deepStrictEqual(atkEpoch({ [T]: 'x' }, [row('', true, false)], new Set([T]), isRec), { [T]: [] });
+}
+// afterSpy – vracející se útok, který dopadl PŘED špionáží, už je ve špionáži započtený (chyba 1.28.0, [4:90:8])
+{
+  const { afterSpy } = require('../cozmo-plus.user.js');
+  const imp = { old: 1000, new: 3000 };
+  const spyT = 2000;
+  assert.strictEqual(afterSpy({ id: 'old', back: true }, imp, spyT), false, 'dopadl před špionáží');
+  assert.strictEqual(afterSpy({ id: 'new', back: true }, imp, spyT), true, 'dopadl po špionáži');
+  assert.strictEqual(afterSpy({ id: 'x', back: true }, imp, spyT), false, 'dopad neznám = starý útok');
+  assert.strictEqual(afterSpy({ id: 'old', back: false }, imp, spyT), true, 'letící vlna platí vždy');
+  assert.strictEqual(afterSpy({ id: 'old', back: true }, imp, NaN), true, 'bez špionáže beru vše jako dřív');
+  // starý útok, který doplněk neviděl letět tam: dopad = návrat − doba letu (est)
+  assert.strictEqual(afterSpy({ id: 'x', back: true }, imp, spyT, () => 2500), true, 'odhad dopadu po špionáži');
+  assert.strictEqual(afterSpy({ id: 'x', back: true }, imp, spyT, () => 1500), false, 'odhad dopadu před špionáží');
+  assert.strictEqual(afterSpy({ id: 'old', back: true }, imp, spyT, () => 9999), false, 'zapamatovaný dopad má přednost');
+  // backImpact: [1:333:16] → [1:333:10] = 1000 + 5·6 = 1030; nejpomalejší loď určí dobu letu (k = 5, 100 %)
+  const { backImpact, flightSec } = require('../cozmo-plus.user.js');
+  const f0 = { back: true, at: 10000000, from: '1:333:16', to: '1:333:10', shipN: { small_cargo: 5, large_cargo: 2 } };
+  assert.strictEqual(backImpact(f0, { small_cargo: 10000, large_cargo: 7500 }, 5), 10000000 - flightSec(1030, 7500, 5) * 1000);
+  assert.ok(isNaN(backImpact(f0, { small_cargo: 10000 }, 5)), 'rychlost některé lodi neznám');
+  assert.ok(isNaN(backImpact({ ...f0, shipN: {} }, { small_cargo: 1 }, 5)), 'lodě neznám');
+  // [4:90:8] 5,95M, kořist 62,5 %: letí 455 MT (unese vše) nebo jen 200 MT (zbytek zůstane dalším vlnám)
+  const { lootWaves } = require('../cozmo-plus.user.js');
+  const u = { small_cargo: 8300, large_cargo: 41500, pathfinder: 10000 };
+  const full = lootWaves(5950000, 0.625, u, 3, [455 * 8300]);
+  assert.ok(Math.abs(full[0].loot - 3718750) < 1 && full[0].over < 1, '455 MT unese celou 1. vlnu');
+  assert.ok(Math.abs(full[1].loot - 0.625 * (5950000 - 3718750)) < 1, '2. vlna z toho, co zbylo');
+  const part = lootWaves(5950000, 0.625, u, 3, [200 * 8300]);
+  assert.ok(Math.abs(part[0].loot - 1660000) < 1 && Math.abs(part[0].over - (3718750 - 1660000)) < 1, '200 MT: chybí zbytek');
+  assert.ok(Math.abs(part[1].loot - 0.625 * (5950000 - 1660000)) < 1 && part[1].loot > full[1].loot, '2. vlna je větší');
+}
 // lootWaves – skutečná špionáž [8:450:6] z 21. 11. 2026, vlna 1 = tlačítko Kořist ve hře
 const { lootWaves } = require('../cozmo-plus.user.js');
 const U = { small_cargo: 9080, large_cargo: 45400, pathfinder: 16480 };
@@ -426,6 +476,10 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   assert.strictEqual(cgDist([5, 449, 10], [5, 449, 14]), 1020);
   assert.strictEqual(cgDist([5, 449, 10], [4, 449, 10]), 20000);
   assert.strictEqual(cgDist([5, 449, 10], [5, 449, 10]), 5);
+  // galaxie do kruhu (aurora 5 galaxií): 5 → 1 je 1 skok; skutečný let [5:449:10] → [1:321:16] trval 1559 s
+  assert.strictEqual(cgDist([5, 449, 10], [1, 321, 16], 5), 20000);
+  assert.strictEqual(cgDist([5, 449, 10], [2, 321, 16], 5), 40000);
+  assert.strictEqual(cgDist([5, 449, 10], [1, 321, 16]), 80000, 'bez počtu galaxií jako dřív');
   const near = (x, game, pct) => assert.ok(Math.abs(x - game) / game <= pct / 100, x + ' vs hra ' + game);
   near(cgFuel({ battleship: 1000 }, 3745), 148977, 0.5);
   near(cgFuel({ reaper: 1000 }, 3745), 327748, 0.5);
