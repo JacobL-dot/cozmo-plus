@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.28.0 – 2026-12-07
+- **✎ Vlastní rozvržení Flotily:** v obou krocích Flotily (Vyberte lodě, Cíl a mise) klikni na „✎ Rozvržení“. Bloky přesuneš úchytem ⠿ myší nebo šipkami. Blok má půl nebo celou šířku, dva poloviční bloky stojí vedle sebe. Rychlost a „Odeslat flotilu“ tak dáš nahoru a nemusíš se posouvat dolů.
+- **Rozvržení se ukládá hned:** platí pro všechny planety a zůstane i po F5. „Výchozí rozvržení“ vrátí podobu hry. Skrýt jde jen Nosnost, API, ACS svaz, Doba obrany a Odpočet vlny. Odeslat a ostatní důležité bloky skrýt nejdou.
+- **Doplněk jen přesouvá prvky hry:** nic neklikne a nic neodešle. Blok, který hra zrovna skrývá (například rychlost před volbou mise), zůstane skrytý.
+- **Letící útoky menší a výš:** buňka „Letící útoky“ stojí nad surovinami. „menší“ ji zkrátí na jeden řádek: počet a u každého cíle odpočet. „▴ skrýt“ ji schová do štítku „⚔ 3 · 4m 0s“ (počet cílů a nejbližší dopad). Klik na štítek ji vrátí.
+- **Vypnutí:** ⚙ Nastavení → Vlastní rozvržení Flotily.
+
 ## 1.27.1 – 2026-12-06
 - **🧭 Rádce růstu vidí přivezené suroviny:** když se flotila vrátí s kořistí (pirát, expedice), rádce náklad přičte k planetě. Planeta, která čekala na suroviny, hned ukáže, že může stavět.
 - **Čerstvé suroviny z horní lišty:** když otevřeš planetu, rádce vezme její skutečné suroviny z horní lišty. Nemusíš kvůli tomu otevírat Impérium.

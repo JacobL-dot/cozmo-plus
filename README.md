@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.27.1**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.28.0**.
 
 ## Aktualizace
 
@@ -44,6 +44,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 | Flotila – odeslání | Odpočet další vlny: osa dopadů, tabulka vln, odstup −3 … +3 / ručně, tlačítko Odeslat šedá → oranžová → zelená „teď“, pípání (klikáš ty) |
 | Flotila – hlavička | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář) |
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
+| Flotila – rozvržení | ✎ Rozvržení: bloky obou kroků přesuneš myší nebo šipkami, šířka půl / celá, skrýt méně důležité bloky; buňka Letící útoky nad surovinami, menší nebo schovaná do štítku ⚔ (jde vypnout) |
 | Lišta flotil | Kolik surovin se vrací domů |
 | Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |

@@ -36,6 +36,7 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy', 'Bwait']) for (const pag
       stock: rich ? { metal: 1e7, crystal: 1e7, deuterium: 1e7 } : { metal: 0, crystal: 0, deuterium: 0 },
       busy: radce === 'Bbusy' ? Date.now() + 3.6e6 : 0, busyType: radce === 'Bbusy' ? 'metal_mine' : '' } });
   }
+  if (page === 'fleet') store['cgplus:layout:aurora'] = JSON.stringify({ fleet2: { order: ['send', 'speed'], hidden: ['send'] }, atk: { compact: true, collapsed: true } });
   // horní lišta doplňku (.cgp-tb): zapisuje, co se do ní přidá
   const tbKids = [], made = [];
   const tb = Object.assign(node(), { append: (...a) => tbKids.push(...a) });

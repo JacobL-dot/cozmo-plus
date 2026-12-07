@@ -147,6 +147,13 @@ assert.ok(Math.abs(roiDays({ metal: 0, crystal: 240, deuterium: 0 }, 20, 'metal'
 setRatio({ metal: 3, crystal: 2, deuterium: 1 });
 assert.strictEqual(msu({ metal: 1000, crystal: 1000, deuterium: 1000 }), 5500);
 
+// atkChipState – štítek skryté buňky útoků
+{
+  const { atkChipState } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual(atkChipState([[100, 300], [200]], 150), { n: 2, at: 200 });
+  assert.deepStrictEqual(atkChipState([[100], [200]], 250), { n: 0, at: 0 });
+  assert.deepStrictEqual(atkChipState([], 0), { n: 0, at: 0 });
+}
 // lootWaves – skutečná špionáž [8:450:6] z 21. 11. 2026, vlna 1 = tlačítko Kořist ve hře
 const { lootWaves } = require('../cozmo-plus.user.js');
 const U = { small_cargo: 9080, large_cargo: 45400, pathfinder: 16480 };
@@ -1638,6 +1645,33 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 
   // stará data → Impérium, chybějící záznam → Budovy (osa B to rozliší podle miss)
   assert.deepStrictEqual(radceAxis({ now: NOW }, [{ pid: 'M', name: 'M', stale: true, miss: true }, { pid: 'O', name: 'O', stale: true }]).rows.map((r) => [r.pid, r.miss]), [['M', true], ['O', false]]);
+}
+
+// layoutMerge: uložené rozvržení Flotily + bloky na stránce (2026-12-07)
+{
+  const { layoutMerge } = require('../cozmo-plus.user.js');
+  const defs = [{ id: 'cil', lock: true }, { id: 'speed', lock: true }, { id: 'brief', half: true, lock: true }, { id: 'res', half: true, lock: true }, { id: 'wave' }, { id: 'send', lock: true }];
+  // bez záznamu = výchozí hry
+  assert.deepStrictEqual(layoutMerge(null, defs), { order: ['cil', 'speed', 'brief', 'res', 'wave', 'send'], half: ['brief', 'res'], hidden: [] });
+  // uložené pořadí platí, neznámé id pryč, nový blok na konec, duplicity jednou
+  assert.deepStrictEqual(layoutMerge({ order: ['speed', 'send', 'xx', 'speed', 'brief'], half: ['speed', 'brief', 'xx'], hidden: ['wave', 'xx'] }, defs),
+    { order: ['speed', 'send', 'brief', 'cil', 'res', 'wave'], half: ['speed', 'brief'], hidden: ['wave'] });
+  // zamčený blok nejde skrýt ani přes ruční zápis
+  assert.deepStrictEqual(layoutMerge({ hidden: ['send', 'cil', 'wave'] }, defs).hidden, ['wave']);
+  // chybějící blok (odpočet vypnutý) se z výsledku vynechá
+  assert.deepStrictEqual(layoutMerge({ order: ['wave', 'send'] }, defs.filter((d) => d.id !== 'wave')).order, ['send', 'cil', 'speed', 'brief', 'res']);
+  // vadné vstupy = výchozí, bez výjimky
+  for (const bad of ['x', 5, [], { order: 'cil', half: {}, hidden: 3 }, { order: [null, 7, {}] }]) assert.deepStrictEqual(layoutMerge(bad, defs).order, ['cil', 'speed', 'brief', 'res', 'wave', 'send']);
+  // half: pole v záznamu přebije výchozí (i prázdné = vše celá šířka)
+  assert.deepStrictEqual(layoutMerge({ half: [] }, defs).half, []);
+}
+
+// layoutReorder: přetažení mění jen bloky na stránce, chybějící drží své místo (2026-12-07)
+{
+  const { layoutReorder } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual(layoutReorder(['cil', 'wave', 'speed', 'send'], ['send', 'cil', 'speed']), ['send', 'wave', 'cil', 'speed']);
+  assert.deepStrictEqual(layoutReorder(['a', 'b'], ['a', 'b']), ['a', 'b']);
+  assert.deepStrictEqual(layoutReorder(['a', 'b', 'c'], []), ['a', 'b', 'c']);
 }
 
 console.log('OK – všechny testy výpočtů prošly');
