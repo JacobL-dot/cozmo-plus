@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.29.0
+// @version      1.30.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1618,9 +1618,11 @@
     const id = s(r.id, 20), uni = s(r.uni, 30);
     if (!/^\d+$/.test(id) || !/^[a-z0-9-]+$/.test(uni)) return null;
     const html = s(r.html, 500000);
+    const nk = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1e18, Math.max(0, v)) : null); // null = neznámé („?“)
+    // side: a = můj útok, d = obrana, s = špionáž (loot[0] = možná kořist celkem, fleet/def = flotila a obrana cíle)
     return { key: uni + ':' + id, id, uni, title: s(r.title, 200), time: re(r.time, /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/),
-      side: r.side === 'a' ? 'a' : 'd', opp: s(r.opp, 80), coords: re(r.coords, /^\d+:\d+:\d+$/),
-      loot: n3(r.loot), debris: n3(r.debris), myLoss: n(r.myLoss), theirLoss: n(r.theirLoss), saved: n(r.saved), html };
+      side: r.side === 'a' || r.side === 's' ? r.side : 'd', opp: s(r.opp, 80), coords: re(r.coords, /^\d+:\d+:\d+$/),
+      loot: n3(r.loot), debris: n3(r.debris), myLoss: n(r.myLoss), theirLoss: n(r.theirLoss), fleet: nk(r.fleet), def: nk(r.def), saved: n(r.saved), html };
   };
   // Souhrn ze zprávy. sides = [útočník, obránce] jako { name, coords, loss }, own = souřadnice mých planet.
   // V útoku je kořist můj zisk, v obraně ji odvezl soupeř.
@@ -1642,7 +1644,7 @@
       return c * dir || x[2] - y[2];
     }).map((x) => x[0]);
   };
-  const archNet = (r) => { const l = r.loot[0] + r.loot[1] + r.loot[2]; return r.side === 'a' ? l - r.myLoss : -(l + r.myLoss); };
+  const archNet = (r) => { const l = r.loot[0] + r.loot[1] + r.loot[2]; return r.side === 's' ? NaN : r.side === 'a' ? l - r.myLoss : -(l + r.myLoss); };
   const archMatch = (r, f) => (!f.side || f.side === 'all' || r.side === f.side)
     && (!f.q || (r.opp + ' [' + r.coords + '] ' + r.title).toLowerCase().includes(String(f.q).trim().toLowerCase()));
   const archTotals = (list) => list.reduce((t, r) => ({ n: t.n + 1, loot: t.loot + (r.side === 'a' ? r.loot[0] + r.loot[1] + r.loot[2] : 0), theirLoss: t.theirLoss + r.theirLoss, myLoss: t.myLoss + r.myLoss }), { n: 0, loot: 0, theirLoss: 0, myLoss: 0 });
@@ -2302,7 +2304,7 @@
       ['cargo', 'Náklad domů', 'Kolik surovin se vrací v liště flotil.']] },
     { n: 'Zprávy', c: '#a371f7', w: 'Oznámení → Špionáž a Boj', f: [
       ['spy', 'Tabulka špionáže', 'Kořist, trosky, flotila, obrana, kdy pirát zmizí, ikonky akcí.'],
-      ['arch', 'Archiv bojových zpráv', '📁 u bojové zprávy ji uloží do prohlížeče, i když ji hra smaže. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva.'],
+      ['arch', 'Archiv zpráv', '📁 v tabulce špionáže (místo koše) a u bojové zprávy ji uloží do prohlížeče, i když ji hra smaže. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva.'],
       ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']] },
     { n: 'Galaxie', c: '#58a6ff', w: 'stránka Galaxie', f: [
       ['notes', 'Poznámky k hráčům', '📝 poznámka a štítek, seznam poznámek.'],
@@ -4210,6 +4212,8 @@
     const t = document.createElement('template');
     t.innerHTML = String(html || '');
     t.content.querySelectorAll(ARCH_DROP).forEach((e) => e.remove());
+    // tlačítka akcí hry (Špehovat, Kopírovat API…) v kopii nepatří; zůstanou jen kola boje a lodě s popiskem
+    t.content.querySelectorAll('button').forEach((b) => { if (!b.matches('.cr-tab') && !b.hasAttribute('data-tooltip-rich')) b.remove(); });
     t.content.querySelectorAll('*').forEach((e) => {
       [...e.attributes].forEach((a) => {
         const nm = a.name.toLowerCase();
@@ -4246,10 +4250,11 @@
   let archOpen = false, archPanel = null, archList = [];
   const archF = { q: '', side: 'all' };
   const archSort = { k: 'time', d: -1 }; // výchozí: nejnovější nahoře
-  const ARCH_KEYS = { time: (r) => r.time, side: (r) => r.side, opp: (r) => r.opp, loot: (r) => r.loot[0] + r.loot[1] + r.loot[2], theirLoss: (r) => r.theirLoss, myLoss: (r) => r.myLoss, net: archNet };
+  const ARCH_KEYS = { time: (r) => r.time, side: (r) => r.side, opp: (r) => r.opp, loot: (r) => r.loot[0] + r.loot[1] + r.loot[2], theirLoss: (r) => r.theirLoss, myLoss: (r) => r.myLoss, net: archNet,
+    debris: (r) => r.debris[0] + r.debris[1] + r.debris[2], fleet: (r) => (r.fleet == null ? NaN : r.fleet), def: (r) => (r.def == null ? NaN : r.def) };
   const ARCH_DEF = { side: 1, opp: 1 }; // text A–Z, čísla a datum od největšího
   const archBtnSet = (b, on) => {
-    b.textContent = on ? '📁 ✓ V archivu' : '📁 Archivovat';
+    b.textContent = b.classList.contains('cgp-arch-s') ? (on ? '📁✓' : '📁') : on ? '📁 ✓ V archivu' : '📁 Archivovat'; // v tabulce špionáže jen ikonka
     b.title = on ? 'V archivu doplňku. Klik zprávu z archivu vyjme.' : 'Archivovat: doplněk si zprávu uloží, i když ji hra smaže';
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
     b.classList.toggle('on', on);
@@ -4257,12 +4262,44 @@
   const archCount = () => document.querySelectorAll('.cgp-arch-n').forEach((n) => { n.textContent = String(archIds.size); });
   const archMark = (id, on) => {
     if (on) archIds.add(id); else archIds.delete(id);
-    document.querySelectorAll('.notification-item[data-id="' + CSS.escape(id) + '"] .cgp-arch').forEach((b) => archBtnSet(b, on));
+    document.querySelectorAll('.notification-item[data-id="' + CSS.escape(id) + '"] .cgp-arch, .cgp-arch-s[data-id="' + CSS.escape(id) + '"]').forEach((b) => archBtnSet(b, on));
     archCount();
   };
   const archDel = (id) => archTx('readwrite', (s) => s.delete(UNI + ':' + id)).then(() => archMark(id, false));
 
+  // klik na 📁: uložit, nebo z archivu vyjmout; read() vrátí záznam (nebo vyhodí chybu s důvodem)
+  const archClick = (b, id, read) => {
+    if (b.disabled) return;
+    b.disabled = true;
+    let job;
+    try {
+      if (!id) throw new Error('id');
+      if (archIds.has(id)) job = archDel(id);
+      else if (archIds.size >= ARCH_MAX) throw new Error('full');
+      else {
+        const r = read();
+        job = r && r.html ? archTx('readwrite', (s) => s.put(r)).then(() => archMark(id, true)) : Promise.reject(new Error('read'));
+      }
+    } catch (e) { job = Promise.reject(e); }
+    job.catch((e) => alert(e && e.message === 'full' ? 'Archiv je plný (' + ARCH_MAX + ' zpráv). Vyjmi staré zprávy.'
+      : e && e.message === 'planets' ? 'Seznam planet vpravo ještě není načtený. Počkej chvíli a zkus to znovu.'
+        : e && e.message === 'id' ? 'U této zprávy jsem nenašel její číslo, proto ji nejde archivovat.' : 'Zprávu se nepodařilo uložit do archivu.'))
+      .finally(() => { b.disabled = false; });
+  };
+  // Špionáž: řádek tabulky kořisti → záznam archivu. Číslo zprávy bereme od hry (data-id nebo adresa koše).
+  const archSpyId = (r) => {
+    const m = /(\d{3,})/.exec(r.d.getAttribute('data-id') || r.d.closest('[data-id]')?.getAttribute('data-id') || r.delBtn?.getAttribute('data-url') || r.delBtn?.getAttribute('onclick') || '');
+    return m ? m[1] : '';
+  };
+  const archSpyRead = (r) => {
+    const c = r.d.cloneNode(true);
+    c.open = true; // v archivu rovnou rozbalená
+    return archClean({ id: archSpyId(r), uni: UNI, title: 'Špionáž ' + r.coords + ' ' + r.player, time: r.ageDate, side: 's', opp: r.player, coords: coordKey(r.coords),
+      loot: [r.loot > 0 ? r.loot : 0, 0, 0], debris: [r.debris > 0 ? r.debris : 0, 0, 0], fleet: r.fleet, def: r.def, saved: Date.now(), html: archSanitize(c.outerHTML) });
+  };
+
   function archButtons() {
+    document.querySelectorAll('.cgp-arch-s[data-id]').forEach((b) => archBtnSet(b, archIds.has(b.dataset.id))); // tabulka špionáže vznikla dřív, než se archiv načetl
     document.querySelectorAll('.notification-item[data-id]').forEach((it) => {
       if (!it.querySelector('[data-report-type="combat"]') || it.querySelector('.cgp-arch')) return;
       const id = it.getAttribute('data-id');
@@ -4272,19 +4309,10 @@
       b.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation(); // klik nesmí rozbalit zprávu ve hře
-        if (b.disabled) return;
-        b.disabled = true;
-        let job;
-        if (archIds.has(id)) job = archDel(id);
-        else if (archIds.size >= ARCH_MAX) job = Promise.reject(new Error('full'));
-        else if (!planetLinks().length) job = Promise.reject(new Error('planets')); // bez seznamu planet nepoznáme útok od obrany
-        else {
-          const r = archRead(it);
-          job = r && r.html ? archTx('readwrite', (s) => s.put(r)).then(() => archMark(id, true)) : Promise.reject(new Error('read'));
-        }
-        job.catch((e) => alert(e && e.message === 'full' ? 'Archiv je plný (' + ARCH_MAX + ' zpráv). Vyjmi staré zprávy.'
-          : e && e.message === 'planets' ? 'Seznam planet vpravo ještě není načtený. Počkej chvíli a zkus to znovu.' : 'Zprávu se nepodařilo uložit do archivu.'))
-          .finally(() => { b.disabled = false; });
+        archClick(b, id, () => {
+          if (!planetLinks().length) throw new Error('planets'); // bez seznamu planet nepoznáme útok od obrany
+          return archRead(it);
+        });
       });
       const head = it.children[0], fav = head && head.querySelector('.notif-fav-btn');
       if (fav) fav.before(b); else if (head) head.append(b);
@@ -4335,7 +4363,7 @@
     q.setAttribute('aria-label', 'Hledat v archivu');
     q.value = archF.q;
     q.addEventListener('input', () => { archF.q = q.value; archDraw(); });
-    const chips = [['all', 'Vše'], ['a', 'Útok'], ['d', 'Obrana']].map(([k, t]) => {
+    const chips = [['all', 'Vše'], ['a', 'Útok'], ['d', 'Obrana'], ['s', 'Špionáž']].map(([k, t]) => {
       const c = el('button', 'cgp-arch-chip', t);
       c.type = 'button';
       c.dataset.k = k;
@@ -4367,10 +4395,14 @@
     const t = archTotals(list);
     archPanel.querySelectorAll('.cgp-arch-chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.k === archF.side ? 'true' : 'false'));
     const card = (label, v) => { const d = el('div'); d.append(el('small', '', label), el('b', '', v)); return d; };
-    archPanel.querySelector('.cgp-arch-sum').replaceChildren(card('Zprávy v archivu', fmt(t.n)), card('Kořist celkem', short(t.loot)), card('Zničeno soupeři', short(t.theirLoss)), card('Moje ztráty', short(t.myLoss)));
+    const spyMode = archF.side === 's'; // jen špionáž: vlastní sloupce a součty
+    archPanel.querySelector('.cgp-arch-sum').replaceChildren(...(spyMode
+      ? [card('Špionáží v archivu', fmt(t.n)), card('Možná kořist celkem', short(list.reduce((s, r) => s + ARCH_KEYS.loot(r), 0))),
+        card('Bez flotily a obrany', fmt(list.filter((r) => r.fleet === 0 && r.def === 0).length)), card('Trosky celkem', short(list.reduce((s, r) => s + ARCH_KEYS.debris(r), 0)))]
+      : [card('Zprávy v archivu', fmt(t.n)), card('Kořist celkem', short(t.loot)), card('Zničeno soupeři', short(t.theirLoss)), card('Moje ztráty', short(t.myLoss))]));
     const wrap = archPanel.querySelector('.cgp-arch-wrap');
     if (!list.length) {
-      wrap.replaceChildren(el('div', 'cgp-arch-empty', archList.length ? 'Žádná zpráva neodpovídá. Zkus jiné hledání nebo filtr.' : 'Archiv je prázdný. V záložce Boj klikni u zprávy na 📁 Archivovat.'));
+      wrap.replaceChildren(el('div', 'cgp-arch-empty', archList.length ? 'Žádná zpráva neodpovídá. Zkus jiné hledání nebo filtr.' : 'Archiv je prázdný. Ve Špionáži klikni v tabulce kořisti na 📁, v Boji u zprávy na 📁 Archivovat.'));
       return;
     }
     const tb = el('tbody');
@@ -4392,17 +4424,24 @@
       x.type = 'button';
       x.title = 'Vyjmout z archivu';
       x.setAttribute('aria-label', 'Vyjmout zprávu z archivu');
-      const lootT = r.loot[0] + r.loot[1] + r.loot[2];
-      tr.append(el('td', 'l', archWhen(r.time)), el('td', 'l', r.side === 'a' ? 'Útok' : 'Obrana'), who,
-        el('td', '', short(lootT)), el('td', '', short(r.theirLoss)), el('td', '', short(r.myLoss)),
-        el('td', net >= 0 ? 'pos' : 'neg', (net >= 0 ? '+' : '−') + short(Math.abs(net))), el('td'));
+      const lootT = r.loot[0] + r.loot[1] + r.loot[2], q = (v) => (v == null ? '?' : short(v));
+      if (spyMode) {
+        tr.append(el('td', 'l', archWhen(r.time)), who, el('td', '', short(lootT)), el('td', '', short(ARCH_KEYS.debris(r))),
+          el('td', r.fleet > 0 ? 'neg' : r.fleet === 0 ? 'pos' : '', q(r.fleet)), el('td', r.def > 0 ? 'neg' : r.def === 0 ? 'pos' : '', q(r.def)), el('td'));
+      } else {
+        const spy = r.side === 's';
+        tr.append(el('td', 'l', archWhen(r.time)), el('td', 'l', spy ? 'Špionáž' : r.side === 'a' ? 'Útok' : 'Obrana'), who,
+          el('td', '', short(lootT)), el('td', '', spy ? '—' : short(r.theirLoss)), el('td', '', spy ? '—' : short(r.myLoss)),
+          el('td', spy ? '' : net >= 0 ? 'pos' : 'neg', spy ? '—' : (net >= 0 ? '+' : '−') + short(Math.abs(net))), el('td'));
+      }
       tr.lastChild.append(x);
       tb.append(tr);
     });
     const tbl = el('table', 'cgp-arch-t');
     const hr = el('tr');
     const resort = () => { archDraw(); archPanel && archPanel.querySelector('.cgp-sort[data-k="' + archSort.k + '"]')?.focus(); };
-    [['DATUM', 'l', 'time'], ['STRANA', 'l', 'side'], ['SOUPEŘ', 'l', 'opp'], ['KOŘIST', '', 'loot'], ['ZNIČENO', '', 'theirLoss'], ['ZTRÁTY', '', 'myLoss'], ['ČISTÝ', '', 'net'], ['', '']]
+    (spyMode ? [['DATUM', 'l', 'time'], ['HRÁČ', 'l', 'opp'], ['KOŘIST', '', 'loot'], ['TROSKY', '', 'debris'], ['FLOTILA', '', 'fleet'], ['OBRANA', '', 'def'], ['', '']]
+      : [['DATUM', 'l', 'time'], ['STRANA', 'l', 'side'], ['SOUPEŘ', 'l', 'opp'], ['KOŘIST', '', 'loot'], ['ZNIČENO', '', 'theirLoss'], ['ZTRÁTY', '', 'myLoss'], ['ČISTÝ', '', 'net'], ['', '']])
       .forEach(([h, c, k]) => hr.append(sortTh(h, c, k, archSort, ARCH_DEF, resort)));
     const th = el('thead');
     th.append(hr);
@@ -4415,7 +4454,7 @@
     const r = archList.find((x) => x.id === tr.dataset.id);
     if (!r) return;
     const d = el('tr', 'det'), td = el('td'), box = el('div', 'cgp-arch-box');
-    td.colSpan = 8;
+    td.colSpan = tr.children.length;
     box.innerHTML = archSanitize(r.html); // znovu očistit: záznam mohl přijít ze souboru
     td.append(box);
     d.append(td);
@@ -5201,8 +5240,19 @@
         if (simL) simL.dataset.c = coordKey(r.coords);
         // po Špeh rozsvítíme 🗑 a dáme na něj fokus; smazat musí hráč sám (automatické smazání = makro, pravidlo 7)
         gameBtn(r.spyBtn, 'cgp-a-y', '👁', 'Špehovat: pošle sondy jako tlačítko ve zprávě', () => { r.spied = true; draw(); box.querySelector('.cgp-del[data-c="' + r.coords + '"]')?.focus(); });
-        const delB = gameBtn(r.delBtn, 'cgp-a-loot cgp-del' + (r.spied ? ' cgp-hl' : ''), '🗑', r.spied ? 'Sonda letí: tuhle starou zprávu můžeš smazat' : 'Smazat zprávu (jako koš ve zprávě hry)');
-        if (delB) delB.dataset.c = r.coords;
+        if (isOn('arch')) { // místo koše 📁 archiv (přání uživatele 11. 12. 2026); smazat jde dál košem ve zprávě hry
+          const id = archSpyId(r);
+          const b = el('button', 'cgp-a-loot cgp-arch-s');
+          b.type = 'button';
+          if (id) b.dataset.id = id;
+          archBtnSet(b, archIds.has(id));
+          b.setAttribute('aria-label', 'Archivovat špionážní zprávu');
+          b.addEventListener('click', (e) => { e.stopPropagation(); archClick(b, id, () => archSpyRead(r)); });
+          act.append(b);
+        } else {
+          const delB = gameBtn(r.delBtn, 'cgp-a-loot cgp-del' + (r.spied ? ' cgp-hl' : ''), '🗑', r.spied ? 'Sonda letí: tuhle starou zprávu můžeš smazat' : 'Smazat zprávu (jako koš ve zprávě hry)');
+          if (delB) delB.dataset.c = r.coords;
+        }
         // klik na řádek = rozbalit vlny (přání uživatele 21. 11. 2026); bez vln otevře zprávu hry
         tr.addEventListener('click', () => { if (W && coordKey(r.coords)) { tr.querySelector('.cgp-wx')?.click(); return; } r.d.open = true; r.d.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
         t.append(tr);

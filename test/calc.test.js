@@ -1780,6 +1780,13 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const bad = archClean({ id: '5', uni: 'aurora', html: { x: 1 }, loot: ['1e3', -5, 'x'], myLoss: Infinity, side: 'evil', time: '<b>', coords: '1:2:3<' });
   assert.deepStrictEqual([bad.html, bad.loot, bad.myLoss, bad.side, bad.time, bad.coords], ['', [1000, 0, 0], 0, 'd', '', '']);
   assert.strictEqual(archClean({ id: '5', uni: 'aurora', html: 'a'.repeat(600000) }).html.length, 500000);
+  // špionáž: strana s, neznámá flotila/obrana zůstane null („?“), kořist se nepočítá do součtu ani čistého zisku
+  const spy = archClean({ id: '7', uni: 'aurora', side: 's', opp: 'Iron Sailor', coords: '5:432:2', time: '2026-12-11 10:00:00', loot: [455e6, 0, 0], fleet: NaN, def: 0 });
+  assert.deepStrictEqual([spy.side, spy.fleet, spy.def], ['s', null, 0]);
+  assert.ok(Number.isNaN(archNet(spy)));
+  assert.strictEqual(archTotals([spy]).loot, 0);
+  assert.ok(archMatch(spy, { q: 'iron', side: 's' }) && !archMatch(spy, { q: '', side: 'a' }));
+  assert.strictEqual(archClean({ id: '8', uni: 'aurora', fleet: '5' }).fleet, null); // text není číslo flotily
   // pole projde regexem jako text („1:2:3“) – musí se zahodit, jinak tabulka spadne na split/slice
   const arr = archClean({ id: '6', uni: 'aurora', coords: ['1:2:3'], time: ['2026-12-01 10:00:00'], myLoss: [5], loot: [[7], 1e308, '2'] });
   assert.deepStrictEqual([arr.coords, arr.time, arr.myLoss, arr.loot], ['', '', 0, [0, 1e18, 2]]);
