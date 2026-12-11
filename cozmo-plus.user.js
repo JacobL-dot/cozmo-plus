@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.28.1
+// @version      1.29.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1607,7 +1607,47 @@
   // Nové pořadí bloků na stránce (dom) vepíše do uloženého pořadí; bloky, které na stránce nejsou, drží své místo.
   const layoutReorder = (order, dom) => { const on = new Set(dom); let i = 0; return order.map((id) => (on.has(id) ? dom[i++] : id)); };
 
-  const calc = { layoutMerge, layoutReorder, spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  // Archiv bojových zpráv (1.29.0). Záznam z prohlížeče nebo ze souboru → čistý tvar, nebo null.
+  // Soubor je cizí vstup: bereme jen známá pole se správným typem.
+  const archClean = (r) => {
+    if (!r || typeof r !== 'object') return null;
+    const s = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+    const n = (v) => (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v)) ? Math.min(1e18, Math.max(0, Number(v))) : 0;
+    const re = (v, x) => (typeof v === 'string' && x.test(v) ? v : '');
+    const n3 = (a) => [0, 1, 2].map((i) => n(Array.isArray(a) ? a[i] : 0));
+    const id = s(r.id, 20), uni = s(r.uni, 30);
+    if (!/^\d+$/.test(id) || !/^[a-z0-9-]+$/.test(uni)) return null;
+    const html = s(r.html, 500000);
+    return { key: uni + ':' + id, id, uni, title: s(r.title, 200), time: re(r.time, /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/),
+      side: r.side === 'a' ? 'a' : 'd', opp: s(r.opp, 80), coords: re(r.coords, /^\d+:\d+:\d+$/),
+      loot: n3(r.loot), debris: n3(r.debris), myLoss: n(r.myLoss), theirLoss: n(r.theirLoss), saved: n(r.saved), html };
+  };
+  // Souhrn ze zprávy. sides = [útočník, obránce] jako { name, coords, loss }, own = souřadnice mých planet.
+  // V útoku je kořist můj zisk, v obraně ji odvezl soupeř.
+  const archSummary = (o) => {
+    const [a, d] = o.sides || [];
+    const side = (o.own || []).includes(a && a.coords) ? 'a' : 'd';
+    const them = side === 'a' ? d : a, me = side === 'a' ? a : d;
+    return archClean({ id: o.id, uni: o.uni, title: o.title, time: o.time, side, opp: them && them.name, coords: them && them.coords,
+      loot: o.kor, debris: o.tro, myLoss: me && me.loss, theirLoss: them && them.loss, saved: o.saved, html: o.html });
+  };
+  // Řazení tabulek klikem na záhlaví: dir 1 = od nejmenšího (A–Z), -1 = od největšího (Z–A).
+  // Neznámá hodnota (NaN, prázdný text) je vždy dole. Stejné hodnoty drží původní pořadí.
+  const sortRows = (list, key, dir) => {
+    const none = (v) => v == null || v === '' || (typeof v === 'number' && isNaN(v));
+    return list.map((r, i) => [r, key(r), i]).sort((x, y) => {
+      const na = none(x[1]), nb = none(y[1]);
+      if (na || nb) return na === nb ? x[2] - y[2] : na ? 1 : -1;
+      const c = typeof x[1] === 'string' ? x[1].localeCompare(y[1], 'cs') : x[1] - y[1];
+      return c * dir || x[2] - y[2];
+    }).map((x) => x[0]);
+  };
+  const archNet = (r) => { const l = r.loot[0] + r.loot[1] + r.loot[2]; return r.side === 'a' ? l - r.myLoss : -(l + r.myLoss); };
+  const archMatch = (r, f) => (!f.side || f.side === 'all' || r.side === f.side)
+    && (!f.q || (r.opp + ' [' + r.coords + '] ' + r.title).toLowerCase().includes(String(f.q).trim().toLowerCase()));
+  const archTotals = (list) => list.reduce((t, r) => ({ n: t.n + 1, loot: t.loot + (r.side === 'a' ? r.loot[0] + r.loot[1] + r.loot[2] : 0), theirLoss: t.theirLoss + r.theirLoss, myLoss: t.myLoss + r.myLoss }), { n: 0, loot: 0, theirLoss: 0, myLoss: 0 });
+
+  const calc = { sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -1655,6 +1695,9 @@
     .cgp-spy-t th,.cgp-spy-t td{padding:5px 4px;text-align:right;border-bottom:1px solid var(--c-dark-600,#21262d);white-space:nowrap}
     .cgp-spy-t th{color:var(--c-dark-300,#8b949e);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
     .cgp-spy-t th.s{color:var(--c-warning,#e3b341)}
+    .cgp-sort{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;white-space:nowrap}
+    .cgp-sort:hover{color:var(--c-dark-100,#e6edf3)}
+    .cgp-sort:focus-visible{outline:2px solid #58a6ff;outline-offset:2px;border-radius:2px}
     .cgp-spy-t .l{text-align:left}
     .cgp-spy-t tr:not(:first-child){cursor:pointer}
     .cgp-spy-t tr:not(:first-child):hover{background:rgba(255,255,255,.03)}
@@ -2257,8 +2300,9 @@
       ['wt_btn', 'Odpočet v tlačítku', 'Odeslat flotilu: šedá → oranžová → zelená „teď“. Klikáš ty.'],
       ['wt_beep', 'Odpočet: pípání', 'Pípne 3-2-1 a „teď“.'],
       ['cargo', 'Náklad domů', 'Kolik surovin se vrací v liště flotil.']] },
-    { n: 'Zprávy', c: '#a371f7', w: 'Oznámení → Špionáž', f: [
+    { n: 'Zprávy', c: '#a371f7', w: 'Oznámení → Špionáž a Boj', f: [
       ['spy', 'Tabulka špionáže', 'Kořist, trosky, flotila, obrana, kdy pirát zmizí, ikonky akcí.'],
+      ['arch', 'Archiv bojových zpráv', '📁 u bojové zprávy ji uloží do prohlížeče, i když ji hra smaže. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva.'],
       ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']] },
     { n: 'Galaxie', c: '#58a6ff', w: 'stránka Galaxie', f: [
       ['notes', 'Poznámky k hráčům', '📝 poznámka a štítek, seznam poznámek.'],
@@ -2927,6 +2971,25 @@
       if (a >= u) return (n / u).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + s;
     }
     return fmt(n);
+  };
+  // Záhlaví sloupce s řazením. s = { k, d }; klik na stejný sloupec otočí směr, jiný sloupec začne směrem def[k].
+  const sortTh = (label, cls, k, s, def, redraw) => {
+    const on = s.k === k;
+    const th = el('th', (cls || '') + (on ? ' s' : ''));
+    th.scope = 'col';
+    if (!k) { th.textContent = label; return th; }
+    const b = el('button', 'cgp-sort', label + (on ? (s.d < 0 ? ' ▼' : ' ▲') : ''));
+    b.type = 'button';
+    b.dataset.k = k;
+    b.title = on ? 'Seřazeno ' + (s.d < 0 ? 'od největšího. Klik: od nejmenšího.' : 'od nejmenšího. Klik: od největšího.') : 'Seřadit podle sloupce ' + label;
+    th.setAttribute('aria-sort', on ? (s.d < 0 ? 'descending' : 'ascending') : 'none');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (on) s.d = -s.d; else { s.k = k; s.d = def[k] || -1; }
+      redraw();
+    });
+    th.append(b);
+    return th;
   };
 
   const RES_ICON = { metal: 'metal', crystal: 'crystal', deuterium: 'deuterium' };
@@ -4119,12 +4182,368 @@
   // dnešek podle hodin hry (stejné hodiny jako časy ve zprávách)
   const statToday = () => { const n = srvNow(); return isNaN(n) ? new Date().toISOString().slice(0, 10) : new Date(n).toISOString().slice(0, 10); };
 
+  // ---------- archiv bojových zpráv (1.29.0) ----------
+  // 📁 u bojové zprávy uloží její kopii do IndexedDB prohlížeče (hra staré zprávy maže). Hře nic neposílá ani neklikne.
+  const ARCH_MAX = 1000;
+  const archDb = () => new Promise((ok, no) => {
+    const q = indexedDB.open('cgplus-archiv', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('r', { keyPath: 'key' });
+    q.onsuccess = () => ok(q.result);
+    q.onerror = () => no(q.error);
+  });
+  // jedna transakce nad tabulkou r; fn dostane tabulku a vrátí požadavek, jehož výsledek chceme
+  const archTx = (mode, fn) => archDb().then((db) => new Promise((ok, no) => {
+    let tx, rq;
+    try { tx = db.transaction('r', mode); rq = fn(tx.objectStore('r')); } catch (e) { db.close(); no(e); return; }
+    tx.oncomplete = () => { db.close(); ok(rq && rq.result); };
+    tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+  }));
+  // Kopie zprávy nesmí spustit kód: pryč skripty, rámy, formuláře, on* a odkazy mimo http(s).
+  // data-tooltip-rich je HTML, které hra vloží při najetí myší, proto ho čistíme stejně.
+  // Nechává jen to, co zpráva potřebuje: text, odkazy http(s), třídy vzhledu a data-* pro kola a popisky.
+  // Pryč: id, for, form, name, style, obrázky (sledování), třídy pozice a třídy, na které hra věší akce.
+  const ARCH_DROP = 'script,iframe,frame,frameset,object,embed,form,input,textarea,select,link,meta,style,base,noscript,template,svg,math,img,picture,source,video,audio,track,canvas,dialog';
+  const ARCH_DATA = /^data-(tooltip|tooltip-rich|cr-tab|cr-panel)$/;
+  const ARCH_ATTR = /^(class|href|title|colspan|rowspan|open|type|aria-[a-z-]+|role|data-[a-z-]+)$/;
+  const ARCH_CLS = /^(fixed|absolute|sticky|inset-|-?z-|-?top-|-?left-|-?right-|-?bottom-|-?translate|scale-|notif|inbox|spy-|cgp-|report-|combat-splitter|loot-menu)/;
+  const archSanitize = (html, depth = 0) => {
+    const t = document.createElement('template');
+    t.innerHTML = String(html || '');
+    t.content.querySelectorAll(ARCH_DROP).forEach((e) => e.remove());
+    t.content.querySelectorAll('*').forEach((e) => {
+      [...e.attributes].forEach((a) => {
+        const nm = a.name.toLowerCase();
+        if (!ARCH_ATTR.test(nm) || (nm.startsWith('data-') && !ARCH_DATA.test(nm))
+          || (nm === 'href' && !/^\s*(https?:\/\/|#|\/(?![/\\]))/i.test(a.value))) e.removeAttribute(a.name);
+        else if (nm === 'class') e.setAttribute('class', a.value.split(/\s+/).filter((c) => c && c[0] !== '[' && !ARCH_CLS.test(c.replace(/^([\w-]+:)+/, ''))).join(' '));
+        else if (nm === 'data-tooltip-rich') { if (depth < 2) e.setAttribute(a.name, archSanitize(a.value, depth + 1)); else e.removeAttribute(a.name); }
+      });
+      if (e.tagName === 'BUTTON') e.setAttribute('type', 'button'); // tlačítko bez formuláře nic neodešle
+    });
+    return t.innerHTML;
+  };
+  // souhrn a očištěná kopie jedné zprávy ze stránky
+  const archRead = (it) => {
+    const cr = it.querySelector('.combat-report');
+    if (!cr) return null;
+    const side = (s) => {
+      const nm = s && s.querySelector('.text-sm.font-semibold');
+      return { name: (nm ? nm.textContent : '').replace(/\[[\d:]+\]/, '').replace(/\s+/g, ' ').trim(), coords: coordKey(nm?.querySelector('a')?.textContent || ''),
+        loss: parseNum(s?.querySelector('.text-lg[data-tooltip]')?.getAttribute('data-tooltip') || '') || 0 };
+    };
+    const sides = [...(cr.querySelector('.grid.grid-cols-2')?.children || [])];
+    const sec = (re) => {
+      const box = [...cr.querySelectorAll('span')].find((s) => re.test(s.textContent.trim()))?.closest('.p-3');
+      return ['metal', 'crystal', 'deuterium'].map((k) => parseNum(box?.querySelector('.resource-icon.' + k)?.nextElementSibling?.getAttribute('data-tooltip') || '') || 0);
+    };
+    return archSummary({ id: it.getAttribute('data-id'), uni: UNI, title: (it.querySelector('.flex-1 span')?.textContent || '').replace(/\s+/g, ' ').trim(),
+      time: [...it.querySelectorAll('span.tabular-nums')].map((x) => x.textContent.trim()).find((x) => /^\d{4}-\d{2}-\d{2} /.test(x)) || '',
+      own: planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean), sides: [side(sides[0]), side(sides[1])],
+      kor: sec(/^Kořist/i), tro: sec(/^Trosky/i), saved: Date.now(), html: archSanitize(cr.outerHTML) });
+  };
+
+  const archIds = new Set(); // id zpráv v archivu pro tento vesmír
+  let archOpen = false, archPanel = null, archList = [];
+  const archF = { q: '', side: 'all' };
+  const archSort = { k: 'time', d: -1 }; // výchozí: nejnovější nahoře
+  const ARCH_KEYS = { time: (r) => r.time, side: (r) => r.side, opp: (r) => r.opp, loot: (r) => r.loot[0] + r.loot[1] + r.loot[2], theirLoss: (r) => r.theirLoss, myLoss: (r) => r.myLoss, net: archNet };
+  const ARCH_DEF = { side: 1, opp: 1 }; // text A–Z, čísla a datum od největšího
+  const archBtnSet = (b, on) => {
+    b.textContent = on ? '📁 ✓ V archivu' : '📁 Archivovat';
+    b.title = on ? 'V archivu doplňku. Klik zprávu z archivu vyjme.' : 'Archivovat: doplněk si zprávu uloží, i když ji hra smaže';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.classList.toggle('on', on);
+  };
+  const archCount = () => document.querySelectorAll('.cgp-arch-n').forEach((n) => { n.textContent = String(archIds.size); });
+  const archMark = (id, on) => {
+    if (on) archIds.add(id); else archIds.delete(id);
+    document.querySelectorAll('.notification-item[data-id="' + CSS.escape(id) + '"] .cgp-arch').forEach((b) => archBtnSet(b, on));
+    archCount();
+  };
+  const archDel = (id) => archTx('readwrite', (s) => s.delete(UNI + ':' + id)).then(() => archMark(id, false));
+
+  function archButtons() {
+    document.querySelectorAll('.notification-item[data-id]').forEach((it) => {
+      if (!it.querySelector('[data-report-type="combat"]') || it.querySelector('.cgp-arch')) return;
+      const id = it.getAttribute('data-id');
+      const b = el('button', 'cgp-arch');
+      b.type = 'button';
+      archBtnSet(b, archIds.has(id));
+      b.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation(); // klik nesmí rozbalit zprávu ve hře
+        if (b.disabled) return;
+        b.disabled = true;
+        let job;
+        if (archIds.has(id)) job = archDel(id);
+        else if (archIds.size >= ARCH_MAX) job = Promise.reject(new Error('full'));
+        else if (!planetLinks().length) job = Promise.reject(new Error('planets')); // bez seznamu planet nepoznáme útok od obrany
+        else {
+          const r = archRead(it);
+          job = r && r.html ? archTx('readwrite', (s) => s.put(r)).then(() => archMark(id, true)) : Promise.reject(new Error('read'));
+        }
+        job.catch((e) => alert(e && e.message === 'full' ? 'Archiv je plný (' + ARCH_MAX + ' zpráv). Vyjmi staré zprávy.'
+          : e && e.message === 'planets' ? 'Seznam planet vpravo ještě není načtený. Počkej chvíli a zkus to znovu.' : 'Zprávu se nepodařilo uložit do archivu.'))
+          .finally(() => { b.disabled = false; });
+      });
+      const head = it.children[0], fav = head && head.querySelector('.notif-fav-btn');
+      if (fav) fav.before(b); else if (head) head.append(b);
+    });
+  }
+
+  // 📁 Archiv v řádku záložek Boj, Expedice…; otevře deník místo seznamu zpráv hry
+  function archTabAdd() {
+    const row = document.querySelector('.inbox-sub-tabs');
+    if (!row || row.querySelector('.cgp-arch-tab')) return;
+    const tab = el('button', 'cgp-arch-tab flex-1 min-w-0 flex items-center justify-center gap-1.5 py-2.5 px-2 text-[0.7rem] font-medium');
+    tab.type = 'button';
+    tab.setAttribute('aria-pressed', 'false');
+    tab.append('📁 Archiv ', el('span', 'cgp-arch-n', String(archIds.size)));
+    tab.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); archShow(!archOpen); });
+    row.append(tab);
+    // záložka hry zavře archiv (hra pak ukáže svůj seznam); posluchač jen jednou, i když hra řádek překreslí
+    const par = row.parentElement;
+    if (!par.dataset.cgpArch) {
+      par.dataset.cgpArch = '1';
+      par.addEventListener('click', (ev) => { if (archOpen && ev.target.closest('a') && !ev.target.closest('.cgp-arch-panel')) archShow(false); });
+    }
+    if (archOpen) archShow(true);
+  }
+  function archShow(on) {
+    archOpen = on;
+    const row = document.querySelector('.inbox-sub-tabs');
+    if (!row) return;
+    row.querySelectorAll('.cgp-arch-tab').forEach((t) => t.setAttribute('aria-pressed', on ? 'true' : 'false'));
+    let n = row.nextElementSibling;
+    for (; n; n = n.nextElementSibling) if (!n.classList.contains('cgp-arch-panel')) n.classList.toggle('cgp-arch-hide', on);
+    if (!on) { if (archPanel) archPanel.remove(); archPanel = null; archList = []; return; }
+    if (archPanel && archPanel.isConnected) return;
+    archPanel = el('div', 'cgp-arch-panel');
+    row.after(archPanel);
+    archPanel.append(el('div', 'cgp-arch-empty', 'Načítám archiv…'));
+    archTx('readonly', (s) => s.getAll())
+      .then((all) => { archList = (all || []).map(archClean).filter((r) => r && r.uni === UNI).sort((a, b) => (a.time < b.time ? 1 : -1)); archBuild(); })
+      .catch(() => { if (archPanel) archPanel.replaceChildren(el('div', 'cgp-arch-empty', 'Archiv nejde otevřít. Prohlížeč asi nepovoluje úložiště stránky.')); });
+  }
+  const archWhen = (t) => (t ? t.slice(8, 10) + '. ' + t.slice(5, 7) + '. ' + t.slice(11, 16) : '—');
+  function archBuild() {
+    if (!archPanel) return;
+    const sum = el('div', 'cgp-arch-sum');
+    const q = el('input');
+    q.type = 'search';
+    q.placeholder = 'Hledat soupeře nebo [souřadnice]';
+    q.setAttribute('aria-label', 'Hledat v archivu');
+    q.value = archF.q;
+    q.addEventListener('input', () => { archF.q = q.value; archDraw(); });
+    const chips = [['all', 'Vše'], ['a', 'Útok'], ['d', 'Obrana']].map(([k, t]) => {
+      const c = el('button', 'cgp-arch-chip', t);
+      c.type = 'button';
+      c.dataset.k = k;
+      c.addEventListener('click', () => { archF.side = k; archDraw(); });
+      return c;
+    });
+    const exp = el('button', 'cgp-arch-act', '⇩ Uložit archiv do souboru');
+    exp.type = 'button';
+    exp.addEventListener('click', archExport);
+    const file = el('input');
+    file.type = 'file';
+    file.accept = '.json,application/json';
+    file.hidden = true;
+    file.addEventListener('change', () => { archImport(file.files[0]); file.value = ''; });
+    const imp = el('button', 'cgp-arch-act', '⇧ Nahrát archiv ze souboru');
+    imp.type = 'button';
+    imp.addEventListener('click', () => file.click()); // klik na vlastní pole pro výběr souboru, ne na hru
+    const wrap = el('div', 'cgp-arch-wrap');
+    archPanel.replaceChildren(sum, el('div', 'cgp-arch-tools'), wrap);
+    archPanel.children[1].append(q, ...chips, exp, imp, file);
+    archPanel.onclick = archPanelClick;
+    // Enter / mezerník jen na samotném řádku; na ✕ a odkazu ve řádku dělají svou práci
+    archPanel.onkeydown = (ev) => { const tr = ev.target; if (tr.matches && tr.matches('tr.r') && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); archToggle(tr); } };
+    archDraw();
+  }
+  function archDraw() {
+    if (!archPanel) return;
+    const list = sortRows(archList.filter((r) => archMatch(r, archF)), ARCH_KEYS[archSort.k], archSort.d);
+    const t = archTotals(list);
+    archPanel.querySelectorAll('.cgp-arch-chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.k === archF.side ? 'true' : 'false'));
+    const card = (label, v) => { const d = el('div'); d.append(el('small', '', label), el('b', '', v)); return d; };
+    archPanel.querySelector('.cgp-arch-sum').replaceChildren(card('Zprávy v archivu', fmt(t.n)), card('Kořist celkem', short(t.loot)), card('Zničeno soupeři', short(t.theirLoss)), card('Moje ztráty', short(t.myLoss)));
+    const wrap = archPanel.querySelector('.cgp-arch-wrap');
+    if (!list.length) {
+      wrap.replaceChildren(el('div', 'cgp-arch-empty', archList.length ? 'Žádná zpráva neodpovídá. Zkus jiné hledání nebo filtr.' : 'Archiv je prázdný. V záložce Boj klikni u zprávy na 📁 Archivovat.'));
+      return;
+    }
+    const tb = el('tbody');
+    list.forEach((r) => {
+      const tr = el('tr', 'r');
+      tr.tabIndex = 0;
+      tr.dataset.id = r.id;
+      tr.setAttribute('aria-expanded', 'false');
+      tr.title = 'Klik nebo Enter: celá zpráva';
+      const who = el('td', 'l', r.opp || '?');
+      if (r.coords) {
+        const [g, s, p] = r.coords.split(':');
+        const a = el('a', 'cgp-arch-c', ' [' + r.coords + ']');
+        a.href = '/' + UNI + '/galaxy?galaxy=' + g + '&system=' + s + '&position=' + p;
+        who.append(a);
+      }
+      const net = archNet(r);
+      const x = el('button', 'cgp-arch-x', '✕');
+      x.type = 'button';
+      x.title = 'Vyjmout z archivu';
+      x.setAttribute('aria-label', 'Vyjmout zprávu z archivu');
+      const lootT = r.loot[0] + r.loot[1] + r.loot[2];
+      tr.append(el('td', 'l', archWhen(r.time)), el('td', 'l', r.side === 'a' ? 'Útok' : 'Obrana'), who,
+        el('td', '', short(lootT)), el('td', '', short(r.theirLoss)), el('td', '', short(r.myLoss)),
+        el('td', net >= 0 ? 'pos' : 'neg', (net >= 0 ? '+' : '−') + short(Math.abs(net))), el('td'));
+      tr.lastChild.append(x);
+      tb.append(tr);
+    });
+    const tbl = el('table', 'cgp-arch-t');
+    const hr = el('tr');
+    const resort = () => { archDraw(); archPanel && archPanel.querySelector('.cgp-sort[data-k="' + archSort.k + '"]')?.focus(); };
+    [['DATUM', 'l', 'time'], ['STRANA', 'l', 'side'], ['SOUPEŘ', 'l', 'opp'], ['KOŘIST', '', 'loot'], ['ZNIČENO', '', 'theirLoss'], ['ZTRÁTY', '', 'myLoss'], ['ČISTÝ', '', 'net'], ['', '']]
+      .forEach(([h, c, k]) => hr.append(sortTh(h, c, k, archSort, ARCH_DEF, resort)));
+    const th = el('thead');
+    th.append(hr);
+    tbl.append(th, tb);
+    wrap.replaceChildren(tbl);
+  }
+  function archToggle(tr) {
+    const nx = tr.nextElementSibling;
+    if (nx && nx.classList.contains('det')) { nx.remove(); tr.setAttribute('aria-expanded', 'false'); return; }
+    const r = archList.find((x) => x.id === tr.dataset.id);
+    if (!r) return;
+    const d = el('tr', 'det'), td = el('td'), box = el('div', 'cgp-arch-box');
+    td.colSpan = 8;
+    box.innerHTML = archSanitize(r.html); // znovu očistit: záznam mohl přijít ze souboru
+    td.append(box);
+    d.append(td);
+    tr.after(d);
+    tr.setAttribute('aria-expanded', 'true');
+  }
+  function archPanelClick(ev) {
+    const tab = ev.target.closest('.cr-tab[data-cr-tab]');
+    if (tab) { // kola boje: hra je přepíná skriptem, v kopii to děláme sami
+      ev.stopPropagation();
+      const cr = tab.closest('.combat-report'), k = tab.getAttribute('data-cr-tab');
+      if (!cr) return;
+      cr.querySelectorAll('.cr-tab[data-cr-tab]').forEach((b) => {
+        const on = b === tab;
+        ['bg-accent-blue/20', 'text-accent-blue'].forEach((c) => b.classList.toggle(c, on));
+        ['text-dark-400', 'hover:text-dark-200', 'hover:bg-dark-700'].forEach((c) => b.classList.toggle(c, !on));
+      });
+      cr.querySelectorAll('[data-cr-panel]').forEach((p) => p.classList.toggle('hidden', p.getAttribute('data-cr-panel') !== k));
+      return;
+    }
+    const x = ev.target.closest('.cgp-arch-x');
+    if (x) {
+      const tr = x.closest('tr.r'), id = tr && tr.dataset.id;
+      if (!id || !confirm('Vyjmout zprávu z archivu? Když ji hra už smazala, nepůjde vrátit.')) return;
+      archDel(id).then(() => { archList = archList.filter((r) => r.id !== id); archDraw(); }).catch(() => alert('Zprávu se nepodařilo vyjmout.'));
+      return;
+    }
+    if (ev.target.closest('a, .cgp-arch-tools, tr.det')) return;
+    const tr = ev.target.closest('tr.r');
+    if (tr) archToggle(tr);
+  }
+  function archExport() {
+    archTx('readonly', (s) => s.getAll()).then((all) => {
+      const items = (all || []).map(archClean).filter(Boolean);
+      const blob = new Blob([JSON.stringify({ app: 'cozmogame-plus-archiv', saved: new Date().toISOString(), items })], { type: 'application/json' });
+      const a = el('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'cozmogame-plus-archiv-' + new Date().toISOString().slice(0, 10) + '.json';
+      document.body.append(a);
+      a.click(); // klik na vlastní odkaz = uložení souboru, se hrou nic nedělá
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    }).catch(() => alert('Archiv se nepodařilo uložit do souboru.'));
+  }
+  function archImport(f) {
+    if (!f || f.size > 200 * 1024 * 1024) { alert('Soubor je moc velký nebo chybí.'); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      let o;
+      try { o = JSON.parse(String(rd.result)); } catch (e) { alert('Soubor není archiv CozmoGame Plus.'); return; }
+      if (!o || o.app !== 'cozmogame-plus-archiv' || !Array.isArray(o.items)) { alert('Soubor není archiv CozmoGame Plus.'); return; }
+      const items = o.items.slice(0, 5000).map(archClean).filter((r) => r && r.html);
+      if (!items.length) { alert('V souboru nejsou žádné zprávy.'); return; }
+      archTx('readonly', (s) => s.getAllKeys()).then((keys) => {
+        const have = new Set(keys || []);
+        const fresh = items.filter((r) => !have.has(r.key));
+        const room = Math.max(0, ARCH_MAX - have.size);
+        const put = items.filter((r) => have.has(r.key)).concat(fresh.slice(0, room));
+        if (!put.length) { alert('Archiv je plný (' + ARCH_MAX + ' zpráv). Vyjmi staré zprávy.'); return null; }
+        if (!confirm('Nahrát ' + put.length + ' zpráv do archivu? Zprávy se stejným číslem se přepíšou.'
+          + (fresh.length > room ? ' ' + (fresh.length - room) + ' zpráv se nevejde (strop ' + ARCH_MAX + ').' : ''))) return null;
+        put.forEach((r) => { r.html = archSanitize(r.html); }); // do prohlížeče jen očištěné
+        return archTx('readwrite', (s) => { put.forEach((r) => s.put(r)); }).then(() => put);
+      })
+        .then((put) => { if (!put) return; put.forEach((r) => { if (r.uni === UNI) archMark(r.id, true); }); archShow(false); archShow(true); })
+        .then(() => { items.forEach((r) => { if (r.uni === UNI) archMark(r.id, true); }); archShow(false); archShow(true); })
+        .catch(() => alert('Archiv se nepodařilo nahrát. Úložiště prohlížeče je možná plné.'));
+    };
+    rd.readAsText(f);
+  }
+  function archive() {
+    if (typeof indexedDB === 'undefined') return;
+    css.textContent += `
+    .cgp-arch{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border:1px solid transparent;border-radius:5px;background:none;color:#8b949e;font-size:.7rem;cursor:pointer;white-space:nowrap;flex-shrink:0}
+    .cgp-arch:hover{color:#aff5b4;border-color:rgba(46,160,67,.45)}
+    .cgp-arch.on{color:#aff5b4;background:rgba(46,160,67,.15);border-color:rgba(46,160,67,.45)}
+    .cgp-arch:focus-visible,.cgp-arch-tab:focus-visible,.cgp-arch-chip:focus-visible,.cgp-arch-act:focus-visible,.cgp-arch-x:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
+    .cgp-arch-tab{color:#7ee787;background:transparent;border:0;cursor:pointer}
+    .cgp-arch-tab[aria-pressed=true]{background:rgba(46,160,67,.15);color:#aff5b4}
+    .cgp-arch-n{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:rgba(46,160,67,.25);color:#aff5b4;font-size:.65rem;text-align:center}
+    .cgp-arch-hide{display:none!important}
+    .cgp-arch-panel{margin-top:1rem}
+    .cgp-arch-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+    .cgp-arch-sum>div{background:rgba(27,33,41,.6);border:1px solid #21262d;border-radius:8px;padding:8px 12px;min-width:0}
+    .cgp-arch-sum small{display:block;color:#8b949e;font-size:.65rem}
+    .cgp-arch-sum b{font-size:1.05rem;font-variant-numeric:tabular-nums}
+    .cgp-arch-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+    .cgp-arch-tools input[type=search]{background:#0d1117;border:1px solid #21262d;color:#e6edf3;border-radius:6px;padding:6px 10px;flex:1 1 200px;min-width:0;font-size:.8rem}
+    .cgp-arch-chip,.cgp-arch-act{background:#11161d;border:1px solid #21262d;color:#8b949e;border-radius:14px;padding:4px 11px;font-size:.7rem;cursor:pointer}
+    .cgp-arch-chip[aria-pressed=true]{color:#e6edf3;border-color:#58a6ff;background:rgba(88,166,255,.12)}
+    .cgp-arch-act{border-radius:6px}
+    .cgp-arch-wrap{overflow-x:auto;position:relative}
+    .cgp-arch-t{width:100%;border-collapse:collapse;font-size:.75rem;font-variant-numeric:tabular-nums}
+    .cgp-arch-t th{text-align:right;color:#8b949e;font-weight:500;font-size:.65rem;padding:6px 8px;border-bottom:1px solid #21262d;white-space:nowrap}
+    .cgp-arch-t td{text-align:right;padding:7px 8px;border-bottom:1px solid #21262d;white-space:nowrap}
+    .cgp-arch-t .l{text-align:left}
+    .cgp-arch-t th.s{color:#e3b341}
+    .cgp-arch-t tr.r{cursor:pointer}
+    .cgp-arch-t tr.r:hover>td{background:rgba(88,166,255,.05)}
+    .cgp-arch-t tr.r:focus-visible{outline:2px solid #58a6ff;outline-offset:-2px}
+    .cgp-arch-t .pos{color:#3fb950}.cgp-arch-t .neg{color:#f85149}
+    .cgp-arch-c{color:#58a6ff}
+    .cgp-arch-t tr.det>td{text-align:left;white-space:normal;background:#0b0f15;padding:8px}
+    .cgp-arch-box{contain:paint;position:relative}
+    .cgp-arch-x{background:none;border:1px solid #21262d;color:#8b949e;border-radius:5px;padding:0 6px;cursor:pointer}
+    .cgp-arch-x:hover{color:#f85149;border-color:#f85149}
+    .cgp-arch-empty{color:#8b949e;padding:24px;text-align:center;border:1px dashed #21262d;border-radius:8px}
+    @media(max-width:640px){.cgp-arch-sum{grid-template-columns:repeat(2,minmax(0,1fr))}}`;
+    const go = () => { archButtons(); archTabAdd(); };
+    archTx('readonly', (s) => s.getAllKeys())
+      .then((keys) => (keys || []).forEach((k) => { if (String(k).startsWith(UNI + ':')) archIds.add(String(k).slice(UNI.length + 1)); }))
+      .catch((e) => console.warn('[CozmoGame Plus] archiv', e))
+      .finally(() => {
+        run(go);
+        let tm = 0;
+        new MutationObserver((muts) => {
+          if (!muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && !n.closest('.cgp-arch-panel') && (n.matches('.notification-item, .inbox-sub-tabs') || !!n.querySelector('.notification-item, .inbox-sub-tabs'))))) return;
+          clearTimeout(tm);
+          tm = setTimeout(() => run(go), 300);
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+  }
+
   // Hra přepíná záložky Oznámení (Boj, Expedice, Sběr) a stránky bez nového načtení stránky (21. 11. 2026),
   // proto seznam zpráv hlídáme a nové zprávy dočteme. Jen čtení stránky, nic se neodesílá.
   function importStats() {
     scanStats();
     let tm = 0;
-    const hasItem = (n) => n.nodeType === 1 && (n.matches('.notification-item') || !!n.querySelector('.notification-item'));
+    const hasItem = (n) => n.nodeType === 1 && !n.closest('.cgp-arch-panel') && (n.matches('.notification-item') || !!n.querySelector('.notification-item'));
     new MutationObserver((muts) => {
       if (!muts.some((m) => [...m.addedNodes].some(hasItem))) return;
       clearTimeout(tm);
@@ -4666,11 +5085,26 @@
         return (p(now) - p(r.ageDate)) / 60000;
       } catch (e) { return NaN; }
     };
+    // řazení klikem na záhlaví; volba se pamatuje s ostatními filtry (výchozí: kořist od největší)
+    const SPY_KEYS = {
+      age: ageMinutes, player: (r) => r.player, loot: (r) => r.loot, debris: (r) => (r.debris > 0 ? r.debris : 0),
+      fleet: (r) => r.fleet, def: (r) => r.def, lc: (r) => r.lcCount,
+      coords: (r) => { const m = /(\d+):(\d+):(\d+)/.exec(r.coords); return m ? m[1] * 1e6 + m[2] * 1e3 + Number(m[3]) : NaN; },
+    };
+    const SPY_DEF = { age: 1, player: 1, coords: 1 }; // nejnovější, A–Z a od galaxie 1 nahoře; čísla od největšího
+    const sst = flt.sort && SPY_KEYS[flt.sort.k] && (flt.sort.d === 1 || flt.sort.d === -1) ? { k: flt.sort.k, d: flt.sort.d } : { k: 'loot', d: -1 };
+    const spySorted = () => {
+      flt.sort = { k: sst.k, d: sst.d };
+      try { localStorage.setItem(SPY_KEY, JSON.stringify(flt)); } catch (e) { /* jen pro toto okno */ }
+      draw();
+      box.querySelector('.cgp-sort[data-k="' + sst.k + '"]')?.focus();
+    };
 
     const draw = () => {
       // „jen bez obrany“ pustí jen jistou nulu; neznámá flotila/obrana (NaN) se schová
       let list = data.filter((r) => !(flt.noDef && !(r.fleet === 0 && r.def === 0)) && !(flt.fresh && !(ageMinutes(r) <= 60)));
-      list = list.slice().sort((a, b) => (isNaN(b.loot) ? -1 : b.loot) - (isNaN(a.loot) ? -1 : a.loot));
+      list = sortRows(list, SPY_KEYS[sst.k], sst.d);
+      const best = list.reduce((m, r) => (r.loot > (m ? m.loot : 0) ? r : m), null); // zelený řádek = největší kořist
       const total = list.reduce((s, r) => s + (r.loot > 0 ? r.loot : 0), 0);
 
       const bar = el('div', 'cgp-spy-bar');
@@ -4699,11 +5133,11 @@
       const t = el('table', 'cgp-spy-t');
       const hr = el('tr');
       const sNow = srvNow();
-      [...(W ? [['', 'l']] : []), ['Stáří', 'l'], ...(W ? [['Pirát zmizí', 'l']] : []), ['Hráč', 'l'], ['Souřadnice', 'l'], ['Kořist ▼', 's'], ['Trosky', ''], ['Flotila', ''], ['Obrana', ''], ['VN lodí', ''], ['Akce', '']]
-        .forEach(([h, c]) => hr.append(el('th', c, h)));
+      [...(W ? [['', 'l']] : []), ['Stáří', 'l', 'age'], ...(W ? [['Pirát zmizí', 'l']] : []), ['Hráč', 'l', 'player'], ['Souřadnice', 'l', 'coords'], ['Kořist', '', 'loot'], ['Trosky', '', 'debris'], ['Flotila', '', 'fleet'], ['Obrana', '', 'def'], ['VN lodí', '', 'lc'], ['Akce', '']]
+        .forEach(([h, c, k]) => hr.append(sortTh(h, c, k, sst, SPY_DEF, spySorted)));
       t.append(hr);
-      list.forEach((r, i) => {
-        const tr = el('tr', i === 0 && r.loot > 0 ? 'top' : '');
+      list.forEach((r) => {
+        const tr = el('tr', r === best ? 'top' : '');
         tr.title = W && coordKey(r.coords) ? 'Klikni pro vlny kořisti (celá zpráva je níž v seznamu hry)' : 'Klikni pro celou zprávu';
         const td = (text, cls, title) => { const c = el('td', cls || '', text); if (title) c.title = title; tr.append(c); return c; };
         if (W) {
@@ -6895,6 +7329,7 @@
   if (PAGE === 'notifications' && isOn('waves')) run(() => saveSpy([...document.querySelectorAll('details.spy-row')].map(readSpyRow)));
   if (PAGE === 'notifications' && isOn('spy')) run(spyTable);
   if (PAGE === 'notifications' && isOn('stats')) run(importStats);
+  if (PAGE === 'notifications' && isOn('arch')) run(archive);
   if (PAGE === 'fleet' && isOn('stats')) run(recordFuel);
   if (inGame && isOn('stats')) run(statsCard); // až po importStats, ať karta ukazuje čerstvá data
   if (PAGE === 'fleet' && isOn('waves')) run(saveFleetPage);

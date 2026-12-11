@@ -1728,4 +1728,61 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(layoutReorder(['a', 'b', 'c'], []), ['a', 'b', 'c']);
 }
 
+// Řazení tabulek klikem na záhlaví (špionáž, archiv)
+{
+  const { sortRows } = require('../cozmo-plus.user.js');
+  const rows = [{ n: 'Žák', v: 5 }, { n: 'adam', v: NaN }, { n: 'Čeněk', v: 20 }, { n: '', v: 5 }, { n: 'Bára', v: 1 }];
+  const by = (k, d) => sortRows(rows, (r) => r[k], d).map((r) => r.n);
+  assert.deepStrictEqual(by('v', -1), ['Čeněk', 'Žák', '', 'Bára', 'adam']); // od největšího, NaN dole, shodné v původním pořadí
+  assert.deepStrictEqual(by('v', 1), ['Bára', 'Žák', '', 'Čeněk', 'adam']);  // od nejmenšího, NaN pořád dole
+  assert.deepStrictEqual(by('n', 1), ['adam', 'Bára', 'Čeněk', 'Žák', '']);   // česká abeceda, prázdné dole
+  assert.deepStrictEqual(by('n', -1), ['Žák', 'Čeněk', 'Bára', 'adam', '']);
+  assert.notStrictEqual(sortRows(rows, (r) => r.v, 1), rows); // původní pole se nemění
+  assert.strictEqual(rows[0].n, 'Žák');
+}
+
+// Archiv bojových zpráv: skutečné zprávy z Aurory (8. 12. 2026)
+{
+  const { archClean, archSummary, archNet, archMatch, archTotals } = require('../cozmo-plus.user.js');
+  const own = ['5:449:10'];
+  // můj útok na piráta Zephyr Sea-Ripper
+  const atk = archSummary({ id: '11466676', uni: 'aurora', title: 'Bojová zpráva z [5:432:12]', time: '2026-12-07 09:46:00', own,
+    sides: [{ name: 'Loki', coords: '5:449:10', loss: 127775000 }, { name: 'Zephyr Sea-Ripper', coords: '5:432:12', loss: 17871751000 }],
+    kor: [2707260263, 1384825557, 1088882912], tro: [7570628000, 3722957550, 406106350], saved: 1, html: '<div>x</div>' });
+  assert.strictEqual(atk.key, 'aurora:11466676');
+  assert.strictEqual(atk.side, 'a');
+  assert.strictEqual(atk.opp, 'Zephyr Sea-Ripper');
+  assert.strictEqual(atk.coords, '5:432:12');
+  assert.strictEqual(atk.myLoss, 127775000);
+  assert.strictEqual(atk.theirLoss, 17871751000);
+  assert.strictEqual(archNet(atk), 2707260263 + 1384825557 + 1088882912 - 127775000);
+  // Mimozemšťané útočí na mou planetu: obrana, soupeř bez souřadnic
+  const def = archSummary({ id: '11645020', uni: 'aurora', title: 'Mimozemšťané zaútočili na tvou planetu u [5:449:10]', time: '2026-12-08 15:09:59', own,
+    sides: [{ name: 'Mimozemšťané', coords: '', loss: 872072332000 }, { name: 'Loki', coords: '5:449:10', loss: 108575138000 }],
+    kor: [0, 0, 0], tro: [346922611100, 220051489450, 46733354850] });
+  assert.strictEqual(def.side, 'd');
+  assert.strictEqual(def.opp, 'Mimozemšťané');
+  assert.strictEqual(def.myLoss, 108575138000);
+  assert.strictEqual(archNet(def), -108575138000);
+  // obrana, kde soupeř odvezl kořist: ztráta = ztráty lodí + kořist
+  assert.strictEqual(archNet({ side: 'd', loot: [10, 20, 30], myLoss: 5 }), -65);
+  // filtr a součty
+  assert.ok(archMatch(atk, { q: 'zephyr', side: 'all' }));
+  assert.ok(archMatch(atk, { q: '5:432', side: 'a' }));
+  assert.ok(!archMatch(atk, { q: '', side: 'd' }));
+  assert.ok(archMatch(def, { q: ' MIMOZEM ', side: 'd' }));
+  assert.deepStrictEqual(archTotals([atk, def]), { n: 2, loot: 2707260263 + 1384825557 + 1088882912, theirLoss: 17871751000 + 872072332000, myLoss: 127775000 + 108575138000 });
+  // soubor je cizí vstup: špatné id, vesmír, typy a čísla se nepustí dál
+  assert.strictEqual(archClean(null), null);
+  assert.strictEqual(archClean({ id: '../x', uni: 'aurora' }), null);
+  assert.strictEqual(archClean({ id: '1', uni: 'Aurora/../' }), null);
+  assert.strictEqual(archClean({ id: 1, uni: 'aurora' }), null); // id musí být text
+  const bad = archClean({ id: '5', uni: 'aurora', html: { x: 1 }, loot: ['1e3', -5, 'x'], myLoss: Infinity, side: 'evil', time: '<b>', coords: '1:2:3<' });
+  assert.deepStrictEqual([bad.html, bad.loot, bad.myLoss, bad.side, bad.time, bad.coords], ['', [1000, 0, 0], 0, 'd', '', '']);
+  assert.strictEqual(archClean({ id: '5', uni: 'aurora', html: 'a'.repeat(600000) }).html.length, 500000);
+  // pole projde regexem jako text („1:2:3“) – musí se zahodit, jinak tabulka spadne na split/slice
+  const arr = archClean({ id: '6', uni: 'aurora', coords: ['1:2:3'], time: ['2026-12-01 10:00:00'], myLoss: [5], loot: [[7], 1e308, '2'] });
+  assert.deepStrictEqual([arr.coords, arr.time, arr.myLoss, arr.loot], ['', '', 0, [0, 1e18, 2]]);
+}
+
 console.log('OK – všechny testy výpočtů prošly');

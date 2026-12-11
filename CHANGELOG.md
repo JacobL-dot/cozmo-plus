@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.29.0 – 2026-12-11
+- **📁 Archiv bojových zpráv:** hra staré zprávy maže. U každé bojové zprávy je teď tlačítko „📁 Archivovat“. Doplněk si zprávu uloží do tvého prohlížeče a zůstane tam, i když ji hra smaže. Druhý klik ji z archivu vyjme.
+- **Deník archivu:** v řádku záložek Boj, Expedice… je „📁 Archiv“. Ukáže tabulku uložených zpráv: datum, útok nebo obrana, soupeř, kořist, zničeno, moje ztráty a čistý zisk. Nahoře součty, hledání podle jména nebo souřadnic a filtr Útok / Obrana. Klik na řádek ukáže celou zprávu i s koly boje.
+- **Řazení klikem na záhlaví:** v deníku archivu i v tabulce špionáže. Klik na sloupec (Kořist, Flotila, Obrana, Hráč, Souřadnice…) seřadí od největšího, další klik od nejmenšího. Šipka ▼ ▲ ukazuje směr. Tabulka špionáže si řazení pamatuje. Dřív řadila jen podle kořisti a záhlaví nešlo kliknout.
+- **Archiv do souboru:** „⇩ Uložit archiv do souboru“ a „⇧ Nahrát archiv ze souboru“. Archiv je větší než běžná záloha, proto má vlastní soubor. Nahraná zpráva se před zobrazením očistí, takže cizí soubor nespustí žádný kód.
+- **Doplněk hře nic neposílá:** archiv jen čte stránku a ukládá do prohlížeče. Vypnout ho jde v Nastavení → Zprávy.
+
 ## 1.28.1 – 2026-12-07
 - **♻ Nabídka recyklátorů se znovu ukáže:** když útočíš na cíl, kam už dřív letěl tvůj útok nebo sběr trosek, panel útoků dál radí poslat recyklátory. Dřív ho zmátla flotila, která se ze staršího útoku ještě vracela, a nabídka zmizela.
 - **Vlny pirátů počítají jen útoky po špionáži:** útok, který dopadl před špionáží, už je ve špionáži započtený. Dřív se ukázal jako vlna 1 a tvoje letící flotila byla až vlna 3. Teď je letící flotila vlna 1 a další řádky se počítají podle lodí, které opravdu letí. Když pošleš méně lodí, zbytek se přičte dalším vlnám. U starších útoků doplněk dopad spočítá z času návratu a doby letu.
