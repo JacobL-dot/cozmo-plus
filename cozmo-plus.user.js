@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.30.0
+// @version      1.30.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -4247,6 +4247,7 @@
   };
 
   const archIds = new Set(); // id zpráv v archivu pro tento vesmír
+  let archSpyRedraw = null; // tabulka špionáže: překreslit po změně archivu (archivované zprávy schová)
   let archOpen = false, archPanel = null, archList = [];
   const archF = { q: '', side: 'all' };
   const archSort = { k: 'time', d: -1 }; // výchozí: nejnovější nahoře
@@ -4264,6 +4265,7 @@
     if (on) archIds.add(id); else archIds.delete(id);
     document.querySelectorAll('.notification-item[data-id="' + CSS.escape(id) + '"] .cgp-arch, .cgp-arch-s[data-id="' + CSS.escape(id) + '"]').forEach((b) => archBtnSet(b, on));
     archCount();
+    if (archSpyRedraw) archSpyRedraw();
   };
   const archDel = (id) => archTx('readwrite', (s) => s.delete(UNI + ':' + id)).then(() => archMark(id, false));
 
@@ -4299,7 +4301,6 @@
   };
 
   function archButtons() {
-    document.querySelectorAll('.cgp-arch-s[data-id]').forEach((b) => archBtnSet(b, archIds.has(b.dataset.id))); // tabulka špionáže vznikla dřív, než se archiv načetl
     document.querySelectorAll('.notification-item[data-id]').forEach((it) => {
       if (!it.querySelector('[data-report-type="combat"]') || it.querySelector('.cgp-arch')) return;
       const id = it.getAttribute('data-id');
@@ -4558,6 +4559,8 @@
     .cgp-arch-c{color:#58a6ff}
     .cgp-arch-t tr.det>td{text-align:left;white-space:normal;background:#0b0f15;padding:8px}
     .cgp-arch-box{contain:paint;position:relative}
+    .cgp-arch-gone{display:none!important}
+    .cgp-spy-t tr.cgp-arch-row td{opacity:.45}
     .cgp-arch-x{background:none;border:1px solid #21262d;color:#8b949e;border-radius:5px;padding:0 6px;cursor:pointer}
     .cgp-arch-x:hover{color:#f85149;border-color:#f85149}
     .cgp-arch-empty{color:#8b949e;padding:24px;text-align:center;border:1px dashed #21262d;border-radius:8px}
@@ -4567,6 +4570,7 @@
       .then((keys) => (keys || []).forEach((k) => { if (String(k).startsWith(UNI + ':')) archIds.add(String(k).slice(UNI.length + 1)); }))
       .catch((e) => console.warn('[CozmoGame Plus] archiv', e))
       .finally(() => {
+        if (archSpyRedraw) archSpyRedraw(); // tabulka špionáže vznikla dřív, než se archiv načetl
         run(go);
         let tm = 0;
         new MutationObserver((muts) => {
@@ -5141,9 +5145,14 @@
 
     const draw = () => {
       // „jen bez obrany“ pustí jen jistou nulu; neznámá flotila/obrana (NaN) se schová
-      let list = data.filter((r) => !(flt.noDef && !(r.fleet === 0 && r.def === 0)) && !(flt.fresh && !(ageMinutes(r) <= 60)));
+      // archivovaná zpráva zmizí z tabulky i ze seznamu hry; čip „📁 N v archivu“ je ukáže zpět šedě (přání uživatele 11. 12. 2026)
+      const inArch = (r) => isOn('arch') && archIds.has(archSpyId(r));
+      const nArch = data.filter(inArch).length;
+      if (!nArch) flt.showArch = false;
+      data.forEach((r) => r.d.classList.toggle('cgp-arch-gone', inArch(r) && !flt.showArch));
+      let list = data.filter((r) => (flt.showArch || !inArch(r)) && !(flt.noDef && !(r.fleet === 0 && r.def === 0)) && !(flt.fresh && !(ageMinutes(r) <= 60)));
       list = sortRows(list, SPY_KEYS[sst.k], sst.d);
-      const best = list.reduce((m, r) => (r.loot > (m ? m.loot : 0) ? r : m), null); // zelený řádek = největší kořist
+      const best = list.reduce((m, r) => (!inArch(r) && r.loot > (m ? m.loot : 0) ? r : m), null); // zelený řádek = největší kořist
       const total = list.reduce((s, r) => s + (r.loot > 0 ? r.loot : 0), 0);
 
       const bar = el('div', 'cgp-spy-bar');
@@ -5166,6 +5175,7 @@
       };
       chip('noDef', 'jen bez obrany');
       chip('fresh', 'skrýt starší než 1 h');
+      if (nArch) chip('showArch', '📁 ' + nArch + ' v archivu');
       bar.append(sum, chips);
 
       const wrap = el('div', 'cgp-spy-tw');
@@ -5176,7 +5186,7 @@
         .forEach(([h, c, k]) => hr.append(sortTh(h, c, k, sst, SPY_DEF, spySorted)));
       t.append(hr);
       list.forEach((r) => {
-        const tr = el('tr', r === best ? 'top' : '');
+        const tr = el('tr', r === best ? 'top' : inArch(r) ? 'cgp-arch-row' : '');
         tr.title = W && coordKey(r.coords) ? 'Klikni pro vlny kořisti (celá zpráva je níž v seznamu hry)' : 'Klikni pro celou zprávu';
         const td = (text, cls, title) => { const c = el('td', cls || '', text); if (title) c.title = title; tr.append(c); return c; };
         if (W) {
@@ -5247,7 +5257,7 @@
           if (id) b.dataset.id = id;
           archBtnSet(b, archIds.has(id));
           b.setAttribute('aria-label', 'Archivovat špionážní zprávu');
-          b.addEventListener('click', (e) => { e.stopPropagation(); archClick(b, id, () => archSpyRead(r)); });
+          b.addEventListener('click', (e) => { e.stopPropagation(); refocus = [...box.querySelectorAll('.cgp-arch-s')].indexOf(b); archClick(b, id, () => archSpyRead(r)); });
           act.append(b);
         } else {
           const delB = gameBtn(r.delBtn, 'cgp-a-loot cgp-del' + (r.spied ? ' cgp-hl' : ''), '🗑', r.spied ? 'Sonda letí: tuhle starou zprávu můžeš smazat' : 'Smazat zprávu (jako koš ve zprávě hry)');
@@ -5275,6 +5285,16 @@
       a.setAttribute('data-tooltip', 'Simulovat: bojový simulátor hry' + (t ? ' · ' + t : ''));
     });
     setInterval(flyBadges, 15000); // jen přepočet z lišty na stránce
+    // po 📁 řádek zmizí; fokus dostane 📁 na stejném místě (další zpráva), jinak čip archivu
+    let refocus = -1;
+    archSpyRedraw = () => {
+      if (!box.isConnected) return;
+      draw();
+      if (refocus < 0) return;
+      const bs = box.querySelectorAll('.cgp-arch-s');
+      (bs[Math.min(refocus, bs.length - 1)] || box.querySelector('.cgp-chip[data-k="showArch"]'))?.focus();
+      refocus = -1;
+    };
     draw();
     // zpráva smazaná dole (koš hry) nebo přes 🗑 nahoře zmizí z obou míst; jen zobrazení, nic se neodesílá
     new MutationObserver(() => {

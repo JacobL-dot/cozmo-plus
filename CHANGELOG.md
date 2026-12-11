@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.30.1 – 2026-12-11
+- **Archivovaná špionáž zmizí:** po kliku na 📁 zpráva zmizí z tabulky kořisti i ze seznamu zpráv hry pod ní. Hra zprávu dál má, doplněk ji jen nezobrazí.
+- **Čip „📁 N v archivu“:** nahoře u filtrů. Klik ukáže archivované zprávy zpět šedě, druhý klik je zase schová.
+
 ## 1.30.0 – 2026-12-11
 - **📁 Archiv špionážních zpráv:** v tabulce kořisti ve Špionáži je místo koše 🗑 tlačítko 📁. Klik zprávu uloží do archivu, druhý klik ji vyjme. Smazat zprávu jde dál košem ve zprávě hry.
 - **Filtr Špionáž v archivu:** v 📁 Archivu je nový filtr „Špionáž“ s vlastními sloupci: datum, hráč a souřadnice, možná kořist, trosky, flotila a obrana. Nahoře součty: počet, možná kořist celkem, cíle bez flotily a obrany, trosky celkem. Klik na řádek ukáže celou zprávu. Řadit jde klikem na záhlaví.
