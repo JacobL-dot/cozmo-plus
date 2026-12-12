@@ -595,6 +595,10 @@ const { incomingAttacks, newAttacks, watchCfg, discordBody, DISCORD_RE, TONES } 
   ];
   const inc = incomingAttacks(rows, mine);
   assert.deepStrictEqual(inc.map((f) => f.id), ['1', '5']);
+  // invaze mimozemšťanů: odkud bez souřadnic, mise bez slova Útok; návrat se nehlásí
+  const al = { id: '7', alien: true, atk: false, back: false, mission: 'Invaze', from: '', to: '8:449:9', at: 4e6 };
+  assert.deepStrictEqual(incomingAttacks([al, { ...al, id: '8', back: true }], mine).map((f) => f.id), ['7']);
+  assert.ok(discordBody([al], 'atlas', 3e6, {}).embeds[0].description.includes('mimozemšťané'));
   let r = newAttacks(inc, {}, 1e6);
   assert.deepStrictEqual(r.fresh.map((f) => f.id), ['1', '5'], 'první načtení ohlásí oba');
   const seen = JSON.parse(JSON.stringify(r.seen));

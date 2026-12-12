@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.30.1
+// @version      1.30.2
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -817,8 +817,11 @@
   };
 
   // Hlídka útoků (1.22.0): cizí útok = útok, který letí na moji planetu z cizí planety.
-  const incomingAttacks = (rows, mine) => rows.filter((f) => f && !f.back && (f.atk || /útok|attack/i.test(f.mission || '')) && mine.has(f.to) && !mine.has(f.from));
+  // Invaze mimozemšťanů (Wiki → Invaze mimozemšťanů): vlny letí z mateřské lodi, odkud často bez souřadnic (from = '').
+  const ALIEN_RE = /mimozem|alien|invaz/i;
+  const incomingAttacks = (rows, mine) => rows.filter((f) => f && !f.back && (f.alien || f.atk || /útok|attack/i.test(f.mission || '')) && mine.has(f.to) && !mine.has(f.from));
   const atkKey = (f) => f.id || f.from + '>' + f.to + '@' + f.at;
+  const atkFrom = (f) => (f.alien ? '👽 mimozemšťané' + (f.from ? ' [' + f.from + ']' : '') : '[' + f.from + ']');
   // seen = { klíč: { at, ack } }. Vrátí nové útoky (zvuk, Discord), neodkliknuté (okno) a seen bez útoků, které dopadly před víc než hodinou.
   const newAttacks = (list, seen, now) => {
     const keep = Object.create(null);
@@ -859,7 +862,7 @@
       color: 0xf85149,
       description: list.slice(0, 10).map((f) => {
         const nm = String((names && names[f.to]) || '').replace(/[*_~`|>\\[\]()]/g, '').slice(0, 40);
-        return 'Cíl **' + (nm ? nm + ' ' : '') + '[' + f.to + ']** · útočník [' + f.from + '] · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') +
+        return 'Cíl **' + (nm ? nm + ' ' : '') + '[' + f.to + ']** · útočník ' + atkFrom(f) + ' · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') +
           ' (za ' + Math.max(0, Math.round((f.at - now) / 60000)) + ' min)' + (f.n > 0 ? ' · lodí ' + f.n.toLocaleString('cs-CZ') : '');
       }).join('\n'),
     }],
@@ -5567,10 +5570,14 @@
   const readFleetRow = (r) => {
     const links = [...r.querySelectorAll('a')].map((a) => coordKey(a.textContent)).filter(Boolean);
     const tm = r.querySelector('.global-fleet-timer[data-target]');
+    const ic = r.querySelector('i[data-tooltip]');
+    // mimozemšťané: barva mise alien_attack (#d946ef) nebo název mise; cíl je poslední souřadnice v řádku
+    const alien = ALIEN_RE.test((ic?.getAttribute('data-tooltip') || '') + ' ' + (r.querySelector('.grid > div:first-child')?.textContent || '')) ||
+      /d946ef|217,\s*70,\s*239/i.test(r.querySelector('.grid > div:first-child')?.getAttribute('style') || '');
+    if (alien && links.length === 1) links.unshift('');
     if (links.length < 2 || !tm) return null;
     const at = Date.parse(tm.getAttribute('data-target'));
     if (isNaN(at)) return null;
-    const ic = r.querySelector('i[data-tooltip]');
     const tip = r.querySelector('.fleet-movement-tooltip');
     const ships = tip ? [...tip.querySelectorAll('.ship-icon')].map((s) => {
       const sp = s.parentElement ? s.parentElement.querySelectorAll('span') : [];
@@ -5606,6 +5613,7 @@
       n: parseNum(r.querySelector('div.tabular-nums[data-tooltip]')?.getAttribute('data-tooltip') || ''), // počet lodí (ne název planety „00“)
       back: !!r.querySelector('img[src*="fleet-movement/left"]'),
       atk: !!r.querySelector('.bi-crosshair'),
+      alien,
       mission: (ic ? ic.getAttribute('data-tooltip') || '' : '') + (hasAcs(r.querySelector('.grid')?.textContent, [...r.querySelectorAll('[onclick*="createAcsUnion"]')].map((b) => b.textContent)) ? ' ACS' : ''),
       color: ic?.parentElement?.style.color || '',
       ships,
@@ -7283,6 +7291,11 @@
       const store = () => { try { localStorage.setItem(SEEN, JSON.stringify(r.seen)); } catch (e) { /* plné úložiště */ } };
       store();
       if (r.fresh.length && cfg.hook) sendDiscord(cfg.hook, discordBody(r.fresh, UNI, now, names));
+      // oznámení prohlížeče: dorazí i do jiné karty (povolení dává 🔔 v hlídce recyklátorů)
+      if (r.fresh.length && window.Notification && Notification.permission === 'granted') {
+        const f0 = r.fresh[0];
+        new Notification('⚠ ' + (f0.alien ? 'Invaze mimozemšťanů' : 'Příchozí útok') + (r.fresh.length > 1 ? ' (' + r.fresh.length + ')' : ''), { body: (names[f0.to] ? names[f0.to] + ' ' : '') + '[' + f0.to + '] · dopad ' + new Date(f0.at).toLocaleTimeString('cs-CZ'), tag: 'cgp-atk-' + atkKey(f0) });
+      }
       if (r.open.length) {
         const box = el('div', 'cgp-watch-toast');
         box.setAttribute('role', 'alert');
@@ -7293,7 +7306,7 @@
         snd.hidden = true;
         box.append(
           el('b', '', '⚠ Příchozí útok' + (r.open.length > 1 ? 'y: ' + r.open.length : '')),
-          ...r.open.slice(0, 5).map((f) => el('div', '', (names[f.to] ? names[f.to] + ' ' : '') + '[' + f.to + '] ← [' + f.from + '] · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') + ' (za ' + Math.max(0, Math.round((f.at - now) / 60000)) + ' min)')),
+          ...r.open.slice(0, 5).map((f) => el('div', '', (names[f.to] ? names[f.to] + ' ' : '') + '[' + f.to + '] ← ' + atkFrom(f) + ' · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') + ' (za ' + Math.max(0, Math.round((f.at - now) / 60000)) + ' min)')),
           snd, x,
         );
         document.body.append(box);

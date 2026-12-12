@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.30.2 – 2026-12-12
+- **Hlídka útoků vidí invazi mimozemšťanů:** vlny mimozemšťanů letí z mateřské lodi bez souřadnic. Doplněk je dřív nebral jako útok a nic neohlásil. Teď ukáže okno, pustí zvuk, pošle Discord a v liště ukáže ⚠ Útok, stejně jako u jiného útoku. Útočník je označený 👽 mimozemšťané.
+- **Oznámení prohlížeče při útoku:** když máš povolená oznámení (🔔), přijde i oznámení do jiné karty nebo okna.
+
 ## 1.30.1 – 2026-12-11
 - **Archivovaná špionáž zmizí:** po kliku na 📁 zpráva zmizí z tabulky kořisti i ze seznamu zpráv hry pod ní. Hra zprávu dál má, doplněk ji jen nezobrazí.
 - **Čip „📁 N v archivu“:** nahoře u filtrů. Klik ukáže archivované zprávy zpět šedě, druhý klik je zase schová.
