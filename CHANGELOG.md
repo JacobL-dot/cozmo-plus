@@ -1,5 +1,15 @@
 # Changelog – CozmoGame Plus
 
+## 1.31.0 – 2026-12-13
+- **Boční panely:** prázdné místo vlevo a vpravo vedle hry teď ukazuje bloky: 🧭 Rádce (které planety můžou stavět), 🚀 moje letící flotily podle mise, 🛰 expedice a volné sloty, 🏗 fronty planet (které stojí) a ☠ nejlepší piráti ze špionáže. Hra zůstane stejně široká.
+- **✎ Upravit přímo v panelu:** pod panelem klikni na ✎ Upravit. Bloky přetáhneš úchytem ⠿ nebo šipkami ▲ ▶ ◀, ✕ blok schová a „+ Přidat blok“ ho vrátí. Rozvržení se uloží hned. Celé panely vypneš v Nastavení → Obecné.
+- **Jen na širokém monitoru:** když vedle hry není dost místa, panel se neukáže.
+- **🧭 Upozornění na návrat expedic:** když se expedice vrátí domů, doplněk ukáže dole zakulacenou kapsli, zahraje tón Gong a pošle oznámení prohlížeče. Víc expedic najednou = jedno upozornění. Zapnuté od začátku.
+- **Kapsle nezmizí sama:** zůstane, dokud neklikneš na ✕ nebo stránku nenačtete znovu. Gong se opakuje každých 10 s, dokud do stránky neklikneš nebo nezmáčkneš klávesu (nejvýš 30 minut).
+- **Volitelně i návrat útoků:** v Nastavení → Hlídka útoků → Návrat flotil zaškrtni „i návrat mých útoků“.
+- **🔔 Povolit oznámení:** nové tlačítko tamtéž. Oznámení pak přijde i do jiné karty nebo okna.
+- **Kdy to funguje:** jen s otevřenou kartou hry. Flotilu poslanou z jiné karty doplněk uvidí, až tuhle kartu načteš znovu. Na Discord návraty nejdou.
+
 ## 1.30.3 – 2026-12-13
 - **Automatické obnovení stránky je pryč:** doplněk už stránku nikdy sám nenačte znovu. Z Nastavení → Hlídka útoků zmizelo „Obnovení při nečinnosti“ a z horní lišty odpočet ⟳. Pokud jsi ho měl zapnuté, vypne se samo.
 - **Hlídka útoků dál funguje:** okno, zvuk, Discord a ⚠ v liště poznají útok, když stránku načteš ty.
