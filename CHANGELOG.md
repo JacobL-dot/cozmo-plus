@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.30.3 – 2026-12-13
+- **Automatické obnovení stránky je pryč:** doplněk už stránku nikdy sám nenačte znovu. Z Nastavení → Hlídka útoků zmizelo „Obnovení při nečinnosti“ a z horní lišty odpočet ⟳. Pokud jsi ho měl zapnuté, vypne se samo.
+- **Hlídka útoků dál funguje:** okno, zvuk, Discord a ⚠ v liště poznají útok, když stránku načteš ty.
+
 ## 1.30.2 – 2026-12-12
 - **Hlídka útoků vidí invazi mimozemšťanů:** vlny mimozemšťanů letí z mateřské lodi bez souřadnic. Doplněk je dřív nebral jako útok a nic neohlásil. Teď ukáže okno, pustí zvuk, pošle Discord a v liště ukáže ⚠ Útok, stejně jako u jiného útoku. Útočník je označený 👽 mimozemšťané.
 - **Oznámení prohlížeče při útoku:** když máš povolená oznámení (🔔), přijde i oznámení do jiné karty nebo okna.

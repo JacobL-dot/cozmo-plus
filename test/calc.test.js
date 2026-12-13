@@ -622,12 +622,11 @@ const { incomingAttacks, newAttacks, watchCfg, discordBody, DISCORD_RE, TONES } 
   assert.strictEqual(newAttacks(incomingAttacks([noId], mine), JSON.parse(JSON.stringify(r.seen)), 1e6).fresh.length, 0, 'řádek bez id má stálý klíč');
 }
 {
-  const DEF = { refresh: false, idleMin: 5, sound: true, tone: 'siren', vol: 60, hook: '' };
-  assert.deepStrictEqual(watchCfg({}), DEF, 'výchozí: obnovování vypnuté');
+  const DEF = { sound: true, tone: 'siren', vol: 60, hook: '' };
+  assert.deepStrictEqual(watchCfg({}), DEF, 'výchozí nastavení');
+  assert.deepStrictEqual(watchCfg({ refresh: true, idleMin: 2 }), DEF, 'staré obnovení stránky se zahodí (1.30.3)');
   assert.deepStrictEqual(watchCfg(null), DEF);
   assert.deepStrictEqual(watchCfg({ refresh: 'ano', idleMin: 1, sound: false, tone: '__proto__', vol: 150, hook: 'https://evil.example/api/webhooks/1/x' }), { ...DEF, sound: false });
-  assert.strictEqual(watchCfg({ idleMin: 61 }).idleMin, 5);
-  assert.strictEqual(watchCfg({ idleMin: '12' }).idleMin, 12);
   assert.strictEqual(watchCfg({ vol: 0 }).vol, 0, 'ticho je platná hlasitost');
   assert.strictEqual(watchCfg({ vol: null }).vol, 60);
   assert.strictEqual(watchCfg({ vol: '30' }).vol, 60);
@@ -638,7 +637,7 @@ const { incomingAttacks, newAttacks, watchCfg, discordBody, DISCORD_RE, TONES } 
     notes.forEach((n) => assert.ok(n.length === 5 && n[1] > 0 && n[3] > 0 && ['sine', 'square', 'sawtooth', 'triangle'].includes(n[4]), k + ' ' + n));
   });
   const H = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz_-0123';
-  assert.deepStrictEqual(watchCfg({ refresh: true, idleMin: 2, hook: H }), { ...DEF, refresh: true, idleMin: 2, hook: H });
+  assert.deepStrictEqual(watchCfg({ hook: H }), { ...DEF, hook: H });
   assert.ok(DISCORD_RE.test(H.replace('discord.com', 'canary.discord.com')));
   ['?wait=true', '/x', ' '].forEach((s) => assert.ok(!DISCORD_RE.test(H + s), 'webhook s příponou ' + s));
   assert.ok(!DISCORD_RE.test(H.replace('discord.com', 'discord.com.evil.cz')));
@@ -654,17 +653,9 @@ const { incomingAttacks, newAttacks, watchCfg, discordBody, DISCORD_RE, TONES } 
 }
 
 // Horní lišta (1.23.0)
-const { refreshHold, ownNext } = require('../cozmo-plus.user.js');
+const { ownNext } = require('../cozmo-plus.user.js');
 {
-  const on = watchCfg({ refresh: true });
-  assert.strictEqual(refreshHold(watchCfg({}), 'overview', false, ''), 'vypnuto', 'výchozí obnovení je vypnuté');
-  assert.strictEqual(refreshHold(on, 'fleet', false, ''), 'ne na Flotile');
-  assert.strictEqual(refreshHold(on, 'fleet/dispatch', false, ''), 'ne na Flotile');
-  assert.strictEqual(refreshHold(on, 'combat-simulator', false, ''), 'ne v Simulátoru');
-  assert.strictEqual(refreshHold(on, 'overview', true, ''), 'pozastaveno');
-  assert.strictEqual(refreshHold(on, 'overview', false, 'čeká · píšeš'), 'čeká · píšeš');
-  assert.strictEqual(refreshHold(on, 'overview', false, ''), '', 'bez důvodu odpočet běží');
-  assert.strictEqual(refreshHold(on, 'galaxy', false, ''), '');
+  assert.strictEqual(require('../cozmo-plus.user.js').refreshHold, undefined, 'obnovení stránky je pryč (1.30.3)');
   const mine = new Set(['1:1:1', '1:1:2']);
   const rows = [
     { id: 'a', from: '9:9:9', to: '1:1:1', at: 500, back: false, atk: true }, // cizí útok

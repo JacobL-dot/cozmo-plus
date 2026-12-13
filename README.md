@@ -8,7 +8,7 @@ Hra zakazuje boty, automatické posílání flotil, stahování dat na pozadí a
 
 - nic neodesílá na server hry a nic ze hry sám nestahuje,
 - sám na nic ve hře neklikne (tlačítka „Kořist“, „Sim“, „Špeh“ v tabulce špionáže jsou odkazy a tlačítka hry, klikáš ty),
-- stránku obnovuje jen tehdy, když to sám zapneš (⚙ → Hlídka útoků; výchozí vypnuté, jen se souhlasem podpory hry),
+- stránku nikdy sám neobnovuje,
 - data ukládá jen v tvém prohlížeči (`localStorage`, klíče `cgplus:*`).
 
 Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) a s Discordem (jen když vložíš webhook).
@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.30.2**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.30.3**.
 
 ## Aktualizace
 
@@ -30,7 +30,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 
 | Kde | Co |
 |---|---|
-| Horní lišta | Odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⟳ odpočet obnovení, ⚠ útok, ✈ přílet flotily, 🔊 zvuk, 💬 Discord, ⬆ nová verze (každé jde vypnout) |
+| Horní lišta | Odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⚠ útok, ✈ přílet flotily, 🔊 zvuk, 💬 Discord, ⬆ nová verze (každé jde vypnout) |
 | Seznam planet vpravo | Lišta ⚙ ⟳ 🏗 ? (nastavení, aktualizace jedním klikem), kompaktní seznam (vejde se víc planet), kov · krystal · deuterium každé planety, odpočty 🏗 stavby a 🚀 loděnice, 🔬 výzkum v záhlaví |
 | Detail stavby | ➕ Do plánu, ▾ na více planet (cena podle úrovně každé planety) |
 | Seznam planet → 📋 | Plán planety: co chybí, odkud poslat (🚚 předvyplněný Transport), Poslat vše, 🏗 Postavit |

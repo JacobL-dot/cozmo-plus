@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.30.2
+// @version      1.30.3
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -14,7 +14,7 @@
 
 // Pravidlo hry č. 7: doplněk nesmí klikat, posílat formuláře ani stahovat data.
 // Proto tu není žádný fetch do hry ani submit. Jen čte otevřenou stránku.
-// Výjimka: Hlídka útoků (volitelná, výchozí vypnutá) obnoví stránku při nečinnosti a pošle zprávu na Discord.
+// Výjimka: Hlídka útoků pošle zprávu na Discord (jen s tvým webhookem). Stránku doplněk nikdy sám neobnoví.
 // Aktualizace: při načtení stránky zjistí číslo nejnovější verze na GitHubu (ne ve hře).
 
 (function () {
@@ -844,10 +844,7 @@
   };
   const watchCfg = (o) => {
     const c = o && typeof o === 'object' ? o : {};
-    const m = Math.round(Number(c.idleMin));
     return {
-      refresh: c.refresh === true,
-      idleMin: m >= 2 && m <= 60 ? m : 5,
       sound: c.sound !== false,
       tone: typeof c.tone === 'string' && Object.prototype.hasOwnProperty.call(TONES, c.tone) ? c.tone : 'siren',
       vol: Number.isFinite(c.vol) && c.vol >= 0 && c.vol <= 100 ? Math.round(c.vol) : 60,
@@ -867,9 +864,6 @@
       }).join('\n'),
     }],
   });
-  // Horní lišta (1.23.0). Proč se stránka teď neobnoví; '' = odpočet běží. busy = důvod z okna (píšeš, otevřené okno).
-  const refreshHold = (cfg, page, paused, busy) => !cfg.refresh ? 'vypnuto' : /^fleet/.test(page) ? 'ne na Flotile' :
-    /^combat-simulator/.test(page) ? 'ne v Simulátoru' : paused ? 'pozastaveno' : busy || '';
   // Nejbližší přílet nebo návrat MÉ flotily. Cizí lety na moje planety (útok, špionáž, transport) se nepočítají.
   const ownNext = (rows, mine, now) => rows.filter((f) => f && f.at > now && !(!f.back && mine.has(f.to) && !mine.has(f.from)))
     .sort((a, b) => a.at - b.at)[0] || null;
@@ -1652,7 +1646,7 @@
     && (!f.q || (r.opp + ' [' + r.coords + '] ' + r.title).toLowerCase().includes(String(f.q).trim().toLowerCase()));
   const archTotals = (list) => list.reduce((t, r) => ({ n: t.n + 1, loot: t.loot + (r.side === 'a' ? r.loot[0] + r.loot[1] + r.loot[2] : 0), theirLoss: t.theirLoss + r.theirLoss, myLoss: t.myLoss + r.myLoss }), { n: 0, loot: 0, theirLoss: 0, myLoss: 0 });
 
-  const calc = { sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, refreshHold, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2221,7 +2215,6 @@
     ['bar', 'Lišta nad seznamem planet (aktualizace, nastavení)'],
     ['cargo', 'Náklad vracejících se flotil'],
     ['clock', 'Čas serveru česky'],
-    ['tb_ref', 'Horní lišta: odpočet obnovení'],
     ['tb_atk', 'Horní lišta: odpočet útoku'],
     ['tb_fleet', 'Horní lišta: nejbližší přílet flotily'],
     ['tb_snd', 'Horní lišta: zvuk'],
@@ -2313,7 +2306,6 @@
       ['notes', 'Poznámky k hráčům', '📝 poznámka a štítek, seznam poznámek.'],
       ['wasd', 'WASD', 'A/D systém, W/S galaxie.']] },
     { n: 'Horní lišta', c: '#e3b341', w: 'uprostřed horní lišty, vedle CG+', f: [
-      ['tb_ref', '⟳ Obnovení', 'Za kolik se stránka sama obnoví. Klik pozastaví nebo spustí. Obnovení zapneš v Hlídce útoků.'],
       ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
       ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
       ['tb_snd', '🔊 Zvuk', 'Tón a hlasitost upozornění. Klik zvuk ztlumí nebo zapne.'],
@@ -2492,18 +2484,6 @@
       r.append(el('b', '', title), el('span', '', desc), ...[sw, c].filter(Boolean));
       return r;
     };
-    const wMin = el('input');
-    wMin.type = 'number';
-    wMin.min = '2';
-    wMin.max = '60';
-    wMin.step = '1';
-    wMin.value = String(wc.idleMin);
-    wMin.setAttribute('aria-label', 'Minuty nečinnosti před obnovením stránky');
-    wMin.addEventListener('change', () => {
-      const v = Math.round(Number(wMin.value));
-      if (!(v >= 2 && v <= 60)) { wMin.value = String(wc.idleMin); say('Zadej 2 až 60 minut.'); return; }
-      wput({ idleMin: v });
-    });
     const wTone = el('select');
     wTone.setAttribute('aria-label', 'Tón upozornění');
     Object.keys(TONES).forEach((k) => { const o = el('option', '', TONES[k][0]); o.value = k; wTone.append(o); });
@@ -2546,14 +2526,7 @@
             .then((ok) => say(ok ? 'Zkušební zpráva odešla. Podívej se do Discordu.' : 'Zprávu se nepodařilo odeslat. Zkontroluj připojení.'));
         }),
       ]),
-      wcard('#e3b341', '⟳ Obnovení při nečinnosti', 'Když ve hře nic neděláš, načte stránku znovu. Ne na Flotile a v Simulátoru.', [
-        el('span', '', 'po'), wMin, el('span', '', 'min klidu'),
-      ], wsw(wc.refresh, 'Obnovení při nečinnosti', (v) => {
-        if (v && !confirm('Pravidlo hry č. 7 zakazuje doplňky, které obnovují stránku. Zapni to jen se souhlasem podpory hry.\n\nZapnout obnovování?')) return false;
-        wput({ refresh: v });
-        return true;
-      })),
-      el('div', 'cgp-set-warn', '⚠ Obnovování stránky zakazuje pravidlo 7, pokud k němu nemáš souhlas podpory hry. Okno, zvuk a Discord poznají útok jen při načtení stránky.'),
+      el('div', 'cgp-set-warn', 'Okno, zvuk a Discord poznají útok, když se stránka načte. Doplněk stránku sám neobnovuje.'),
     );
 
     const uTxt = el('span', '');
@@ -7204,8 +7177,7 @@
     setInterval(tick, 1000); // jen přepočet času z lišty a ze stránky, nic nenačítá
   }
 
-  // ---------- Hlídka útoků (1.22.0): okno, zvuk, Discord, obnovení při nečinnosti; horní lišta (1.23.0) ----------
-  // Obnovení stránky zakazuje pravidlo 7; autor uvedl souhlas podpory hry (2. 12. 2026). Výchozí vypnuté, zapnutí s potvrzením.
+  // ---------- Hlídka útoků (1.22.0): okno, zvuk, Discord; horní lišta (1.23.0). Obnovení stránky odebráno (1.30.3). ----------
   // Aktualizace: malý soubor s hlavičkou (meta.js) z GitHubu. Jen číslo verze, nic se neinstaluje samo.
   const REPO_URL = 'https://github.com/JacobL-dot/cozmo-plus';
   const REPO_RAW = 'https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js';
@@ -7322,23 +7294,13 @@
         if (r.fresh.length && cfg.sound) alarm(cfg.tone, cfg.vol).then((ok) => { if (!ok) { snd.textContent = '🔇 Prohlížeč zablokoval zvuk. Zazní po kliknutí do stránky.'; snd.hidden = false; } });
       }
     }
-    // Obnovení při nečinnosti a horní lišta. Nastavení čte každou sekundu: změna v Nastavení platí hned, bez F5.
-    // Ne na Flotile a v Simulátoru, ne s otevřeným oknem doplňku, ne s rozepsaným textem.
+    // Horní lišta. Nastavení čte každou sekundu: změna v Nastavení platí hned, bez F5.
     let wc = cfg;
-    let last = Date.now();
-    let paused = false;
-    ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((e) => addEventListener(e, () => { last = Date.now(); }, { passive: true, capture: true }));
-    const busy = () => {
-      const a = document.activeElement;
-      if ((a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) || [...document.querySelectorAll('textarea')].some((t) => t.value.trim())) return 'čeká · píšeš';
-      return document.querySelector('.cgp-help, .cgp-set') ? 'čeká · okno' : '';
-    };
     const showBar = () => { if (bar) bar.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
     const pill = (cls, fn) => { const b = el('button', cls); b.type = 'button'; b.hidden = true; b.addEventListener('click', fn); return b; };
     let tick = () => {};
     const pAtk = pill('atk', showBar);
     pAtk.title = 'Cizí útok na tvou planetu. Klik ukáže lištu flotil.';
-    const pRef = pill('ref', () => { if (!wc.refresh) { openSettings(); return; } paused = !paused; last = Date.now(); tick(); });
     const pFl = pill('fl', showBar);
     const pSnd = pill('snd', () => {
       try { localStorage.setItem(WATCH_KEY, JSON.stringify({ ...wc, sound: !wc.sound })); } catch (e) { return; }
@@ -7351,26 +7313,18 @@
     const pUpd = pill('upd', () => window.open(REPO_RAW, '_blank', 'noopener'));
     pUpd.title = 'Na GitHubu je nová verze. Klik otevře instalaci v Tampermonkey.';
     const tb = el('div', 'cgp-tb');
-    tb.append(pAtk, pRef, pFl, pSnd, pDc, pUpd);
+    tb.append(pAtk, pFl, pSnd, pDc, pUpd);
     const wiki = document.querySelector('a[title="Wiki"]');
     const top = wiki && wiki.parentElement && wiki.parentElement.parentElement;
     if (top && top.children.length >= 2 && !document.querySelector('.cgp-tb')) top.insertBefore(tb, top.lastElementChild);
     tick = () => {
       wc = loadWatch();
       const now = Date.now();
-      const hold = refreshHold(wc, PAGE, paused, busy());
-      const left = wc.idleMin * 60000 - (now - last);
-      if (!hold && left <= 0) { location.replace(location.href.split('#')[0]); return; } // načtení přes GET: nikdy znovu neodešle formulář
       if (!tb.isConnected) return;
       const off = loadSettings().off || {}; // přepínače lišty platí hned
       const atk = hostile.filter((f) => f.at > now).sort((a, b) => a.at - b.at);
       pAtk.hidden = off.tb_atk === true || !atk.length;
       if (atk.length) pAtk.textContent = '⚠ Útok na ' + (names[atk[0].to] || '[' + atk[0].to + ']') + ' za ' + fmtLeft((atk[0].at - now) / 1000) + (atk.length > 1 ? ' (+' + (atk.length - 1) + ')' : '');
-      pRef.hidden = off.tb_ref === true;
-      pRef.textContent = '⟳ ' + (hold || fmtLeft(left / 1000));
-      pRef.className = 'ref' + (hold ? ' off' : left < 30000 ? ' soon' : '');
-      pRef.title = !wc.refresh ? 'Obnovení stránky je vypnuté. Klik: Nastavení.' : paused ? 'Obnovení je pozastavené. Klik: spustit.' :
-        'Stránka se obnoví po ' + wc.idleMin + ' min bez myši a klávesnice. Pohyb myši odpočet vrátí na začátek. Klik: pozastavit na této stránce.';
       const nx = ownNext(rows, mine, now);
       pFl.hidden = off.tb_fleet === true || !nx;
       if (nx) {
@@ -7385,7 +7339,7 @@
       if (!pUpd.hidden) pUpd.textContent = '⬆ Nová verze ' + updState.ver;
     };
     tick();
-    setInterval(tick, 1000); // jen čte stránku a hodiny; dotaz na server je jen samotné obnovení
+    setInterval(tick, 1000); // jen čte stránku a hodiny, nic neposílá
   }
 
   // ---------- start ----------
@@ -7423,7 +7377,7 @@
   if (PAGE === 'pirates' && isOn('waves')) run(pirateFlying);
   if (inGame) { run(noteImpacts); setInterval(() => run(noteImpacts), 20000); } // dopady útoků pro plán vln (jen čtení lišty)
   if (inGame && (isOn('atkp') || isOn('atkbar'))) run(attackPanel);
-  if (inGame) run(watch); // hlídka útoků: bez webhooku a obnovování jen okno a zvuk
+  if (inGame) run(watch); // hlídka útoků: bez webhooku jen okno a zvuk
   if (PAGE === 'fleet' && isOn('sim')) run(fuelLearn);
   if (PAGE === 'fleet') run(waveTimer); // části odpočtu si zapíná sám (wt_*)
   if (PAGE === 'fleet' && isOn('waves')) run(fleetAttacks);
