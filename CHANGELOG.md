@@ -1,5 +1,19 @@
 # Changelog – CozmoGame Plus
 
+## 1.37.0 – 2026-12-16
+- **Widgety jdou zmenšit na ikonu:** čárka v hlavičce widgetu (nebo dvojklik na hlavičku) ho zmenší. Ikona dál ukazuje živé číslo, třeba odpočet, „2 stojí“ nebo „12/12“. Když na ni najedeš myší, uvidíš náhled; klik widget vrátí. Ikony stojí hned vedle hry. Dole zmenšíš nebo rozbalíš všechny najednou.
+- **Přesun bez úprav:** widget i ikonu rovnou přetáhni myší, i na druhou stranu. Menu ⋯ v hlavičce umí totéž z klávesnice a widget schová; „+ Přidat widget“ ho vrátí. Tlačítko ✎ Upravit už není potřeba.
+- **Klik na řádek ukáže podrobnosti** a odkazy (třeba Útok ve Flotile, Galaxie, Budovy). Odkaz je teď až tam, ne na celém řádku.
+- **Nové ovládání uvnitř:** flotily mají časovou osu a filtr (útoky, sběry, expedice), piráty seřadíš podle kořisti, doby letu nebo toho, kdy zmizí, fronty umí ukázat jen stojící planety a štítky jde sbalit. Doplněk si to pamatuje.
+- **Nový útok kartu otevře:** když na tebe někdo zaútočí, zmenšený widget Útoky na mě se jednou sám otevře. Když ho pak zmenšíš, zůstane malý a červený s odpočtem.
+- **Tlačítko Max u budov a výzkumu:** vedle pole Úroveň ukazuje nejvyšší úroveň, na kterou ti stačí suroviny na planetě (třeba „Max 52“). Klik ji vyplní a pod tím vidíš cenu a dobu. Vylepšit klikáš ty.
+- **Malé okno:** ikona otevře jen svůj widget, ne celý panel. Widget schováš nebo přidáš tlačítkem ⋯ pod ikonami.
+- **Oprava:** když jsi měl hru ve dvou kartách, jedna mohla přepsat rozvržení panelů z druhé.
+
+## 1.36.0 – 2026-12-16
+- **Doba letu na stránce Piráti:** vedle vzdálenosti je ✈ čas, za jak dlouho tam doletíš z nejbližší své planety. Počítá se podle stejné lodi jako v Galaxii; změníš ji v Nastavení → Galaxie a piráti.
+- **Oprava doby letu:** systémy jsou ve hře do kruhu (ze systému 480 do 83 je to 102 systémů, ne 397). Doplněk to nevěděl a u vzdálených cílů ukazoval moc dlouhý let. Opravené je to všude, kde počítá let nebo palivo.
+
 ## 1.35.1 – 2026-12-16
 - **Oprava štítků:** v systému, kde na nikoho nejde útočit, chyběla v menu štítků část „Jen planeta“. Teď tam je všude.
 

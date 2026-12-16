@@ -1810,9 +1810,45 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(retDue([{ ...exp, at: 2000 }], { exp: true }, r.seen, 2000).due.length, 1, 'stejná flotila s jiným návratem je nový návrat');
 }
 
+// Max u budov a výzkumu (1.37.0)
+{
+  const { maxLevel, rangeCost } = require('../cozmo-plus.user.js');
+  const c = { metal: 60, crystal: 15, deuterium: 0 }; // důl na kov, úroveň 1
+  const three = rangeCost('metal_mine', 0, 3, c);
+  assert.strictEqual(maxLevel('metal_mine', 0, c, three), 3, 'přesně na 3 úrovně');
+  assert.strictEqual(maxLevel('metal_mine', 0, c, { ...three, metal: three.metal - 1 }), 2, 'o 1 kov méně = o úroveň níž');
+  assert.strictEqual(maxLevel('metal_mine', 0, c, { metal: 59, crystal: 1e9 }), 0, 'nestačí ani na další');
+  assert.strictEqual(maxLevel('metal_mine', 0, c, {}), 0, 'suroviny neznám');
+  assert.strictEqual(maxLevel('jump_gate', 2, { metal: 1, crystal: 1, deuterium: 1 }, { metal: 1e15, crystal: 1e15, deuterium: 1e15 }, 4), 4, 'strop budovy');
+  assert.strictEqual(maxLevel('neznama_budova', 5, { metal: 10, crystal: 0, deuterium: 0 }, { metal: 1e9 }), 6, 'neznámý vzorec: jen další úroveň');
+  assert.strictEqual(maxLevel('metal_mine', 0, { metal: 0, crystal: 0, deuterium: 0 }, {}), 99, 'nulová cena se nezacyklí');
+}
+
 // Boční panely (1.31.0)
 {
-  const { sideCfg, sideFleets, sideExp, sideQueues, sidePirates } = require('../cozmo-plus.user.js');
+  const { sideCfg: sideFull, sideMove, sideSpan, sideFleets, sideExp, sideQueues, sidePirates } = require('../cozmo-plus.user.js');
+  const sideCfg = (o) => { const { l, r, v } = sideFull(o); return { l, r, v }; };
+  // 1.37.0: zmenšené widgety, filtry, sbalené štítky a útoky, které už kartu otevřely
+  const mem = (o) => { const { min, f, fold, atk } = sideFull(o); return { min, f, fold, atk }; };
+  const none = { min: [], f: { fl: '', ps: '', q: '' }, fold: [], atk: {} };
+  assert.deepStrictEqual(mem({}), none, 'poprvé je všechno velké');
+  assert.deepStrictEqual(mem({ l: ['exp'], r: ['utok'], v: 3 }), none, 'rozvržení z 1.36: nic se samo nezmenší');
+  assert.deepStrictEqual(mem({ min: 'exp', f: [], fold: {}, atk: [1] }), none, 'rozbitá data nevadí');
+  const good = { l: ['exp'], r: ['utok'], v: 3, min: ['exp', 'xss', 'exp'], f: { fl: 'atk', ps: 'fly', q: 'zzz', x: 1 }, fold: ['a', 5], atk: { k: { at: 1 } } };
+  assert.deepStrictEqual(mem(good), { min: ['exp'], f: { fl: 'atk', ps: 'fly', q: '' }, fold: ['a'], atk: { k: { at: 1 } } });
+  assert.deepStrictEqual(sideFull(JSON.parse(JSON.stringify(sideFull(good)))), sideFull(good), 'uložit a načíst nic neztratí');
+  {
+    const c = sideFull({ l: ['utok', 'radce', 'exp'], r: ['pirati'], v: 3, min: ['radce', 'pirati'] });
+    const mv = (...a) => { const x = sideMove(c, ...a); return [x.l.join(), x.r.join(), x.min.join()]; };
+    assert.deepStrictEqual(mv('utok', 'l', 3, false), ['radce,exp,utok', 'pirati', 'radce,pirati'], 'dolů v jednom sloupci');
+    assert.deepStrictEqual(mv('exp', 'l', 0, false), ['exp,utok,radce', 'pirati', 'radce,pirati'], 'nahoru');
+    assert.deepStrictEqual(mv('exp', 'r', 0, true), ['utok,radce', 'exp,pirati', 'radce,pirati,exp'], 'na druhou stranu jako ikona');
+    assert.deepStrictEqual(mv('pirati', 'l', 1, false), ['utok,pirati,radce,exp', '', 'radce'], 'ikona se přetažením mezi karty otevře');
+    assert.deepStrictEqual(mv('utok', 'l', 0, false)[0], 'utok,radce,exp', 'na stejné místo');
+    assert.deepStrictEqual(mv('radce', '', 0, false), ['utok,exp', 'pirati', 'pirati'], 'schovat');
+    assert.deepStrictEqual([c.l.join(), c.min.join()], ['utok,radce,exp', 'radce,pirati'], 'původní rozvržení se nemění');
+  }
+  assert.deepStrictEqual([1, 1800000, 1800001, 5 * 3600000, 50 * 3600000].map((x) => sideSpan(x) / 3600000), [0.5, 0.5, 1, 8, 72], 'osa: nejbližší hezký čas');
   assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati', 'stitky'], v: 3 }, 'výchozí rozvržení');
   assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['radce', 'stitky'], v: 3 }, 'rozvržení z 1.31: nové bloky se ukážou');
   assert.deepStrictEqual(sideCfg({ l: ['exp'], r: [], v: 3 }), { l: ['exp'], r: [], v: 3 }, 'schovaný blok zůstane schovaný');
@@ -1842,6 +1878,8 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const g = sideFleets(rows, mine, 100);
   assert.deepStrictEqual(g.map((x) => [x.mission, x.leg, x.n, x.at]), [['Útok', 'dopad', 2, 500], ['Útok', 'návrat', 1, 700], ['Expedice', 'zpět', 2, 300]], 'cizí útok ne, každá flotila jednou, dopad a návrat zvlášť');
   assert.deepStrictEqual(g[0].tos, ['4:80:13', '4:93:10']);
+  assert.deepStrictEqual(g.map((x) => x.grp), ['atk', 'atk', 'exp'], 'skupiny pro filtr');
+  assert.strictEqual(sideFleets([{ id: '1', from: '4:83:6', to: '4:1:1', at: 9, n: 5 }, { id: '2', from: '4:83:6', to: '4:1:2', at: 8, n: 7 }, { id: '3', from: '4:83:6', to: '4:1:2', at: 8, n: NaN }], mine, 1)[0].ships, 12, 'lodě celkem');
   assert.deepStrictEqual(sideFleets([{ id: '1', from: '4:83:6', to: '4:93:10', at: 9, back: false, mission: 'Sběr trosek' }, { id: '2', from: '4:83:6', to: '4:85:16', at: 5, back: false, mission: 'Těžba asteroidů' }, { id: '3', from: '4:83:6', to: '4:93:10', at: 7, back: true, mission: 'Sběr trosek' }], mine, 1).map((x) => x.mission + ' ' + x.leg), ['Sběr trosek dopad', 'Sběr trosek návrat', 'Těžba asteroidů tam']);
   assert.deepStrictEqual(sideExp(rows, 100), { n: 2, first: 300 });
   assert.deepStrictEqual(sideExp([], 0), { n: 0, first: 0 });
@@ -1950,6 +1988,10 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.ok(setFind(SEC, 'zvuk').some((s) => s.f.some((f) => f[0] === '@snd')));
   assert.deepStrictEqual(setFind(SEC, 'xyzq'), []);
 }
+
+// Atlas, recyklátor 32 199 z [4:83:6]: doby letu, které spočítala hra (16. 12. 2026)
+[['4:73:4', 1246], ['4:83:9', 659], ['4:480:4', 2292], ['1:83:4', 2911], ['2:83:4', 4116]].forEach(([c, s]) =>
+  assert.strictEqual(require('../cozmo-plus.user.js').nearFly(c, [{ c: '4:83:6', n: 'A' }], 32199, 3, 4).sec, s, 'let na ' + c));
 
 // systém v Galaxii: odkaz v tabulce, jinak adresa stránky, jinak pole nahoře
 {
