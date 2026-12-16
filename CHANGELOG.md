@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.34.0 – 2026-12-16
+- **Boční panely se přizpůsobí oknu:** na velkém okně jsou celé, na menším úzké a na malém zbudou ikony. Klik na ikonu otevře panel přes hru, ✕ nebo Esc ho zavře. Ikona ⚠ ukazuje odpočet do útoku.
+- **Oprava panelu:** dlouhý řádek panel roztáhl a vpravo uřízl časy a počty lodí. Teď se zkrátí jen souřadnice.
+- **Menší zátěž počítače:** lišta flotil se čte jednou místo mnohokrát, karty na pozadí nekreslí odpočty a blikání upozornění po chvíli přestane (červená barva zůstane). Siréna, oznámení a Discord běží na pozadí dál.
+- **Aktualizace:** ⬆ Nainstalovat už nevezme starou kopii souboru z paměti prohlížeče.
+
 ## 1.33.0 – 2026-12-16
 - **⚠ Útoky na mě:** nový blok v bočním panelu. U každého útoku na tvou planetu (hráč, pirát i mimozemšťané) ukazuje, za jak dlouho dopadne, přesný čas dopadu a počet lodí. Čas je tvůj i herní, protože hra má jiné hodiny. Blok je nahoře vlevo; doprava ho dáš přes ✎ Upravit.
 - **🚀 Moje letící flotily:** útoky a sběry jsou zvlášť na dopad a návrat, expedice a ostatní na tam a zpět. Každá flotila se počítá jednou, podle toho, kde právě je.
