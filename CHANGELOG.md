@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.32.0 – 2026-12-16
+- **Sken falangy (Galaxie i Piráti):** útoky z tvých planet jsou teď tyrkysové. Jinou barvu vybereš v Nastavení → Galaxie → Sken falangy, platí hned. Útoky ostatních hráčů zůstanou červené. U spojeného útoku (svazu) se obarví jen tvoje flotily; celý řádek jen tehdy, když jsou všechny tvoje. Vypneš to tamtéž.
+- **Oprava Nastavení:** když jsi Nastavení zavřel a bez obnovení stránky znovu otevřel, další změna vrátila tu předchozí. Teď zůstanou obě.
+
 ## 1.31.0 – 2026-12-13
 - **Boční panely:** prázdné místo vlevo a vpravo vedle hry teď ukazuje bloky: 🧭 Rádce (které planety můžou stavět), 🚀 moje letící flotily podle mise, 🛰 expedice a volné sloty, 🏗 fronty planet (které stojí) a ☠ nejlepší piráti ze špionáže. Hra zůstane stejně široká.
 - **✎ Upravit přímo v panelu:** pod panelem klikni na ✎ Upravit. Bloky přetáhneš úchytem ⠿ nebo šipkami ▲ ▶ ◀, ✕ blok schová a „+ Přidat blok“ ho vrátí. Rozvržení se uloží hned. Celé panely vypneš v Nastavení → Obecné.

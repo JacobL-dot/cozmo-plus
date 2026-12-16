@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.31.0
+// @version      1.32.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -867,6 +867,10 @@
     }],
   });
   // Nejbližší přílet nebo návrat MÉ flotily. Cizí lety na moje planety (útok, špionáž, transport) se nepočítají.
+  // Sken falangy (1.32.0): moje = všechny starty řádku (u svazu všech členů) jsou moje planety.
+  const scanColor = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? String(v).toLowerCase() : '#2dd4bf'); // barva z Nastavení, jinak tyrkysová
+  const scanMine = (origins, mine) => origins.length > 0 && origins.every((c) => !!c && mine.has(c));
+
   // ---------- Boční panely (1.31.0): čisté výpočty bloků ----------
   const SIDE_BLOCKS = ['radce', 'flotily', 'exp', 'fronty', 'pirati'];
   // Rozvržení { l: [...], r: [...] }: jen známé bloky, každý nejvýš jednou. Blok, který chybí v obou, je schovaný.
@@ -1715,7 +1719,7 @@
     && (!f.q || (r.opp + ' [' + r.coords + '] ' + r.title).toLowerCase().includes(String(f.q).trim().toLowerCase()));
   const archTotals = (list) => list.reduce((t, r) => ({ n: t.n + 1, loot: t.loot + (r.side === 'a' ? r.loot[0] + r.loot[1] + r.loot[2] : 0), theirLoss: t.theirLoss + r.theirLoss, myLoss: t.myLoss + r.myLoss }), { n: 0, loot: 0, theirLoss: 0, myLoss: 0 });
 
-  const calc = { sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -1867,6 +1871,10 @@
     .cgp-watch-toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;background:#2a1215;border:1px solid #f85149;color:#f0f6fc;padding:10px 40px 10px 14px;max-width:min(560px,92vw);box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:13px;display:grid;gap:3px}
     .cgp-watch-toast b{color:#ff7b72}
     .cgp-watch-mut{color:#e3b341;font-size:12px}
+    .cgp-mine [style^="color:#f85149"]{color:var(--cgp-mine)!important}
+    .cgp-mine>[style^="background-color:#f85149"]{background-color:var(--cgp-mine)!important}
+    .cgp-mine>.phalanx-acs-header[style*="#f85149"]{background-color:color-mix(in srgb,var(--cgp-mine) 8%,transparent)!important}
+    .cgp-set-col{width:44px;height:26px;padding:2px;border:1px solid #30363d;border-radius:6px;background:#0d1117;cursor:pointer}
     .cgp-side{position:fixed;z-index:40;display:grid;gap:12px;align-content:start;max-height:calc(100vh - 160px);overflow:auto;scrollbar-width:thin;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:#e6edf3}
     .cgp-side[hidden]{display:none}
     .cgp-sb{background:rgba(22,27,34,.8);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(240,246,252,.09);border-radius:16px;padding:11px 13px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
@@ -2306,6 +2314,7 @@
     ['plan', 'Plán staveb (📋 u planet)'],
     ['notes', 'Poznámky k hráčům v Galaxii'],
     ['wasd', 'WASD v Galaxii'],
+    ['scan', 'Sken falangy: moje útoky jinou barvou'],
     ['keys', 'Klávesové zkratky stránek'],
     ['spy', 'Tabulka špionáže'],
     ['stats', 'Statistiky: kalendář expedic, nájezdů, sběru a těžby asteroidů'],
@@ -2342,7 +2351,8 @@
   };
   const SETTINGS = loadSettings();
   if (SETTINGS.ratio) setRatio(SETTINGS.ratio);
-  const SHIP_EXTRA = Math.min(100, Math.max(0, Math.round(Number(SETTINGS.extra) || 0))); // Nastavení → Lodě navíc (%)
+  const shipExtra = (s) => Math.min(100, Math.max(0, Math.round(Number(s.extra) || 0)));
+  const SHIP_EXTRA = shipExtra(SETTINGS); // Nastavení → Lodě navíc (%)
   const isOn = (k) => !(SETTINGS.off && SETTINGS.off[k] === true);
   const RADCE_ON = radceCfg(SETTINGS).on; // Rádce růstu: výchozí vypnuto, výslovná značka
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
@@ -2417,7 +2427,8 @@
       ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']] },
     { n: 'Galaxie', c: '#58a6ff', w: 'stránka Galaxie', f: [
       ['notes', 'Poznámky k hráčům', '📝 poznámka a štítek, seznam poznámek.'],
-      ['wasd', 'WASD', 'A/D systém, W/S galaxie.']] },
+      ['wasd', 'WASD', 'A/D systém, W/S galaxie.'],
+      ['scan', 'Sken falangy', 'Galaxie i Piráti: útoky z tvých planet mají barvu, kterou vybereš. Cizí zůstanou červené.']] },
     { n: 'Horní lišta', c: '#e3b341', w: 'uprostřed horní lišty, vedle CG+', f: [
       ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
       ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
@@ -2463,12 +2474,14 @@
     note.setAttribute('role', 'status');
     const noteText = el('span', '', '');
     note.append(noteText, cs('⟳ Obnovit stránku', '#e3b341', () => location.reload(), 'Načte stránku znovu, aby se změny projevily'));
-    const off = { ...((SETTINGS.off && typeof SETTINGS.off === 'object') ? SETTINGS.off : {}) };
-    let extra = SHIP_EXTRA;
-    const rc = radceCfg(SETTINGS);
+    const cur = loadSettings(); // uložený stav, ne stav z načtení stránky: jinak by druhé otevření přepsalo předchozí změnu
+    const off = { ...((cur.off && typeof cur.off === 'object') ? cur.off : {}) };
+    let extra = shipExtra(cur);
+    let scan = scanColor(cur.scan);
+    const rc = radceCfg(cur);
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view } }));
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view }, scan }));
         noteText.textContent = text || 'Změna je uložená. Projeví se po obnovení stránky.';
       } catch (e) { noteText.textContent = 'Nastavení se nepodařilo uložit.'; }
       note.hidden = false;
@@ -2512,6 +2525,20 @@
         t.setAttribute('aria-label', title);
         t.addEventListener('click', () => { if (on(k)) off[k] = true; else delete off[k]; save(k.startsWith('tb_') ? 'Změna je uložená a platí hned.' : ''); draw('.cgp-set-tg[data-k="' + k + '"]'); });
         r.append(el('b', '', title), el('span', '', desc), t);
+        if (k === 'scan') {
+          const i = el('input', 'cgp-set-col');
+          i.type = 'color';
+          i.value = scan;
+          i.setAttribute('aria-label', 'Barva mých útoků ve skenu falangy');
+          i.addEventListener('change', () => {
+            scan = scanColor(i.value);
+            document.documentElement.style.setProperty('--cgp-mine', scan);
+            save('Barva je uložená a platí hned.');
+          });
+          const w = el('div', 'cgp-set-wctl');
+          w.append(i, el('span', '', 'barva mých útoků'));
+          r.append(w);
+        }
         return r;
       }) : []));
       if (focusSel) box.querySelector(focusSel)?.focus();
@@ -4923,6 +4950,28 @@
       };
       draw();
     });
+  }
+
+  // ---------- Sken falangy (1.32.0): moje útoky vlastní barvou ----------
+  // Hra kreslí řádky po kliku hráče na sken; tady jen přidáme třídu, barvu mění CSS a jen u červených (útočných) prvků.
+  function scanColors() {
+    const list = document.getElementById('phalanx-fleets');
+    if (!list) return;
+    const color = () => document.documentElement.style.setProperty('--cgp-mine', scanColor(loadSettings().scan));
+    color();
+    addEventListener('storage', (e) => { if (e.key === SET_KEY) color(); }); // změna v jiné kartě platí hned i tady
+    const paint = () => {
+      const mine = new Set(planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean));
+      const from = (r) => coordKey(r.querySelector('.phalanx-coord-link')?.textContent); // první souřadnice = start
+      list.querySelectorAll('.phalanx-fleet-row').forEach((row) => {
+        // svaz: hlavička má jen cíl, starty jsou u členů; cizí člen svazu zůstane červený
+        const mem = row.matches('.phalanx-acs-group') ? [...row.querySelectorAll('.phalanx-acs-member')] : [row];
+        mem.forEach((m) => m.classList.toggle('cgp-mine', scanMine([from(m)], mine)));
+        row.classList.toggle('cgp-mine', scanMine(mem.map(from), mine));
+      });
+    };
+    new MutationObserver(paint).observe(list, { childList: true });
+    paint();
   }
 
   // ---------- P3: Galaxie – poznámky k hráčům ----------
@@ -7720,6 +7769,7 @@
   if (PAGE === 'shipyard' && isOn('detail')) run(() => units(() => shipsData, 'selectShip', 'ship-detail')); // eslint-disable-line no-undef
   if (PAGE === 'defense' && isOn('detail')) run(() => units(() => defensesData, 'selectDefense', 'defense-detail')); // eslint-disable-line no-undef
   if (PAGE === 'galaxy') run(galaxy);
+  if (inGame && isOn('scan')) run(scanColors); // okno skenu má Galaxie i Piráti
   if (inGame) run(topbar);
   if (inGame) run(() => { paintUpd(); updCheck(); }); // tichá kontrola nové verze na GitHubu
   // kompaktní seznam: jen třída na panelu, vzhled řeší CSS (.cgp-compact)

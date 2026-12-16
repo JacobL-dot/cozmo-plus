@@ -1848,4 +1848,18 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(p.map((x) => [x.c, x.loot, x.fly]), [['1:1:2', 2e6, false], ['1:1:1', 5e5, true]], 'hráč ne, zmizelý ne, stará špionáž bez odletu ne');
 }
 
+// Sken falangy (1.32.0)
+{
+  const { scanMine, scanColor } = require('../cozmo-plus.user.js');
+  assert.strictEqual(scanColor('#FF00AA'), '#ff00aa');
+  [undefined, null, 'red', '#fff', '#12345g', 'red;}body{display:none', { a: 1 }].forEach((v) => assert.strictEqual(scanColor(v), '#2dd4bf', 'neplatná barva = výchozí'));
+  const mine = new Set(['4:83:6', '1:99:10']);
+  assert.strictEqual(scanMine(['4:83:6'], mine), true, 'můj útok');
+  assert.strictEqual(scanMine(['4:83:7'], mine), false, 'cizí útok');
+  assert.strictEqual(scanMine(['4:83:6', '1:99:10'], mine), true, 'svaz jen z mých planet');
+  assert.strictEqual(scanMine(['4:83:6', '4:83:7'], mine), false, 'svaz s cizím členem');
+  assert.strictEqual(scanMine([''], mine), false, 'neznámý start');
+  assert.strictEqual(scanMine([], mine), false);
+}
+
 console.log('OK – všechny testy výpočtů prošly');
