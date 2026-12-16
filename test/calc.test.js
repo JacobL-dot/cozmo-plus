@@ -1813,15 +1813,21 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 // Boční panely (1.31.0)
 {
   const { sideCfg, sideFleets, sideExp, sideQueues, sidePirates } = require('../cozmo-plus.user.js');
-  assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati'], v: 2 }, 'výchozí rozvržení');
-  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['radce'], v: 2 }, 'rozvržení z 1.31: nový blok se ukáže');
-  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['utok'], 'útoky jdou dát vpravo');
-  assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'pirati']);
+  assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati', 'stitky'], v: 3 }, 'výchozí rozvržení');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['radce', 'stitky'], v: 3 }, 'rozvržení z 1.31: nové bloky se ukážou');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: [], v: 3 }), { l: ['exp'], r: [], v: 3 }, 'schovaný blok zůstane schovaný');
+  {
+    const { sideTags, tagClean } = require('../cozmo-plus.user.js');
+    const st = tagClean({ tags: [{ id: 'a', n: 'Farma', c: '#22c55e' }, { id: 'b', n: 'Nic', c: '#f85149' }], planet: { '4:79:10': { t: ['a'], o: 'x Iron', n: 'Haven' }, '4:79:4': { t: ['a'], o: '12', n: 'Kolonie' } }, player: { 7: { t: ['a'], n: 'Fotr' } } });
+    assert.deepStrictEqual(sideTags(st).map((g) => [g.t.id, g.rows]), [['a', [{ c: '4:79:4', n: 'Kolonie', who: '' }, { c: '4:79:10', n: 'Haven', who: 'Iron' }, { c: '', n: 'Fotr', who: '' }]]]);
+  }
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['utok', 'stitky'], 'útoky jdou dát vpravo');
+  assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'pirati', 'stitky']);
   const { sideSize } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual([356, 262, 261, 164, 150, 149, 79, 34, 33, 0, NaN].map((x) => sideSize(x).m), ['full', 'full', 'small', 'small', 'small', 'mini', 'mini', 'mini', '', '', ''], 'velikost panelu podle místa');
   for (let x = 34; x < 600; x++) assert.ok(sideSize(x).w > 0 && sideSize(x).w <= x - 4, 'panel se vejde vedle hry: ' + x);
-  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['pirati'], v: 2 }, 'jen známé bloky, každý jednou');
-  assert.deepStrictEqual(sideCfg({ l: [], r: [], v: 2 }), { l: [], r: [], v: 2 }, 'všechno schované zůstane schované');
+  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['pirati', 'stitky'], v: 3 }, 'jen známé bloky, každý jednou');
+  assert.deepStrictEqual(sideCfg({ l: [], r: [], v: 2 }), { l: [], r: [], v: 3 }, 'všechno schované zůstane schované');
   const mine = new Set(['4:83:6']);
   const rows = [
     { id: '1', from: '4:83:6', to: '4:80:13', at: 500, back: false, mission: 'Útok', atk: true },
@@ -1867,6 +1873,82 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(scanMine(['4:83:6', '4:83:7'], mine), false, 'svaz s cizím členem');
   assert.strictEqual(scanMine([''], mine), false, 'neznámý start');
   assert.strictEqual(scanMine([], mine), false);
+}
+
+// Štítky v Galaxii (1.35.0)
+{
+  const { tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF } = require('../cozmo-plus.user.js');
+  [undefined, null, [], 'x', 5].forEach((v) => assert.deepStrictEqual(tagClean(v), { tags: TAG_DEF, planet: {}, player: {} }, 'první spuštění = 3 výchozí štítky'));
+  assert.deepStrictEqual(tagClean({ tags: [] }).tags, [], 'smazané štítky se nevrátí');
+  const bad = tagClean({
+    tags: [{ id: 'a', n: ' cíl ', c: '#FF0000' }, { id: 'a', n: 'dvojník', c: '#00ff00' }, { id: 'b', n: 'x', c: 'red;}body{' }, { id: '__proto__', n: 'x' }, { id: ['a'], n: 'x' }, { id: 'c', n: '' }, null],
+    planet: { '1:99:6': { t: ['a', 'a', 'neznámý'], o: '8990', n: '2M6' }, 'x"><b>': { t: ['a'] }, '1:1:1': { t: 'a' }, '1:1:2': { t: ['zzz'] }, '1:1:3': null },
+    player: { 8990: { t: ['a', 'b'], n: { x: 1 } }, abc: { t: ['a'] } },
+  });
+  assert.deepStrictEqual(bad, { tags: [{ id: 'a', n: 'cíl', c: '#ff0000' }, { id: 'b', n: 'x', c: '#79c0ff' }], planet: { '1:99:6': { t: ['a'], o: '8990', n: '2M6' } }, player: { 8990: { t: ['a', 'b'], n: '' } } }, 'vadná záloha');
+  // převod starých štítků: text poznámky zůstane, samotný štítek poznámku nedrží, opakování nic nezmění
+  const notes = { 1: { text: 'pozor, velká flotila', tag: 'pozor', n: 'Audi' }, 2: { text: '', tag: 'farma', n: 'GOJO' }, 3: { text: 'jen text', tag: '', n: 'C' } };
+  const m = tagImport({}, notes);
+  assert.strictEqual(m.moved, 2);
+  assert.deepStrictEqual(m.store.player, { 1: { t: ['pozor'], n: 'Audi' }, 2: { t: ['farma'], n: 'GOJO' } });
+  assert.deepStrictEqual(m.notes, { 1: { text: 'pozor, velká flotila', n: 'Audi' }, 3: notes[3] });
+  assert.strictEqual(notes[1].tag, 'pozor', 'vstup se nemění');
+  assert.strictEqual(tagImport(m.store, m.notes).moved, 0, 'podruhé už nic');
+  // obnova staré zálohy, když hráč štítek mezitím smazal: štítek se vrátí a vlastní štítky zůstanou
+  const r = tagImport({ tags: [{ id: 't1', n: 'můj', c: '#79c0ff' }], player: { 2: { t: ['t1'], n: 'GOJO' } } }, notes);
+  assert.deepStrictEqual(r.store.player[2].t, ['t1', 'farma']);
+  assert.deepStrictEqual(r.store.tags.map((t) => t.id), ['t1', 'pozor', 'farma']);
+  // planeta a hráč jsou zvlášť; nový majitel planety starý štítek nedostane
+  const s = tagClean({});
+  tagToggle(s, 'planet', '1:99:6', 'farma', { o: '8990', n: '2M6' });
+  tagToggle(s, 'planet', '1:99:6', 'pozor', { o: '8990', n: '2M6' });
+  assert.deepStrictEqual(tagPlanet(s, '1:99:6', '8990'), ['farma', 'pozor'], 'víc štítků');
+  assert.deepStrictEqual(tagPlanet(s, '1:99:6', '7716'), [], 'jiný majitel');
+  assert.deepStrictEqual(tagPlanet(s, '1:99:11', '8990'), [], 'jiná planeta téhož hráče');
+  assert.deepStrictEqual(s.player, {}, 'hráč zůstal bez štítku');
+  tagToggle(s, 'planet', '1:99:6', 'sledovat', { o: '7716', n: 'N' });
+  assert.deepStrictEqual(s.planet['1:99:6'], { t: ['sledovat'], o: '7716', n: 'N' }, 'nový majitel začíná od nuly');
+  tagToggle(s, 'player', '8990', 'farma', { n: 'X' });
+  tagToggle(s, 'player', '8990', 'farma', { n: 'X' });
+  assert.deepStrictEqual(s.player, {}, 'druhý klik štítek sundá');
+  assert.strictEqual(tagInk('#000080'), '#ffffff');
+  assert.strictEqual(tagInk('#7ee787'), '#0d1117');
+}
+
+// Piráti v Galaxii: nejbližší planeta a doba letu
+{
+  const { nearFly, flyShip, flightSec, cgDist } = require('../cozmo-plus.user.js');
+  const mine = [{ c: '4:83:6', n: 'A' }, { c: '4:199:9', n: 'B' }, { c: '1:99:10', n: 'C' }, { c: '', n: 'vadná' }];
+  assert.deepStrictEqual(nearFly('4:74:1', mine, 19000, 3, 4), { c: '4:83:6', n: 'A', sec: flightSec(2700 + 95 * 9, 19000, 3) });
+  assert.strictEqual(nearFly('4:190:1', mine, 19000, 3, 4).n, 'B');
+  assert.strictEqual(nearFly('4:83:8', mine, 19000, 3, 4).sec, flightSec(1010, 19000, 3), 'stejný systém');
+  assert.strictEqual(nearFly('2:1:1', mine, 19000, 3, 4).sec, flightSec(cgDist([1, 99, 10], [2, 1, 1], 4), 19000, 3), 'jiná galaxie');
+  [['', mine, 19000], ['4:74:1', [], 19000], ['4:74:1', mine, 0], ['4:74:1', mine, NaN], [':1', mine, 19000]].forEach(([t, m, v]) => assert.strictEqual(nearFly(t, m, v, 3, 4), null));
+  assert.strictEqual(flyShip('large_cargo'), 'large_cargo');
+  const { pirColors, pirClick, spyLeft, spyMin } = require('../cozmo-plus.user.js');
+  const T = 1e12, M = 60e3;
+  assert.deepStrictEqual([0, 29 * M, 30 * M, 31 * M, -5 * M].map((d) => spyLeft({ '4:74:1': T }, '4:74:1', T + d, 30)), [30 * M, M, 0, 0, 0], 'sondy jednou za 30 minut');
+  assert.deepStrictEqual([spyLeft({}, '4:74:1', T, 30), spyLeft({ a: 'x' }, 'a', T, 30), spyLeft({ a: T }, 'a', T, 0), spyLeft({ a: T }, 'a', T + 9 * M, 10)], [0, 0, 0, M]);
+  assert.deepStrictEqual([undefined, '15', 7, 0, 15].map(spyMin), [30, 30, 30, 0, 15]);
+  assert.deepStrictEqual(['spy', 'attack', 'none', undefined, 'harvest', {}].map(pirClick), ['spy', 'attack', 'none', 'spy', 'spy', 'spy']);
+  [undefined, null, 'x', { big: 'red;}', tiny: 5 }].forEach((v) => assert.deepStrictEqual(pirColors(v), { big: '#ffa64d', tiny: '#6fb3d2' }));
+  assert.deepStrictEqual(pirColors({ big: '#FF0000' }), { big: '#ff0000', tiny: '#6fb3d2' });
+  [undefined, '', 'solar_satellite', 'constructor', { a: 1 }].forEach((v) => assert.strictEqual(flyShip(v), 'recycler'));
+}
+
+// Nastavení: hledání a každá funkce má svůj vypínač
+{
+  const { setFind } = require('../cozmo-plus.user.js');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../cozmo-plus.user.js'), 'utf8');
+  const a = src.indexOf('const SET_SECTIONS = ['), SEC = new Function('return ' + src.slice(a + 'const SET_SECTIONS = '.length, src.indexOf('\n  ];', a) + 4))();
+  const keys = SEC.flatMap((s) => s.s.flatMap((p) => p[1].map((f) => f[0])));
+  assert.strictEqual(new Set(keys).size, keys.length, 'každá volba jen jednou');
+  const used = [...src.matchAll(/isOn\('([a-z_]+)'\)/g), ...src.matchAll(/\boff\.(tb_[a-z]+) === true/g)].map((m) => m[1]);
+  assert.ok(used.length > 30);
+  used.forEach((k) => assert.ok(keys.includes(k), 'v Nastavení chybí vypínač: ' + k));
+  assert.deepStrictEqual(setFind(SEC, 'PIRAT klik').flatMap((s) => s.f.map((f) => f[0])), ['pir']);
+  assert.ok(setFind(SEC, 'zvuk').some((s) => s.f.some((f) => f[0] === '@snd')));
+  assert.deepStrictEqual(setFind(SEC, 'xyzq'), []);
 }
 
 console.log('OK – všechny testy výpočtů prošly');

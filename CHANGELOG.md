@@ -1,5 +1,17 @@
 # Changelog – CozmoGame Plus
 
+## 1.35.0 – 2026-12-16
+- **Vlastní štítky v Galaxii:** klikni na ikonu štítku vpravo v řádku. Nahoře označíš jen tu planetu, pod tím všechny planety hráče. Jedna planeta i hráč můžou mít víc štítků, řádek se obarví podle prvního. Fungují i u pirátů. Řádky tabulky zůstanou stejně velké.
+- **Piráti barvou:** velcí piráti jsou oranžoví, drobní „(t)“ modří. U každého je ✈ doba letu z tvé nejbližší planety. Počítá se podle recyklátoru; jinou loď i obě barvy vybereš v Nastavení → Galaxie a piráti.
+- **Klik na planetu:** v Galaxii stačí kliknout na obrázek planety a pošleš sondy, stejně jako tlačítkem 👁. V Nastavení → Galaxie a piráti to změníš na útok (otevře Flotilu, odešleš ty) nebo vypneš.
+- **Sondy jen jednou:** na stejnou planetu pustí Galaxie sondy jednou za 30 minut. Dobu změníš v Nastavení (10, 15, 30, 60 minut nebo bez omezení). Druhý klik na planetu i na 👁 se zastaví a ikona zešedne. Když hra odeslání odmítne, můžeš kliknout hned znovu.
+- **🏷 Moje štítky:** nad tabulkou Galaxie přidáš, přejmenuješ, přebarvíš nebo smažeš štítek. U každého vidíš, kde všude je; klik na souřadnice tě tam přenese, ✕ štítek sundá.
+- **Štítky v bočním panelu:** nový blok 🏷 Moje štítky vedle hry (i na Přehledu) ukáže označené planety podle štítku. Klik tě přenese do Galaxie. Blok přesuneš nebo schováš přes ✎ Upravit.
+- **Přehlednější Nastavení:** vlevo je menu s osmi částmi, vpravo jen jedna z nich. Nahoře je hledání (třeba „pirát“ nebo „zvuk“, i bez háčků). Barvy a další volby jsou hned pod funkcí, ke které patří. Dole vidíš, jestli změna platí hned, nebo až po obnovení stránky.
+- **Archiv zpráv** teď taky reaguje na „Zapnout vše“ a „Vypnout vše“.
+- **Planeta změnila majitele:** štítek planety se novému majiteli neukáže.
+- **Staré štítky a poznámky zůstanou:** farma, pozor a sledovat se převedou samy na všechny planety hráče. Poznámku teď píšeš ve stejném menu a uloží se sama. Štítky jsou i v záloze.
+
 ## 1.34.0 – 2026-12-16
 - **Boční panely se přizpůsobí oknu:** na velkém okně jsou celé, na menším úzké a na malém zbudou ikony. Klik na ikonu otevře panel přes hru, ✕ nebo Esc ho zavře. Ikona ⚠ ukazuje odpočet do útoku.
 - **Oprava panelu:** dlouhý řádek panel roztáhl a vpravo uřízl časy a počty lodí. Teď se zkrátí jen souřadnice.

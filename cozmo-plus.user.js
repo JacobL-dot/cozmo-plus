@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.34.0
+// @version      1.35.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -868,23 +868,33 @@
   });
   // Nejbližší přílet nebo návrat MÉ flotily. Cizí lety na moje planety (útok, špionáž, transport) se nepočítají.
   // Sken falangy (1.32.0): moje = všechny starty řádku (u svazu všech členů) jsou moje planety.
-  const scanColor = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? String(v).toLowerCase() : '#2dd4bf'); // barva z Nastavení, jinak tyrkysová
+  const scanColor = (v, def = '#2dd4bf') => (/^#[0-9a-f]{6}$/i.test(v) ? String(v).toLowerCase() : def); // barva z Nastavení, jinak tyrkysová
   const scanMine = (origins, mine) => origins.length > 0 && origins.every((c) => !!c && mine.has(c));
 
   // ---------- Boční panely (1.31.0): čisté výpočty bloků ----------
   // Velikost panelu podle volného místa vedle hry (px): celý, úzký, jen ikony (klik panel otevře přes hru), nebo nic.
   const sideSize = (free) => (free >= 262 ? { m: 'full', w: Math.min(340, free - 32) } : free >= 150 ? { m: 'small', w: free - 16 }
     : free >= 34 ? { m: 'mini', w: Math.min(48, free - 4) } : { m: '', w: 0 });
-  const SIDE_BLOCKS = ['utok', 'radce', 'flotily', 'exp', 'fronty', 'pirati'];
+  const SIDE_BLOCKS = ['utok', 'radce', 'flotily', 'exp', 'fronty', 'pirati', 'stitky'];
   // Rozvržení { l: [...], r: [...] }: jen známé bloky, každý nejvýš jednou. Blok, který chybí v obou, je schovaný.
   const sideCfg = (o) => {
     const c = o && typeof o === 'object' ? o : {};
-    if (!Array.isArray(c.l) && !Array.isArray(c.r)) return { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati'], v: 2 };
+    if (!Array.isArray(c.l) && !Array.isArray(c.r)) return { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati', 'stitky'], v: 3 };
     const seen = new Set();
     const pick = (a) => (Array.isArray(a) ? a : []).filter((k) => SIDE_BLOCKS.includes(k) && !seen.has(k) && seen.add(k));
-    const out = { l: pick(c.l), r: pick(c.r), v: 2 };
-    if (c.v !== 2 && !seen.has('utok')) out.l.unshift('utok'); // rozvržení z 1.31 blok neznalo: ukázat, ne brát jako schovaný
+    const out = { l: pick(c.l), r: pick(c.r), v: 3 };
+    // starší rozvržení nový blok neznalo: ukázat, ne brát jako schovaný
+    if (!(c.v >= 2) && !seen.has('utok')) out.l.unshift('utok');
+    if (!(c.v >= 3) && seen.size && !seen.has('stitky')) out.r.push('stitky'); // všechno schované zůstane schované
     return out;
+  };
+  // Blok Moje štítky: skupiny podle štítku, v nich planety podle souřadnic a pak hráči. Prázdné štítky vynechá.
+  const sideTags = (store) => {
+    const num = (k) => k.split(':').reduce((a, x) => a * 1000 + Number(x), 0);
+    return store.tags.map((t) => ({ t, rows: [
+      ...Object.entries(store.planet).filter(([, e]) => e.t.includes(t.id)).sort(([a], [b]) => num(a) - num(b)).map(([c, e]) => ({ c, n: e.n, who: e.o.startsWith('x ') ? e.o.slice(2) : '' })),
+      ...Object.entries(store.player).filter(([, e]) => e.t.includes(t.id)).map(([id, e]) => ({ c: '', n: e.n || '#' + id, who: '' })),
+    ] })).filter((g) => g.rows.length);
   };
   // Moje letící flotily podle mise a směru: u každé flotily nejbližší událost (dopad tam, nebo návrat). mine = souřadnice mých planet.
   // Pořadí je pevné: útoky, sběry, expedice, ostatní; vždy nejdřív tam, pak zpět.
@@ -1728,7 +1738,80 @@
     && (!f.q || (r.opp + ' [' + r.coords + '] ' + r.title).toLowerCase().includes(String(f.q).trim().toLowerCase()));
   const archTotals = (list) => list.reduce((t, r) => ({ n: t.n + 1, loot: t.loot + (r.side === 'a' ? r.loot[0] + r.loot[1] + r.loot[2] : 0), theirLoss: t.theirLoss + r.theirLoss, myLoss: t.myLoss + r.myLoss }), { n: 0, loot: 0, theirLoss: 0, myLoss: 0 });
 
-  const calc = { sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  // Štítky v Galaxii (1.35.0). Uložená data i záloha jsou cizí vstup: projde jen známý tvar.
+  // tags = [{ id, n: název, c: barva }], planet = { 'g:s:p': { t: [id], o: majitel, n: název } }, player = { id hráče: { t: [id], n: jméno } }
+  const TAG_DEF = [{ id: 'farma', n: 'farma', c: '#7ee787' }, { id: 'pozor', n: 'pozor', c: '#ff7b72' }, { id: 'sledovat', n: 'sledovat', c: '#c297ff' }];
+  const TAG_COLORS = ['#79c0ff', '#f0a35e', '#39d0d8', '#ff9bd2', '#e3b341', '#7ee787', '#ff7b72', '#c297ff'];
+  const tagClean = (o) => {
+    const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const s = obj(o), seen = new Set();
+    const tags = (Array.isArray(s.tags) ? s.tags : TAG_DEF).map(obj)
+      .filter((t) => typeof t.id === 'string' && /^[a-z0-9]{1,20}$/.test(t.id) && str(t.n, 20) && !seen.has(t.id) && seen.add(t.id))
+      .map((t) => ({ id: t.id, n: str(t.n, 20), c: /^#[0-9a-f]{6}$/i.test(t.c) ? String(t.c).toLowerCase() : TAG_COLORS[0] }));
+    const pick = (src, re, row) => {
+      const out = {};
+      for (const [k, v] of Object.entries(obj(src))) {
+        const t = re.test(k) && Array.isArray(obj(v).t) ? [...new Set(v.t.filter((id) => seen.has(id)))] : [];
+        if (t.length) out[k] = { t, ...row(v) };
+      }
+      return out;
+    };
+    return { tags, planet: pick(s.planet, /^\d+:\d+:\d+$/, (v) => ({ o: str(v.o, 60), n: str(v.n, 40) })), player: pick(s.player, /^\d+$/, (v) => ({ n: str(v.n, 40) })) };
+  };
+  // Štítky z doby do 1.34 (jeden na hráče, uložený v poznámce) přejdou sem. Poznámka si nechá jen text.
+  const tagImport = (store, notes) => {
+    const s = tagClean(store), left = {};
+    let moved = 0;
+    for (const [id, n] of Object.entries(notes || {})) {
+      const def = n && typeof n === 'object' && /^\d+$/.test(id) && TAG_DEF.find((t) => t.id === n.tag);
+      if (!def) { left[id] = n; continue; }
+      moved++;
+      if (!s.tags.some((t) => t.id === def.id)) s.tags.push({ ...def });
+      const p = s.player[id] = s.player[id] || { t: [], n: typeof n.n === 'string' ? n.n.slice(0, 40) : '' };
+      if (!p.t.includes(def.id)) p.t.push(def.id);
+      if (n.text) { left[id] = { ...n }; delete left[id].tag; }
+    }
+    return { store: s, notes: left, moved };
+  };
+  // Štítek planety platí jen pro toho, komu patřila: po zmizení piráta nebo osídlení jiným hráčem se neukáže.
+  const tagPlanet = (store, coord, owner) => { const p = store.planet[coord]; return p && p.o === owner ? p.t : []; };
+  const tagToggle = (store, kind, key, id, meta) => {
+    const cur = kind === 'planet' ? tagPlanet(store, key, meta.o) : (store.player[key] || { t: [] }).t;
+    const t = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    if (t.length) store[kind][key] = { t, ...meta }; else delete store[kind][key];
+    return store;
+  };
+  // čitelný text na plné barvě štítku (barvu volí hráč)
+  const tagInk = (c) => { const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); return v[0] * 0.299 + v[1] * 0.587 + v[2] * 0.114 > 120 ? '#0d1117' : '#ffffff'; };
+
+  // Doba letu na piráta v Galaxii: loď z Nastavení, výchozí recyklátor.
+  const FLY_SHIPS = ['recycler', 'small_cargo', 'large_cargo', 'light_fighter', 'heavy_fighter', 'cruiser', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'reaper', 'pathfinder', 'death_star', 'espionage_probe'];
+  const PIR_COLORS = { big: '#ffa64d', tiny: '#6fb3d2' }; // výchozí barvy velkých a drobných pirátů
+  const pirColors = (v) => ({ big: scanColor(v && v.big, PIR_COLORS.big), tiny: scanColor(v && v.tiny, PIR_COLORS.tiny) });
+  const pirClick = (v) => (['spy', 'attack', 'none'].includes(v) ? v : 'spy'); // co udělá klik na planetu v Galaxii
+  // Sondy na stejnou planetu jen jednou za X minut (Nastavení, 0 = vypnuto): kolik ms zbývá (0 = volno)
+  const SPY_MINS = [0, 10, 15, 30, 60];
+  const spyMin = (v) => (SPY_MINS.includes(v) ? v : 30);
+  const spyLeft = (sent, coord, now, min) => { const lock = min * 60e3, left = Number(sent[coord]) + lock - now; return left > 0 && left <= lock ? left : 0; };
+  const flyShip = (v) => (FLY_SHIPS.includes(v) ? v : 'recycler');
+  // nejbližší z mých planet { c: 'g:s:p', n } a doba letu odtud (s, rychlost 100 %); null = neznám cíl, planety nebo rychlost
+  const nearFly = (to, mine, speed, k, gal) => {
+    const xyz = (c) => { const m = /^(\d+):(\d+):(\d+)$/.exec(String(c)); return m && m.slice(1).map(Number); };
+    const t = xyz(to);
+    if (!t || !(speed > 0)) return null;
+    const best = mine.filter((p) => xyz(p.c)).map((p) => ({ ...p, d: cgDist(xyz(p.c), t, gal) })).sort((a, b) => a.d - b.d)[0];
+    return best ? { c: best.c, n: best.n, sec: flightSec(best.d, speed, k) } : null;
+  };
+
+  // Hledání v Nastavení: bez diakritiky, v názvu, popisu a slovech navíc. Vrátí jen části, kde něco je.
+  const setFind = (sections, q) => {
+    const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
+  };
+
+  const calc = { setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -1845,45 +1928,51 @@
     .cgp-tm .m,.cgp-tm .q{color:var(--c-dark-400,#484f58)}
     .cgp-tm-r{margin-left:6px;color:var(--c-warning,#e3b341);font-variant-numeric:tabular-nums;text-transform:none;letter-spacing:0}
     .cgp-tm-r.ok{color:var(--c-success-light,#7ee787)}
-    .cgp-set>div{max-height:calc(100vh - 32px);overflow:auto;width:640px;border-radius:4px!important;padding:14px 16px!important}
-    .cgp-set-h{display:flex;align-items:center;gap:10px}
-    .cgp-set-h h2{margin:0!important;font:600 16px ui-monospace,monospace!important;letter-spacing:.3em!important;text-transform:uppercase}
-    .cgp-set-ver{font:11px ui-monospace,monospace;color:var(--c-success-light,#7ee787);border:1px solid rgba(63,185,80,.5);padding:1px 6px}
-    .cgp-set-x{margin-left:auto;background:transparent;border:1px solid var(--c-dark-500,#30363d);color:var(--c-dark-300,#8b949e);padding:2px 9px;cursor:pointer}
-    .cgp-set-div{height:1px;background:linear-gradient(90deg,var(--c-primary,#58a6ff),transparent);margin:8px 0 12px}
-    .cgp-set-pre,.cgp-set-data{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-    .cgp-set-cs{cursor:pointer;background:transparent}
-    .cgp-set-hud{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px}
-    .cgp-set-cell{display:block!important;text-align:left;cursor:pointer;width:100%;font:inherit;color:inherit;border-top:0;border-right:0;border-bottom:0}
-    .cgp-set-cell[aria-expanded="true"]{outline:1px solid var(--cell-accent)}
-    .cgp-set-cell small{display:block;font-size:11px;color:var(--c-dark-300,#8b949e);letter-spacing:0;text-transform:none;margin-top:2px}
-    .cgp-set-exp{margin:6px 0 0;padding-left:8px;border-left:1px dashed var(--c-dark-500,#30363d)}
-    .cgp-set-exp:empty{display:none}
-    .cgp-set-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:8px 10px;background:var(--c-dark-900,#0d1117);border-left:3px solid var(--acc);margin-bottom:4px}
-    .cgp-set-row b{font-size:13.5px}
-    .cgp-set-row span{font-size:11.5px;color:var(--c-dark-300,#8b949e);grid-column:1}
-    .cgp-set-tg{grid-row:1 / span 2;grid-column:2;width:46px;height:24px;border-radius:12px;border:1px solid var(--c-dark-500,#30363d);background:var(--c-dark-700,#1c2128);position:relative;cursor:pointer;padding:0}
-    .cgp-set-tg::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--c-dark-400,#484f58);transition:left .15s}
-    .cgp-set-tg[aria-checked="true"]{background:rgba(63,185,80,.25);border-color:rgba(63,185,80,.7)}
-    .cgp-set-tg[aria-checked="true"]::after{left:25px;background:var(--c-success-light,#7ee787)}
-    .cgp-set-sec{font:10.5px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em;color:var(--c-dark-300,#8b949e);margin:14px 0 6px}
-    .cgp-set-watch{margin-bottom:8px}
-    .cgp-set-wctl{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
-    .cgp-set-row .cgp-set-wctl span{grid-column:auto;font-size:12px}
-    .cgp-set-watch input[type=number],.cgp-set-watch input[type=password],.cgp-set-watch select{height:26px;background:var(--c-dark-800,#161b22);color:var(--c-dark-100,#e6edf3);border:1px solid var(--c-dark-500,#30363d);border-radius:0;padding:2px 6px;font:12.5px ui-monospace,monospace}
-    .cgp-set-watch input:focus-visible,.cgp-set-watch select:focus-visible{outline:2px solid var(--acc,#58a6ff);outline-offset:1px}
-    .cgp-set-watch input[type=number]{width:56px;text-align:center}
-    .cgp-set-watch input[type=password]{flex:1;min-width:200px}
-    .cgp-set-watch input[type=range]{width:130px;accent-color:#f85149;cursor:pointer}
-    .cgp-set-wvol{min-width:40px;font:12px ui-monospace,monospace;font-variant-numeric:tabular-nums}
-    .cgp-set-warn{border:1px solid rgba(210,153,34,.5);background:rgba(210,153,34,.08);color:#e3b341;padding:6px 10px;font-size:12px;margin-top:2px}
+    .cgp-set>div{width:880px;height:min(640px,calc(100vh - 24px));padding:0!important;border-radius:10px!important;display:flex;flex-direction:column;overflow:hidden;background:var(--c-dark-900,#0d1117);color:var(--c-dark-100,#e6edf3);font-size:14px;line-height:1.4}
+    .cgp-set input,.cgp-set select,.cgp-set-bt{background:var(--c-dark-800,#161b22);color:inherit;border:1px solid var(--c-dark-500,#30363d);border-radius:6px;padding:4px 9px;font:inherit;font-size:13px;min-height:30px}
+    .cgp-set-bt{cursor:pointer;white-space:nowrap}.cgp-set-bt:hover{border-color:var(--c-primary,#58a6ff)}
+    .cgp-set :focus-visible{outline:2px solid var(--c-primary,#58a6ff);outline-offset:1px}
+    .cgp-set [hidden]{display:none!important}
+    .cgp-set-h{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--c-dark-600,#21262d)}
+    .cgp-set-h h2{margin:0 6px 0 0!important;font-size:17px!important;font-weight:600;letter-spacing:0!important;text-transform:none!important;white-space:nowrap}
+    .cgp-set-h input{flex:1;min-width:0;padding:6px 10px}
+    .cgp-set-mid{flex:1;display:flex;min-height:0}
+    .cgp-set-nav{width:212px;flex:none;border-right:1px solid var(--c-dark-600,#21262d);padding:8px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+    .cgp-set-nav button{display:flex;gap:9px;align-items:center;flex:none;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:9px 10px;font:inherit;color:inherit;cursor:pointer}
+    .cgp-set-nav button:hover{background:var(--c-dark-800,#161b22)}
+    .cgp-set-nav button[aria-current="true"]{background:rgba(88,166,255,.18)}
+    .cgp-set-nav i{font-style:normal;width:20px;text-align:center}
+    .cgp-set-nav span{flex:1}
+    .cgp-set-nav small{color:var(--c-dark-300,#8b949e);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .cgp-set-main{flex:1;min-width:0;overflow:auto;padding:14px 20px 24px}
+    .cgp-set-main h3{font-size:18px;font-weight:600;margin:0 0 4px}
+    .cgp-set-main h4{font-size:13px;font-weight:600;color:var(--c-dark-300,#8b949e);margin:18px 0 2px}
+    .cgp-set-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:11px 0;border-bottom:1px solid var(--c-dark-600,#21262d)}
+    .cgp-set-row b{font-weight:600;grid-column:1}
+    .cgp-set-row p,.cgp-set-none{margin:0;color:var(--c-dark-300,#8b949e);font-size:13px;grid-column:1}
+    .cgp-set-tg{grid-column:2;grid-row:1 / span 2;align-self:center;width:42px;height:24px;border-radius:12px;border:0;background:var(--c-dark-500,#30363d);position:relative;cursor:pointer;padding:0}
+    .cgp-set-tg::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#c9d1d9;transition:left .12s}
+    .cgp-set-tg[aria-checked="true"]{background:#2ea043}
+    .cgp-set-tg[aria-checked="true"]::after{left:21px;background:#fff}
+    .cgp-set-ctl{grid-column:1 / -1;margin-top:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;background:var(--c-dark-800,#161b22);border-radius:8px;padding:8px 12px}
+    .cgp-set-ln{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 12px;min-height:30px}
+    .cgp-set-ln .c{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;min-width:0;max-width:100%}
+    .cgp-set-ln input,.cgp-set-ln select,.cgp-set-ln .cgp-set-bt{background:var(--c-dark-900,#0d1117);max-width:100%}
+    .cgp-set-ln input[type=color]{width:46px;padding:2px;cursor:pointer}
+    .cgp-set-ln input[type=number]{width:64px;text-align:center}
+    .cgp-set-ln input[type=password]{width:280px}
+    .cgp-set-ln input[type=range]{width:130px;padding:0;accent-color:#f85149;cursor:pointer}
+    .cgp-set-ln input[type=checkbox]{width:18px;min-height:18px;accent-color:#2ea043}
+    .cgp-set-ln a{color:var(--c-primary,#58a6ff);font-size:13px}
+    .cgp-set-pct{min-width:42px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+    .cgp-set-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:49px;padding:8px 16px;border-top:1px solid var(--c-dark-600,#21262d);color:var(--c-dark-300,#8b949e);font-size:13px}
+    @media(max-width:640px){.cgp-set-nav{width:54px}.cgp-set-nav span,.cgp-set-nav small{display:none}.cgp-set-nav button{justify-content:center;padding:9px 0}.cgp-set-main{padding:12px}.cgp-set-h{padding:10px;gap:6px}}
     .cgp-watch-toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;background:#2a1215;border:1px solid #f85149;color:#f0f6fc;padding:10px 40px 10px 14px;max-width:min(560px,92vw);box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:13px;display:grid;gap:3px}
     .cgp-watch-toast b{color:#ff7b72}
     .cgp-watch-mut{color:#e3b341;font-size:12px}
     .cgp-mine [style^="color:#f85149"]{color:var(--cgp-mine)!important}
     .cgp-mine>[style^="background-color:#f85149"]{background-color:var(--cgp-mine)!important}
     .cgp-mine>.phalanx-acs-header[style*="#f85149"]{background-color:color-mix(in srgb,var(--cgp-mine) 8%,transparent)!important}
-    .cgp-set-col{width:44px;height:26px;padding:2px;border:1px solid #30363d;border-radius:6px;background:#0d1117;cursor:pointer}
     .cgp-side{position:fixed;z-index:40;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start;max-height:calc(100vh - 160px);overflow:auto;scrollbar-width:thin;scrollbar-color:#30363d transparent;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:#e6edf3}
     .cgp-side[hidden]{display:none}
     .cgp-side.small{gap:8px;font-size:11px}
@@ -1920,6 +2009,8 @@
     .cgp-sr .t{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
     .cgp-sp{display:inline-block;padding:0 7px;border-radius:999px;font-size:11px;background:rgba(63,185,80,.15);color:#7ee787}
     .cgp-sm{color:#8b949e;font-size:12px}
+    .cgp-stag{display:flex;justify-content:space-between;align-items:center;margin-top:8px;color:#8b949e;font-size:12px}
+    .cgp-stag+.cgp-sr{border-top:0}
     .cgp-sg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:4px}
     .cgp-sg>div{background:rgba(255,255,255,.035);border-radius:12px;padding:7px 9px;min-width:0}
     .cgp-sg b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
@@ -2024,13 +2115,9 @@
     .cgp-radce.b .cgp-rd-f{font-size:13.5px;margin-top:14px}
     .cgp-radce.b .cgp-rd-todo{font-size:14px}
     @media (max-width:820px){.cgp-rd-xs,.cgp-rd-xl{grid-template-columns:110px minmax(0,1fr)}.cgp-rd-tk span:nth-child(6){display:none}}
-    .cgp-set-ratio{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;margin-bottom:8px}
-    .cgp-set-ratio input{width:56px;background:var(--c-dark-900,#0d1117);color:var(--c-dark-100,#e6edf3);border:1px solid var(--c-dark-500,#30363d);border-radius:0;padding:3px 5px;font:13px ui-monospace,monospace;text-align:center}
-    .cgp-set-note{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;padding:8px 10px;border:1px solid rgba(227,179,65,.5);background:rgba(227,179,65,.07);font-size:12.5px}
-    .cgp-set-note[hidden]{display:none}
     .cgp-set-act button,.cgp-btn{border:1px solid var(--c-dark-500,#30363d);background:var(--c-dark-700,#1c2128);color:var(--c-dark-100,#e6edf3);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12.5px}
     .cgp-set-act button.pri,.cgp-btn.pri{border-color:var(--c-primary,#58a6ff);color:var(--c-primary,#58a6ff)}
-    .cgp-notes-btn{margin:0 0 8px}
+    .cgp-notes-btn{margin:0 6px 8px 0}
     .cgp-notes>div{width:520px;max-height:calc(100vh - 32px);overflow:auto}
     .cgp-notes-bar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
     .cgp-notes-q{flex:1;min-width:140px;background:var(--c-dark-900,#0d1117);color:var(--c-dark-100,#e6edf3);border:1px solid var(--c-dark-500,#30363d);border-radius:4px;padding:4px 6px;font:inherit;font-size:13px}
@@ -2072,10 +2159,39 @@
     .cgp-sum{color:var(--c-warning,#e3b341)}
     .cgp-facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
     .cgp-fact{background:var(--c-dark-700,#1c2128);border:1px solid var(--c-dark-500,#30363d);border-radius:4px;padding:2px 8px;font-size:12.5px;white-space:nowrap}
-    .cgp-note{margin-left:4px;border:0;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;opacity:.55}
-    .cgp-note:hover,.cgp-note.has{opacity:1}
+    .cgp-tag{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;border:1px solid color-mix(in srgb,var(--c) 55%,transparent);background:color-mix(in srgb,var(--c) 16%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff);border-radius:4px;padding:0 6px;font-size:11px;line-height:16px}
+    /* štítky jen ve volném místě vlevo od tlačítek akcí: řádek ani sloupce hry se nesmí zvětšit, pilulky se raději zkrátí */
+    .cgp-tags{flex:1 1 0;min-width:0;display:flex;justify-content:flex-end;align-items:center;gap:3px;overflow:hidden;height:20px}
+    .cgp-tags .cgp-tag{flex:0 1 auto;min-width:12px}
+    .cgp-tags .cgp-tag.all{background:transparent}
+    .cgp-pir-big{background-color:color-mix(in srgb,var(--cgp-pb) 9%,transparent)}
+    .cgp-pir-big .cgp-skull{background:var(--cgp-pb);color:var(--cgp-pbi)!important;border-radius:4px;padding:2px}
+    .cgp-pir-big .cgp-skull+span{color:color-mix(in srgb,var(--cgp-pb) 80%,#fff)!important;font-weight:600}
+    .cgp-pir-tiny .cgp-skull,.cgp-pir-tiny .cgp-skull+span{color:var(--cgp-pt)!important}
+    .cgp-ptime{flex:none;font-size:12px;line-height:20px;white-space:nowrap;color:var(--c-dark-200,#c9d1d9);font-variant-numeric:tabular-nums}
+    @media(max-width:767px){.cgp-ptime{display:none}}
+    .cgp-pclick{position:relative}
+    .cgp-pclick::after{content:'';position:absolute;left:var(--cgp-dx);top:50%;width:26px;height:26px;margin-top:-13px;border-radius:50%}
+    .cgp-spied{opacity:.35;cursor:not-allowed!important}
+    .cgp-pclick:hover::after{box-shadow:0 0 0 2px currentColor}
+    .cgp-trow{box-shadow:inset 3px 0 0 var(--c);background-image:linear-gradient(90deg,color-mix(in srgb,var(--c) 13%,transparent),transparent 60%)}
+    .cgp-tadd{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;border-radius:4px;color:var(--c-dark-300,#8b949e);cursor:pointer;position:relative}
+    .cgp-tadd:hover,.cgp-tadd[aria-expanded=true]{border-color:var(--c-primary,#58a6ff);color:var(--c-primary,#58a6ff)}
+    .cgp-pop.cgp-tpop{width:min(320px,calc(100vw - 16px))}
+    .cgp-tpop h4{margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--c-dark-100,#e6edf3);overflow-wrap:anywhere}
+    .cgp-tpop .set{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+    .cgp-tpop button.cgp-tag{min-height:28px;padding:0 10px;font-size:12.5px;max-width:200px;background:transparent;border-color:color-mix(in srgb,var(--c) 55%,transparent);color:color-mix(in srgb,var(--c) 70%,#fff)}
+    .cgp-tpop button.cgp-tag:hover{border-color:var(--c);background:color-mix(in srgb,var(--c) 22%,transparent)}
+    .cgp-tpop button.cgp-tag[aria-pressed=true]{background:var(--c);color:var(--ink);font-weight:600}
+    .cgp-tpop textarea{height:48px;margin:0 0 10px}
+    .cgp-tl{border-bottom:1px solid var(--c-dark-600,#21262d);padding:8px 0;font-size:13px}
+    .cgp-tl-h{display:flex;gap:8px;align-items:center}
+    .cgp-tl-h input[type=color]{flex:none;width:30px;height:30px;padding:2px;background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-500,#30363d);border-radius:4px;cursor:pointer}
+    .cgp-tl-w{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0 0 38px;max-height:140px;overflow:auto}
+    .cgp-tl-w a{color:var(--c-primary,#58a6ff);text-decoration:underline;text-underline-offset:2px}
+    .cgp-tl-w button{background:transparent;border:0;color:var(--c-dark-300,#8b949e);cursor:pointer;padding:0 5px;min-height:24px}
+    .cgp-tl-w button:hover{color:var(--c-danger,#f85149)}
     .cgp-pill{display:inline-block;font-size:10.5px;border:1px solid;border-radius:999px;padding:0 6px;margin-left:2px;vertical-align:middle}
-    .cgp-farma{color:var(--c-success-light,#7ee787)}.cgp-pozor{color:var(--c-danger,#f85149)}.cgp-sledovat{color:var(--c-dark-matter,#a855f7)}
     .cgp-pop{position:absolute;z-index:9999;width:260px;background:var(--c-dark-800,#161b22);border:1px solid var(--c-primary,#58a6ff);border-radius:8px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:13px}
     .cgp-pop textarea,.cgp-pop select{width:100%;background:var(--c-dark-900,#0d1117);color:var(--c-dark-100,#e6edf3);border:1px solid var(--c-dark-500,#30363d);border-radius:4px;padding:4px 6px;font:inherit}
     .cgp-pop textarea{height:70px;resize:vertical;margin:6px 0}
@@ -2332,43 +2448,6 @@
   // ---------- Nastavení (zapnout / vypnout, kurz N6) ----------
 
   const SET_KEY = 'cgplus:settings';
-  const FEATURES = [
-    ['empire', 'Impérium: kdy budou plné sklady'],
-    ['mines', 'Impérium: nejlepší důl ze všech planet'],
-    ['detail', 'Detail staveb, výzkumu, lodí a obrany'],
-    ['copy', 'Kopírovat cenu klikem na mřížku'],
-    ['plan', 'Plán staveb (📋 u planet)'],
-    ['notes', 'Poznámky k hráčům v Galaxii'],
-    ['wasd', 'WASD v Galaxii'],
-    ['scan', 'Sken falangy: moje útoky jinou barvou'],
-    ['keys', 'Klávesové zkratky stránek'],
-    ['spy', 'Tabulka špionáže'],
-    ['stats', 'Statistiky: kalendář expedic, nájezdů, sběru a těžby asteroidů'],
-    ['waves', 'Vlny kořisti a odlet pirátů (Zprávy), lety na cíl (Flotila)'],
-    ['guard', 'Varování: útok s letem nad 6 h'],
-    ['fsq', 'FS: Max bez fronty (suroviny pro čekající stavby a výzkum zůstanou)'],
-    ['atkp', 'Okno Útoky a recyklátory'],
-    ['atkbar', 'Lišta sledovaných útoků nad Pohyby flotil'],
-    ['layout', 'Vlastní rozvržení Flotily'],
-    ['sim', 'Simulátor: 🧮 nejlepší flotila podle ztrát a paliva, nebo kolik lodí jednoho typu stačí'],
-    ['wt_axis', 'Odpočet vlny: časová osa dopadů'],
-    ['wt_table', 'Odpočet vlny: tabulka vln'],
-    ['wt_ctl', 'Odpočet vlny: volby odstupu'],
-    ['wt_btn', 'Odpočet vlny: odpočet v tlačítku Odeslat'],
-    ['wt_beep', 'Odpočet vlny: pípání'],
-    ['planets', 'Suroviny v seznamu planet'],
-    ['timers', 'Odpočty v seznamu planet'],
-    ['compact', 'Kompaktní seznam planet (vejde se víc planet)'],
-    ['bar', 'Lišta nad seznamem planet (aktualizace, nastavení)'],
-    ['cargo', 'Náklad vracejících se flotil'],
-    ['clock', 'Čas serveru česky'],
-    ['side', 'Boční panely vedle hry'],
-    ['tb_atk', 'Horní lišta: odpočet útoku'],
-    ['tb_fleet', 'Horní lišta: nejbližší přílet flotily'],
-    ['tb_snd', 'Horní lišta: zvuk'],
-    ['tb_dc', 'Horní lišta: Discord'],
-    ['tb_upd', 'Horní lišta: nová verze'],
-  ];
   const loadSettings = () => {
     try {
       const o = JSON.parse(localStorage.getItem(SET_KEY) || '{}');
@@ -2384,7 +2463,7 @@
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|side$)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -2420,53 +2499,73 @@
   }
 
   // Nastavení – varianta B (21. 11. 2026): buňky podle místa ve hře, předvolby, změna se uloží hned.
-  const SET_GROUPS = [
-    { n: 'Planety', c: '#58a6ff', w: 'seznam planet vpravo', f: [
+  // Nastavení: části v menu vlevo, v nich skupiny [nadpis, [[klíč, název, popis, slova pro hledání]]].
+  // Klíč s @ je karta s vlastním obsahem (bez vypínače funkce).
+  const SET_SECTIONS = [
+    { i: '🌌', n: 'Galaxie a piráti', s: [['', [
+      ['pir', 'Piráti', 'Velcí a drobní (t) piráti mají každý svou barvu. U tlačítek je doba letu z tvé nejbližší planety.', 'klik na planetu špionáž útok sondy znovu loď recyklátor'],
+      ['notes', 'Štítky a poznámky', 'Vlastní štítky s barvou: na jednu planetu, nebo na všechny planety hráče. K hráči i poznámka.'],
+      ['scan', 'Sken falangy', 'Galaxie i Piráti: útoky z tvých planet mají barvu, kterou vybereš. Cizí zůstanou červené.'],
+      ['wasd', 'WASD', 'A/D systém, W/S galaxie.', 'klávesy']]]] },
+    { i: '🚀', n: 'Flotila', s: [
+      ['Posílání', [
+        ['waves', 'Letící útoky a vlny', 'Buňka Letící útoky, + MT / VT / PF, ♻, co letí na cíl, vlny ve zprávách.'],
+        ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
+        ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
+        ['sim', 'Simulátor', '🧮 Spočítat a výběr lodi dole pod loďmi útočníka: nejlepší flotila podle ztrát a paliva. Simuluješ ty.'],
+        ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.']]],
+      ['Sledování flotil', [
+        ['atkp', 'Útoky a recyklátory', 'Okno na každé stránce: kdy dopadne útok a kdy poslat recyklátory, s upozorněním předem. Pozice ⇄ pod levým menu, vedle menu, vpravo, nahoře, dole. Posíláš ty.'],
+        ['atkbar', 'Lišta útoků', 'Nad Pohyby flotil: sledované útoky (📌 v řádku útoku) na ose času – kdy poslat ♻ a kdy dopad. ♻ otevře Flotilu, odešleš ty.'],
+        ['cargo', 'Náklad domů', 'Kolik surovin se vrací v liště flotil.']]],
+      ['Odpočet vlny', [
+        ['wt_axis', 'Osa', 'Časová osa dopadů na cíl nad tlačítkem Odeslat.', 'odpočet'],
+        ['wt_table', 'Tabulka', 'Pořadí vln na cíl a kam se zařadí tvoje.', 'odpočet'],
+        ['wt_ctl', 'Volby odstupu', '−3 … +3, Přesně, ručně (sekundy nebo čas dopadu).', 'odpočet'],
+        ['wt_btn', 'Odpočet v tlačítku', 'Odeslat flotilu: šedá → oranžová → zelená „teď“. Klikáš ty.'],
+        ['wt_beep', 'Pípání', 'Pípne 3-2-1 a „teď“.', 'odpočet zvuk']]]] },
+    { i: '🔔', n: 'Upozornění', s: [['', [
+      ['@snd', 'Zvuk při útoku', 'Zazní jednou pro každý nový příchozí útok, když se stránka načte. Doplněk stránku sám neobnovuje.', 'tón hlasitost siréna hlídka útoků'],
+      ['@dc', 'Discord', 'Zpráva o útoku do tvého kanálu. Adresa zůstane jen v tomto prohlížeči.', 'webhook hlídka útoků'],
+      ['@ret', 'Návrat flotil', 'Okno, tón Gong a oznámení prohlížeče, když se expedice vrátí domů. Jen s otevřenou kartou hry.', 'oznámení expedice']]]] },
+    { i: '🪐', n: 'Seznam planet', s: [['', [
       ['planets', 'Suroviny u planet', 'Kov · krystal · deuterium pod každou planetou, plný sklad červeně.'],
       ['timers', 'Odpočty u planet', '🏗 stavba a 🚀 loděnice u planet, 🔬 výzkum v záhlaví.'],
       ['compact', 'Kompaktní seznam', 'Menší ikonky, vejde se 13 a víc planet.'],
-      ['bar', 'Lišta ⚙ ⟳ 🏗 ?', 'Nastavení, Impérium a staré časy nad planetami.']] },
-    { n: 'Impérium', c: '#e3b341', w: 'stránka Impérium', f: [
-      ['empire', 'Plné sklady za', 'Řádky „Kov / Krystal / Deuterium plný za“.'],
-      ['mines', 'Nejlepší důl', 'Tabulka dolů ze všech planet podle návratnosti.']] },
-    { n: 'Stavby', c: '#22c55e', w: 'Budovy, Výzkum, Loděnice, Obrana', f: [
-      ['detail', 'Detail ceny', 'Cena, součet více úrovní, co chybí, doba, návratnost dolu.'],
-      ['copy', 'Kopírovat cenu', 'Klik na mřížku ceny ji zkopíruje.'],
-      ['plan', 'Plán staveb', '➕ Do plánu (i na více planet) a 📋 Plán planety se svozem surovin.']] },
-    { n: 'Flotila', c: '#f85149', w: 'stránka Flotila a lišta flotil', f: [
-      ['waves', 'Letící útoky a vlny', 'Buňka Letící útoky, + MT / VT / PF, ♻, co letí na cíl, vlny ve zprávách.'],
-      ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
-      ['atkp', 'Útoky a recyklátory', 'Okno na každé stránce: kdy dopadne útok a kdy poslat recyklátory, s upozorněním předem. Pozice ⇄ pod levým menu, vedle menu, vpravo, nahoře, dole. Posíláš ty.'],
-      ['atkbar', 'Lišta útoků', 'Nad Pohyby flotil: sledované útoky (📌 v řádku útoku) na ose času – kdy poslat ♻ a kdy dopad. ♻ otevře Flotilu, odešleš ty.'],
-      ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.'],
-      ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
-      ['sim', 'Simulátor', '🧮 Spočítat a výběr lodi dole pod loďmi útočníka: nejlepší flotila podle ztrát a paliva. Simuluješ ty.'],
-      ['wt_axis', 'Odpočet: osa', 'Časová osa dopadů na cíl nad tlačítkem Odeslat.'],
-      ['wt_table', 'Odpočet: tabulka', 'Pořadí vln na cíl a kam se zařadí tvoje.'],
-      ['wt_ctl', 'Odpočet: volby', '−3 … +3, Přesně, ručně (sekundy nebo čas dopadu).'],
-      ['wt_btn', 'Odpočet v tlačítku', 'Odeslat flotilu: šedá → oranžová → zelená „teď“. Klikáš ty.'],
-      ['wt_beep', 'Odpočet: pípání', 'Pípne 3-2-1 a „teď“.'],
-      ['cargo', 'Náklad domů', 'Kolik surovin se vrací v liště flotil.']] },
-    { n: 'Zprávy', c: '#a371f7', w: 'Oznámení → Špionáž a Boj', f: [
+      ['bar', 'Lišta ⚙ ⟳ 🏗 ?', 'Nastavení, Impérium a staré časy nad planetami.']]]] },
+    { i: '🏗', n: 'Stavby a Impérium', s: [
+      ['Budovy, Výzkum, Loděnice, Obrana', [
+        ['detail', 'Detail ceny', 'Cena, součet více úrovní, co chybí, doba, návratnost dolu.'],
+        ['copy', 'Kopírovat cenu', 'Klik na mřížku ceny ji zkopíruje.'],
+        ['plan', 'Plán staveb', '➕ Do plánu (i na více planet) a 📋 Plán planety se svozem surovin.']]],
+      ['Impérium', [
+        ['empire', 'Plné sklady za', 'Řádky „Kov / Krystal / Deuterium plný za“.'],
+        ['mines', 'Nejlepší důl', 'Tabulka dolů ze všech planet podle návratnosti.']]],
+      ['Rádce', [['@rad', 'Rádce růstu', 'Radí, co stavět a zkoumat. Jen čte stránky, nic za tebe neklikne.', 'vzhled navigátor fronty']]]] },
+    { i: '✉', n: 'Zprávy', s: [['', [
       ['spy', 'Tabulka špionáže', 'Kořist, trosky, flotila, obrana, kdy pirát zmizí, ikonky akcí.'],
       ['arch', 'Archiv zpráv', '📁 v tabulce špionáže (místo koše) a u bojové zprávy ji uloží do prohlížeče, i když ji hra smaže. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva.'],
-      ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']] },
-    { n: 'Galaxie', c: '#58a6ff', w: 'stránka Galaxie', f: [
-      ['notes', 'Poznámky k hráčům', '📝 poznámka a štítek, seznam poznámek.'],
-      ['wasd', 'WASD', 'A/D systém, W/S galaxie.'],
-      ['scan', 'Sken falangy', 'Galaxie i Piráti: útoky z tvých planet mají barvu, kterou vybereš. Cizí zůstanou červené.']] },
-    { n: 'Horní lišta', c: '#e3b341', w: 'uprostřed horní lišty, vedle CG+', f: [
-      ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
-      ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
-      ['tb_snd', '🔊 Zvuk', 'Tón a hlasitost upozornění. Klik zvuk ztlumí nebo zapne.'],
-      ['tb_dc', '💬 Discord', 'Zelená tečka, když je webhook nastavený.'],
-      ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']] },
-    { n: 'Obecné', c: '#8b949e', w: 'všude', f: [
-      ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
-      ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.'],
-      ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti. ✎ Upravit pod panelem vybere bloky a strany.']] },
+      ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']]]] },
+    { i: '▭', n: 'Lišta a panely', s: [
+      ['Horní lišta vedle CG+', [
+        ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
+        ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
+        ['tb_snd', '🔊 Tlačítko zvuku', 'Klik ztlumí nebo zapne zvuk upozornění.'],
+        ['tb_dc', '💬 Tečka Discordu', 'Zelená tečka, když je webhook nastavený.'],
+        ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']]],
+      ['Na všech stránkách', [
+        ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti, štítky. ✎ Upravit pod panelem vybere bloky a strany.'],
+        ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
+        ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.']]]] },
+    { i: '⚙', n: 'Kurz, záloha, verze', s: [['', [
+      ['@rat', 'Obchodní kurz', 'Kov : krystal : deuterium.', 'poměr'],
+      ['@ext', 'Lodě navíc', 'Přičtou se k počtu nákladních lodí a recyklátorů.', 'procenta rezerva'],
+      ['@bak', 'Záloha', 'Soubor se štítky, poznámkami, plánem, nastavením a daty planet.', 'obnovit export import'],
+      ['@upd', 'Verze doplňku', 'Při každém načtení stránky se doplněk tiše podívá na GitHub. Nová verze = oranžová tečka u CG+.', 'aktualizace nainstalovat'],
+      ['@all', 'Všechny funkce najednou', 'Jen přehledy = suroviny a odpočty planet, Impérium, špionáž, vlny, čas.', 'zapnout vypnout']]]] },
   ];
   const PRESET_MIN = ['planets', 'timers', 'compact', 'bar', 'empire', 'spy', 'waves', 'clock'];
+  let setSec = 0; // naposledy otevřená část (do načtení stránky)
 
   function openSettings() {
     if (document.querySelector('.cgp-set')) return;
@@ -2478,276 +2577,217 @@
     box.tabIndex = -1;
     const prev = document.activeElement;
     const close = () => { wrap.remove(); prev && prev.focus && prev.focus(); };
-    const cs = (text, color, fn, tip) => {
-      const b = el('button', 'page-callsign page-callsign-compact cgp-set-cs', text);
+    const btn = (text, fn, tip) => {
+      const b = el('button', 'cgp-set-bt', text);
       b.type = 'button';
-      b.style.setProperty('--page-accent', color);
       if (tip) b.title = tip;
       b.addEventListener('click', fn);
       return b;
     };
 
-    const head = el('div', 'cgp-set-h');
-    const x = el('button', 'cgp-set-x', '✕');
-    x.type = 'button';
-    x.setAttribute('aria-label', 'Zavřít nastavení');
-    x.addEventListener('click', close);
-    const ver = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : ''; // eslint-disable-line no-undef
-    head.append(el('h2', '', '⚙ CG+ Nastavení'), ...(ver ? [el('span', 'cgp-set-ver', ver)] : []), x);
+    // patička: co se uložilo; tlačítko jen když změna čeká na nové načtení stránky
+    const status = el('span', '', 'Změny se ukládají samy.');
+    status.setAttribute('role', 'status');
+    const reload = btn('Obnovit stránku', () => location.reload(), 'Načte stránku znovu, aby se změny projevily');
+    reload.hidden = true;
+    const say = (t) => { status.textContent = t; if (/po obnovení/.test(t)) reload.hidden = false; };
+    const foot = el('div', 'cgp-set-foot');
+    foot.append(status, reload);
 
-    const note = el('div', 'cgp-set-note');
-    note.hidden = true;
-    note.setAttribute('role', 'status');
-    const noteText = el('span', '', '');
-    note.append(noteText, cs('⟳ Obnovit stránku', '#e3b341', () => location.reload(), 'Načte stránku znovu, aby se změny projevily'));
     const cur = loadSettings(); // uložený stav, ne stav z načtení stránky: jinak by druhé otevření přepsalo předchozí změnu
     const off = { ...((cur.off && typeof cur.off === 'object') ? cur.off : {}) };
     let extra = shipExtra(cur);
-    let scan = scanColor(cur.scan);
+    let scan = scanColor(cur.scan), fly = flyShip(cur.fly), pir = pirColors(cur.pir), pclick = pirClick(cur.pclick), smin = spyMin(cur.spyMin);
     const rc = radceCfg(cur);
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view }, scan }));
-        noteText.textContent = text || 'Změna je uložená. Projeví se po obnovení stránky.';
-      } catch (e) { noteText.textContent = 'Nastavení se nepodařilo uložit.'; }
-      note.hidden = false;
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view }, scan, fly, pir, pclick, spyMin: smin }));
+        say(text || 'Uloženo. Projeví se po obnovení stránky.');
+      } catch (e) { say('Nastavení se nepodařilo uložit.'); }
     };
     const on = (k) => off[k] !== true;
-
-    const pre = el('div', 'cgp-set-pre');
-    const preset = (fn) => () => { FEATURES.forEach(([k]) => { if (fn(k)) delete off[k]; else off[k] = true; }); save(); draw(); };
-    pre.append(
-      cs('✔ Vše zapnout', '#3fb950', preset(() => true)),
-      cs('◐ Jen přehledy', '#58a6ff', preset((k) => PRESET_MIN.includes(k)), 'Suroviny a odpočty planet, Impérium, špionáž, vlny, čas'),
-      cs('○ Vše vypnout', '#8b949e', preset(() => false)),
-    );
-
-    const hud = el('div', 'cgp-set-hud');
-    const exp = el('div', 'cgp-set-exp');
-    let open = null;
-    function draw(focusSel) {
-      hud.replaceChildren(...SET_GROUPS.map((g, i) => {
-        const n = g.f.filter(([k]) => on(k)).length;
-        const c = el('button', 'page-hud-cell cgp-set-cell');
-        c.type = 'button';
-        c.dataset.g = String(i);
-        c.style.setProperty('--cell-accent', g.c);
-        c.setAttribute('aria-expanded', open === i ? 'true' : 'false');
-        const val = el('div', 'page-hud-value');
-        val.append(el('span', '', String(n)), el('span', 'page-hud-value-muted', ' / ' + g.f.length));
-        c.append(el('div', 'page-hud-label', g.n), val, el('small', '', g.w));
-        c.addEventListener('click', () => { open = open === i ? null : i; draw('.cgp-set-cell[data-g="' + i + '"]'); });
-        return c;
-      }));
-      const g = open === null ? null : SET_GROUPS[open];
-      exp.replaceChildren(...(g ? g.f.map(([k, title, desc]) => {
-        const r = el('div', 'cgp-set-row');
-        r.style.setProperty('--acc', g.c);
-        const t = el('button', 'cgp-set-tg');
-        t.type = 'button';
-        t.dataset.k = k;
-        t.setAttribute('role', 'switch');
-        t.setAttribute('aria-checked', on(k) ? 'true' : 'false');
-        t.setAttribute('aria-label', title);
-        t.addEventListener('click', () => { if (on(k)) off[k] = true; else delete off[k]; save(k.startsWith('tb_') ? 'Změna je uložená a platí hned.' : ''); draw('.cgp-set-tg[data-k="' + k + '"]'); });
-        r.append(el('b', '', title), el('span', '', desc), t);
-        if (k === 'scan') {
-          const i = el('input', 'cgp-set-col');
-          i.type = 'color';
-          i.value = scan;
-          i.setAttribute('aria-label', 'Barva mých útoků ve skenu falangy');
-          i.addEventListener('change', () => {
-            scan = scanColor(i.value);
-            document.documentElement.style.setProperty('--cgp-mine', scan);
-            save('Barva je uložená a platí hned.');
-          });
-          const w = el('div', 'cgp-set-wctl');
-          w.append(i, el('span', '', 'barva mých útoků'));
-          r.append(w);
-        }
-        return r;
-      }) : []));
-      if (focusSel) box.querySelector(focusSel)?.focus();
-    }
-
-    const rat = el('div', 'cgp-set-ratio');
-    rat.append(el('span', '', 'Obchodní kurz kov : krystal : deuterium'));
-    const rIn = ['metal', 'crystal', 'deuterium'].map((k, i) => {
-      const inp = el('input');
-      inp.type = 'number';
-      inp.min = '0.1';
-      inp.max = '100';
-      inp.step = '0.1';
-      inp.value = String(RATIO[k]);
-      inp.setAttribute('aria-label', ['Kov', 'Krystal', 'Deuterium'][i]);
-      inp.addEventListener('change', () => {
-        const r = { metal: Number(rIn[0].value), crystal: Number(rIn[1].value), deuterium: Number(rIn[2].value) };
-        const old = { ...RATIO };
-        if (!setRatio(r)) { setRatio(old); noteText.textContent = 'Kurz musí být tři čísla větší než 0 a nejvýš 100.'; note.hidden = false; return; }
-        save('Kurz je uložený. Projeví se po obnovení stránky.');
-      });
-      rat.append(inp, i < 2 ? ' : ' : '');
-      return inp;
-    });
-
-    const ext = el('div', 'cgp-set-ratio');
-    ext.append(el('span', '', 'Lodě navíc k počtu nákladních lodí a recyklátorů'));
-    const eIn = el('input');
-    eIn.type = 'number';
-    eIn.min = '0';
-    eIn.max = '100';
-    eIn.step = '5';
-    eIn.value = String(extra);
-    eIn.setAttribute('aria-label', 'Lodě navíc v procentech');
-    eIn.addEventListener('change', () => {
-      const v = Number(eIn.value);
-      if (!(v >= 0 && v <= 100)) { eIn.value = String(extra); noteText.textContent = 'Lodě navíc: číslo 0 až 100.'; note.hidden = false; return; }
-      extra = Math.round(v);
-      save('Lodě navíc +' + extra + ' % jsou uložené. Projeví se po obnovení stránky.');
-    });
-    ext.append(eIn, ' %');
-
-    const data = el('div', 'cgp-set-data');
-    const file = el('input');
-    file.type = 'file';
-    file.accept = 'application/json,.json';
-    file.hidden = true;
-    file.addEventListener('change', () => {
-      importData(file.files[0], (failed) => {
-        noteText.textContent = failed ? failed + ' částí dat se nevešlo do úložiště prohlížeče. Zbytek je obnoven.' : 'Data jsou obnovená.';
-        note.hidden = false;
-      });
-      file.value = ''; // stejný soubor půjde vybrat znovu
-    });
-    data.append(
-      cs('⬇ Zálohovat', '#58a6ff', exportData, 'Stáhne soubor s poznámkami, plánem a daty planet'),
-      cs('⬆ Obnovit ze zálohy', '#58a6ff', () => file.click()),
-      cs('⌨ Zkratky', '#8b949e', () => { close(); showHelp(); }),
-      file,
-    );
+    const NOW = 'Uloženo. Platí hned.';
 
     // Hlídka útoků: vlastní klíč (webhook je tajný, do zálohy nejde)
     let wc = loadWatch();
-    const say = (t) => { noteText.textContent = t; note.hidden = false; };
     const wput = (patch, text) => {
       wc = watchCfg({ ...wc, ...patch });
-      try { localStorage.setItem(WATCH_KEY, JSON.stringify(wc)); say(text || 'Změna je uložená a platí hned.'); } catch (e) { say('Nastavení se nepodařilo uložit.'); }
+      try { localStorage.setItem(WATCH_KEY, JSON.stringify(wc)); say(text || NOW); } catch (e) { say('Nastavení se nepodařilo uložit.'); }
     };
-    // přepínač a karta ve stylu ostatních řádků Nastavení; fn vrátí false = změnu zrušit
-    const wsw = (on, label, fn) => {
+    const tryTone = () => alarm(wc.tone, wc.vol).then((ok) => { if (!ok) say('Prohlížeč zablokoval zvuk.'); });
+
+    // prvky řádků: popisek vlevo, ovládání vpravo
+    const line = (label, ...ctl) => { const l = el(ctl.length === 1 && /^(INPUT|SELECT)$/.test(ctl[0].tagName) ? 'label' : 'div', 'cgp-set-ln'), c = el('span', 'c'); c.append(...ctl); l.append(el('span', '', label), c); return l; };
+    const input = (type, value, fn, attrs) => { const i = el('input'); i.type = type; i.value = String(value); Object.entries(attrs || {}).forEach(([k, v]) => i.setAttribute(k, v)); i.addEventListener('change', () => fn(i)); return i; };
+    const select = (opts, value, fn) => {
+      const s = el('select');
+      opts.forEach(([v, t]) => { const o = el('option', '', t); o.value = String(v); s.append(o); });
+      s.value = String(value);
+      s.addEventListener('change', () => fn(s.value));
+      return s;
+    };
+    const sw = (k, label, val, fn) => {
       const t = el('button', 'cgp-set-tg');
       t.type = 'button';
+      t.dataset.k = k;
       t.setAttribute('role', 'switch');
-      t.setAttribute('aria-checked', on ? 'true' : 'false');
+      t.setAttribute('aria-checked', val ? 'true' : 'false');
       t.setAttribute('aria-label', label);
-      t.addEventListener('click', () => { const v = t.getAttribute('aria-checked') !== 'true'; if (fn(v) !== false) t.setAttribute('aria-checked', v ? 'true' : 'false'); });
+      t.addEventListener('click', () => fn(!val));
       return t;
     };
-    const wcard = (acc, title, desc, ctl, sw) => {
-      const r = el('div', 'cgp-set-row');
-      r.style.setProperty('--acc', acc);
-      const c = el('div', 'cgp-set-wctl');
-      c.append(...ctl);
-      r.append(el('b', '', title), el('span', '', desc), ...[sw, c].filter(Boolean));
-      return r;
-    };
-    const wTone = el('select');
-    wTone.setAttribute('aria-label', 'Tón upozornění');
-    Object.keys(TONES).forEach((k) => { const o = el('option', '', TONES[k][0]); o.value = k; wTone.append(o); });
-    wTone.value = wc.tone;
-    const blocked = (ok) => { if (!ok) say('Prohlížeč zablokoval zvuk.'); };
-    wTone.addEventListener('change', () => { wput({ tone: wTone.value }, 'Tón je uložený.'); alarm(wc.tone, wc.vol).then(blocked); });
-    const wVolT = el('span', 'cgp-set-wvol', wc.vol + ' %');
-    const wVol = el('input');
-    wVol.type = 'range';
-    wVol.min = '0';
-    wVol.max = '100';
-    wVol.step = '5';
-    wVol.value = String(wc.vol);
-    wVol.setAttribute('aria-label', 'Hlasitost upozornění');
-    wVol.addEventListener('input', () => { wVolT.textContent = wVol.value + ' %'; });
-    wVol.addEventListener('change', () => { wput({ vol: Number(wVol.value) }, 'Hlasitost je uložená.'); alarm(wc.tone, wc.vol).then(blocked); });
-    const wHook = el('input');
-    wHook.type = 'password'; // adresa je tajná: kdo ji zná, může psát do tvého kanálu
-    wHook.autocomplete = 'off';
-    wHook.spellcheck = false;
-    wHook.placeholder = 'https://discord.com/api/webhooks/…';
-    wHook.value = wc.hook;
-    wHook.setAttribute('aria-label', 'Adresa Discord webhooku');
-    wHook.addEventListener('change', () => {
-      const v = wHook.value.trim();
-      if (v && !DISCORD_RE.test(v)) { say('To není adresa Discord webhooku (https://discord.com/api/webhooks/…).'); return; }
-      wput({ hook: v }, v ? 'Webhook je uložený jen v tomto prohlížeči. Do zálohy nejde.' : 'Webhook je smazaný.');
-    });
-    const wRetAtkI = el('input');
-    wRetAtkI.type = 'checkbox';
-    wRetAtkI.checked = wc.retAtk;
-    wRetAtkI.addEventListener('change', () => wput({ retAtk: wRetAtkI.checked }));
-    const wRetAtk = el('label');
-    wRetAtk.append(wRetAtkI, ' i návrat mých útoků');
-    const wBell = cs('🔔 Povolit oznámení', '#3fb950', () => {
-      if (!window.Notification) { say('Tento prohlížeč oznámení neumí.'); return; }
-      Notification.requestPermission().then((p) => say(p === 'granted' ? 'Oznámení prohlížeče jsou povolená.' : 'Prohlížeč oznámení nepovolil. Povol je u zámku vedle adresy stránky.'));
-    }, 'Oznámení přijde i do jiné karty nebo okna');
-    const watchBox = el('div', 'cgp-set-watch');
-    watchBox.append(
-      wcard('#f85149', '🔊 Zvuk při útoku', 'Zazní jednou pro každý nový příchozí útok.', [
-        wTone, el('span', '', '🔈'), wVol, wVolT,
-        cs('▶ Zkusit', '#8b949e', () => alarm(wc.tone, wc.vol).then(blocked)),
-      ], wsw(wc.sound, 'Zvuk při útoku', (v) => wput({ sound: v }))),
-      wcard('#5865f2', '💬 Discord', 'Zpráva do tvého kanálu. Adresa zůstane jen v tomto prohlížeči.', [
-        wHook,
-        cs('Test', '#5865f2', () => {
+
+    // ovládání pod řádkem: klíč → prvky
+    const CTL = {
+      pir: () => [
+        ...[['big', 'Velcí piráti'], ['tiny', 'Drobní piráti (t)']].map(([t, name]) => line(name, input('color', pir[t], (i) => { pir = pirColors({ ...pir, [t]: i.value }); save(NOW); redrawPirates(); }))),
+        line('Klik na planetu', select([['spy', 'Špionáž (hned pošle sondy)'], ['attack', 'Útok (otevře Flotilu)'], ['none', 'Nic']], pclick, (v) => { pclick = pirClick(v); save(NOW); redrawPirates(); })),
+        line('Sondy na stejnou planetu znovu za', select(SPY_MINS.map((m) => [m, m ? m + ' minut' : 'bez omezení']), smin, (v) => { smin = spyMin(Number(v)); save(NOW); redrawPirates(); })),
+        line('Doba letu podle lodi', select(FLY_SHIPS.map((s) => [s, CG_U[s][8]]), fly, (v) => { fly = flyShip(v); save(NOW); redrawPirates(); })),
+      ],
+      scan: () => [line('Moje útoky', input('color', scan, (i) => { scan = scanColor(i.value); document.documentElement.style.setProperty('--cgp-mine', scan); save(NOW); }))],
+      '@snd': () => {
+        const pct = el('span', 'cgp-set-pct', wc.vol + ' %');
+        const vol = input('range', wc.vol, (i) => { wput({ vol: Number(i.value) }, 'Hlasitost je uložená.'); tryTone(); }, { min: 0, max: 100, step: 5, 'aria-label': 'Hlasitost upozornění' });
+        vol.value = String(wc.vol); // až po nastavení kroku
+        vol.addEventListener('input', () => { pct.textContent = vol.value + ' %'; });
+        return [
+          line('Tón', select(Object.keys(TONES).map((k) => [k, TONES[k][0]]), wc.tone, (v) => { wput({ tone: v }, 'Tón je uložený.'); tryTone(); })),
+          line('Hlasitost', vol, pct, btn('▶ Zkusit', tryTone)),
+        ];
+      },
+      '@dc': () => {
+        const hook = input('password', wc.hook, () => { // adresa je tajná: kdo ji zná, může psát do tvého kanálu
+          const v = hook.value.trim();
+          if (v && !DISCORD_RE.test(v)) { say('To není adresa Discord webhooku (https://discord.com/api/webhooks/…).'); return; }
+          wput({ hook: v }, v ? 'Webhook je uložený jen v tomto prohlížeči. Do zálohy nejde.' : 'Webhook je smazaný.');
+        }, { autocomplete: 'off', spellcheck: 'false', placeholder: 'https://discord.com/api/webhooks/…', 'aria-label': 'Adresa Discord webhooku' });
+        return [line('Webhook', hook, btn('Test', () => {
           if (!wc.hook) { say('Nejdřív vlož webhook.'); return; }
           sendDiscord(wc.hook, { username: 'CozmoGame Plus', allowed_mentions: { parse: [] }, content: '✅ Test hlídky útoků (' + UNI + '): zprávy z CozmoGame Plus sem chodí.' })
             .then((ok) => say(ok ? 'Zkušební zpráva odešla. Podívej se do Discordu.' : 'Zprávu se nepodařilo odeslat. Zkontroluj připojení.'));
-        }),
-      ]),
-      wcard('#3fb950', '🧭 Návrat flotil', 'Okno, tón Gong a oznámení prohlížeče, když se expedice vrátí domů. Jen s otevřenou kartou hry.', [
-        wRetAtk, wBell,
-      ], wsw(wc.retExp, 'Upozornit na návrat expedic', (v) => wput({ retExp: v }))),
-      el('div', 'cgp-set-warn', 'Okno, zvuk a Discord poznají útok, když se stránka načte. Doplněk stránku sám neobnovuje.'),
-    );
-
-    const uTxt = el('span', '');
-    const uInst = cs('⬆ Nainstalovat', '#f0883e', () => window.open(REPO_RAW + '?v=' + updState.ver, '_blank', 'noopener'));
-    const uLog = el('a', '', 'Co je nového');
-    uLog.href = REPO_URL + '/blob/main/CHANGELOG.md';
-    uLog.target = '_blank';
-    uLog.rel = 'noopener noreferrer';
-    const uPaint = () => {
-      const s = updState;
-      uTxt.textContent = 'Tvoje verze ' + (MY_VER || '?') + (s && s.ver ? ' · na GitHubu ' + s.ver : '') + (s && s.err ? ' · kontrola selhala' : '');
-      uInst.style.display = updNewer() ? '' : 'none';
+        }))];
+      },
+      '@ret': () => {
+        const c = input('checkbox', 'on', () => wput({ retAtk: c.checked }));
+        c.checked = wc.retAtk;
+        return [line('I návrat mých útoků', c), line('Oznámení i v jiné kartě nebo okně', btn('🔔 Povolit oznámení', () => {
+          if (!window.Notification) { say('Tento prohlížeč oznámení neumí.'); return; }
+          Notification.requestPermission().then((p) => say(p === 'granted' ? 'Oznámení prohlížeče jsou povolená.' : 'Prohlížeč oznámení nepovolil. Povol je u zámku vedle adresy stránky.'));
+        }))];
+      },
+      '@rad': () => [line('Vzhled', select([['A', 'A Navigátor'], ['B', 'B Fronty']], rc.view, (v) => { rc.view = v === 'B' ? 'B' : 'A'; save('Vzhled rádce je uložený. Projeví se po obnovení stránky.'); }))],
+      '@rat': () => {
+        const ins = [['metal', 'Kov'], ['crystal', 'Krystal'], ['deuterium', 'Deuterium']].map(([k, name]) => input('number', RATIO[k], () => {
+          const old = { ...RATIO };
+          if (!setRatio({ metal: Number(ins[0].value), crystal: Number(ins[1].value), deuterium: Number(ins[2].value) })) { setRatio(old); say('Kurz musí být tři čísla větší než 0 a nejvýš 100.'); return; }
+          save('Kurz je uložený. Projeví se po obnovení stránky.');
+        }, { min: 0.1, max: 100, step: 0.1, 'aria-label': name }));
+        return [line('Kov : krystal : deuterium', ins[0], ' : ', ins[1], ' : ', ins[2])];
+      },
+      '@ext': () => [line('Navíc v %', input('number', extra, (i) => {
+        const v = Number(i.value);
+        if (i.value === '' || !(v >= 0 && v <= 100)) { i.value = String(extra); say('Lodě navíc: číslo 0 až 100.'); return; }
+        extra = Math.round(v);
+        save('Lodě navíc +' + extra + ' % jsou uložené. Projeví se po obnovení stránky.');
+      }, { min: 0, max: 100, step: 5 }))],
+      '@bak': () => {
+        const file = input('file', '', () => {
+          importData(file.files[0], (failed) => say(failed ? failed + ' částí dat se nevešlo do úložiště prohlížeče. Zbytek je obnoven. Projeví se po obnovení stránky.' : 'Data jsou obnovená. Projeví se po obnovení stránky.'));
+          file.value = ''; // stejný soubor půjde vybrat znovu
+        }, { accept: 'application/json,.json' });
+        file.hidden = true;
+        return [line('Soubor se zálohou', btn('⬇ Zálohovat', exportData), btn('⬆ Obnovit ze zálohy', () => file.click()), file)];
+      },
+      '@upd': () => {
+        const txt = el('span'), inst = btn('⬆ Nainstalovat', () => window.open(REPO_RAW + '?v=' + updState.ver, '_blank', 'noopener'));
+        const log = el('a', '', 'Co je nového');
+        log.href = REPO_URL + '/blob/main/CHANGELOG.md';
+        log.target = '_blank';
+        log.rel = 'noopener noreferrer';
+        const paint = () => {
+          const s = updState;
+          txt.textContent = 'Tvoje verze ' + (MY_VER || '?') + (s && s.ver ? ' · na GitHubu ' + s.ver : '') + (s && s.err ? ' · kontrola selhala' : '');
+          inst.hidden = !updNewer();
+        };
+        paint();
+        const l = line('', inst, btn('Zkontrolovat teď', () => {
+          say('Kontroluji GitHub…');
+          updCheck().then(() => {
+            paint();
+            say(updState.err ? 'Kontrola selhala (' + updState.err + '). Zkus to později.' : updNewer() ? 'Je nová verze ' + updState.ver + '. Klikni na Nainstalovat.' : 'Máš nejnovější verzi.');
+          });
+        }), log);
+        l.firstChild.append(txt);
+        return [l];
+      },
+      '@all': () => {
+        const set = (fn) => () => { SET_SECTIONS.flatMap((s) => s.s.flatMap((p) => p[1])).forEach(([k]) => { if (k[0] === '@') return; if (fn(k)) delete off[k]; else off[k] = true; }); save(); counts(); };
+        return [line('Přepnout naráz', btn('Zapnout vše', set(() => true)), btn('Jen přehledy', set((k) => PRESET_MIN.includes(k))), btn('Vypnout vše', set(() => false)))];
+      },
     };
-    uPaint();
-    const updBox = el('div', 'cgp-set-watch');
-    updBox.append(wcard('#f0883e', '⬆ Aktualizace', 'Při každém načtení stránky se doplněk tiše podívá na GitHub. Nová verze = oranžová tečka u CG+.', [
-      uTxt,
-      cs('Zkontrolovat teď', '#8b949e', () => {
-        say('Kontroluji GitHub…');
-        updCheck().then(() => {
-          uPaint();
-          say(updState.err ? 'Kontrola selhala (' + updState.err + '). Zkus to později.' : updNewer() ? 'Je nová verze ' + updState.ver + '. Klikni na Nainstalovat.' : 'Máš nejnovější verzi.');
-        });
-      }),
-      uInst, uLog,
-    ]));
+    // vypínače karet, které nejsou v „off“
+    const SW = {
+      '@snd': [() => wc.sound, (v) => wput({ sound: v })],
+      '@ret': [() => wc.retExp, (v) => wput({ retExp: v })],
+      '@rad': [() => rc.on, (v) => { rc.on = v; save('Rádce je ' + (v ? 'zapnutý' : 'vypnutý') + '. Projeví se po obnovení stránky.'); }],
+    };
 
-    // Rádce růstu: jen čte stránky a radí; výchozí vypnuto
-    const radBox = el('div', 'cgp-set-watch');
-    const radView = el('select');
-    radView.setAttribute('aria-label', 'Vzhled rádce růstu');
-    [['A', 'A Navigátor'], ['B', 'B Fronty']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; radView.append(o); });
-    radView.value = rc.view;
-    radView.addEventListener('change', () => { rc.view = radView.value === 'B' ? 'B' : 'A'; save('Vzhled rádce je uložený. Projeví se po obnovení stránky.'); });
-    radBox.append(wcard('#3fb950', '🧭 Rádce růstu', 'Radí, co stavět a zkoumat. Jen čte stránky, nic za tebe neklikne.', [
-      el('span', '', 'Vzhled'), radView,
-    ], wsw(rc.on, 'Rádce růstu zapnuto', (v) => { rc.on = v; save('Rádce je ' + (v ? 'zapnutý' : 'vypnutý') + '. Projeví se po obnovení stránky.'); })));
+    const row = (item) => {
+      const [k, title, desc] = item, own = SW[k], val = own ? own[0]() : on(k);
+      const r = el('div', 'cgp-set-row');
+      r.append(el('b', '', title), el('p', '', desc));
+      if (own || k[0] !== '@') {
+        r.append(sw(k, title, val, (v) => {
+          if (own) own[1](v);
+          else { if (v) delete off[k]; else off[k] = true; save(k.startsWith('tb_') ? NOW : ''); }
+          const n = row(item);
+          r.replaceWith(n);
+          n.querySelector('.cgp-set-tg').focus();
+          counts();
+        }));
+      }
+      if (CTL[k] && (val || k[0] === '@')) { const c = el('div', 'cgp-set-ctl'); c.append(...CTL[k]()); r.append(c); }
+      return r;
+    };
 
+    const nav = el('nav', 'cgp-set-nav');
+    nav.setAttribute('aria-label', 'Části nastavení');
+    const main = el('div', 'cgp-set-main');
+    const find = input('search', '', () => {}, { placeholder: 'Hledat, třeba pirát nebo zvuk', 'aria-label': 'Hledat v nastavení' });
+    const tabs = SET_SECTIONS.map((s, i) => {
+      const b = el('button');
+      b.type = 'button';
+      b.title = s.n;
+      b.append(el('i', '', s.i), el('span', '', s.n), el('small'));
+      b.addEventListener('click', () => { setSec = i; find.value = ''; draw(); });
+      return b;
+    });
+    nav.append(...tabs);
+    const counts = () => tabs.forEach((b, i) => {
+      const f = SET_SECTIONS[i].s.flatMap((p) => p[1]).filter(([k]) => k[0] !== '@' || SW[k]);
+      const n = f.filter(([k]) => (SW[k] ? SW[k][0]() : on(k))).length;
+      b.lastChild.textContent = f.length ? n + ' z ' + f.length : updNewer() ? '⬆' : '';
+    });
+    const draw = () => {
+      const q = find.value.trim(), s = SET_SECTIONS[setSec];
+      tabs.forEach((b, i) => b.setAttribute('aria-current', !q && i === setSec ? 'true' : 'false'));
+      const groups = q ? setFind(SET_SECTIONS, q).map((x) => [x.n, x.f]) : s.s;
+      main.replaceChildren(...(q ? [] : [el('h3', '', s.n)]), ...groups.flatMap(([n, f]) => [...(n ? [el('h4', '', n)] : []), ...f.map(row)]));
+      if (!groups.length) main.append(el('p', 'cgp-set-none', 'Nic jsem nenašel. Zkus jiné slovo, třeba „pirát“ nebo „zvuk“.'));
+      main.scrollTop = 0;
+      counts();
+    };
+    find.addEventListener('input', draw);
 
+    const x = btn('✕', close);
+    x.setAttribute('aria-label', 'Zavřít nastavení');
+    const head = el('div', 'cgp-set-h');
+    head.append(el('h2', '', 'Nastavení CG+'), find, btn('⌨', () => { close(); showHelp(); }, 'Klávesové zkratky'), x);
+    const mid = el('div', 'cgp-set-mid');
+    mid.append(nav, main);
     draw();
-    box.append(head, el('div', 'cgp-set-div'), pre, hud, exp, el('div', 'cgp-set-sec', 'Aktualizace'), updBox, el('div', 'cgp-set-sec', 'Hlídka útoků'), watchBox, el('div', 'cgp-set-sec', 'Kurz a data'), rat, ext, el('div', 'cgp-set-sec', 'Rádce růstu'), radBox, data, note);
+    box.append(head, mid, foot);
     wrap.append(box);
     wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
     wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
@@ -5005,10 +5045,9 @@
     paint();
   }
 
-  // ---------- P3: Galaxie – poznámky k hráčům ----------
+  // ---------- P3: Galaxie – štítky a poznámky ----------
 
   const NOTE_KEY = 'cgplus:notes:' + UNI;
-  const TAGS = { '': 'bez štítku', farma: 'farma', pozor: 'pozor', sledovat: 'sledovat' };
   const loadNotes = () => {
     try {
       const o = JSON.parse(localStorage.getItem(NOTE_KEY) || '{}');
@@ -5017,34 +5056,157 @@
   };
   const saveNotes = (o) => { try { localStorage.setItem(NOTE_KEY, JSON.stringify(o)); } catch (e) { alert('Poznámku se nepodařilo uložit.'); } };
 
-  let redrawNotes = () => {};
+  const TAG_KEY = 'cgplus:tags:' + UNI;
+  const loadTags = () => { try { return tagClean(JSON.parse(localStorage.getItem(TAG_KEY) || '{}')); } catch (e) { return tagClean({}); } };
+  const saveTags = (o) => { try { localStorage.setItem(TAG_KEY, JSON.stringify(o)); redrawSide(); return true; } catch (e) { alert('Štítky se nepodařilo uložit.'); return false; } };
+  const tagsOf = (store, ids) => (ids || []).map((id) => store.tags.find((t) => t.id === id)).filter(Boolean);
+  const tagPill = (t, tag) => { const s = el(tag || 'span', 'cgp-tag', t.n); s.title = t.n; s.style.setProperty('--c', t.c); s.style.setProperty('--ink', tagInk(t.c)); return s; };
+
+  let redrawNotes = () => {}, redrawPirates = () => {}, redrawSide = () => {};
+  // Systém čteme z odkazů v tabulce. Adresa a pole nahoře se mění dřív než řádky a po chybě načtení by neseděly.
+  const tableSys = (body) => {
+    const q = new URLSearchParams((body.querySelector('a[href*="galaxy="][href*="system="]')?.getAttribute('href') || '').split('?')[1] || '');
+    return /^\d+$/.test(q.get('galaxy')) && /^\d+$/.test(q.get('system')) ? q.get('galaxy') + ':' + q.get('system') : '';
+  };
+
+  // Piráti: velký a drobný „(t)“ mají každý svou barvu, před tlačítky je doba letu z nejbližší mé planety.
+  function pirateRows(body) {
+    const draw = () => {
+      const set = loadSettings(), pc = pirColors(set.pir), css = document.documentElement.style;
+      css.setProperty('--cgp-pb', pc.big); css.setProperty('--cgp-pbi', tagInk(pc.big)); css.setProperty('--cgp-pt', pc.tiny);
+      const sys = tableSys(body), ship = flyShip(set.fly), speed = Number(loadObj(SPEED_KEY)[ship]) || 0;
+      const mine = planetLinks().map((a) => ({ c: coordKey(a.textContent), n: a.querySelector('.truncate')?.textContent.trim() || '' }));
+      body.querySelectorAll('.galaxy-pos-row').forEach((row) => {
+        const whoCell = row.children[4], actCell = row.children[5], skull = whoCell && whoCell.querySelector('span[data-tooltip] > svg')?.parentElement;
+        if (!skull || !actCell || row.querySelector('button[onclick^="scanPlayer("]') || !row.querySelector('a[href*="mission=attack"]')) return;
+        const to = sys && sys + ':' + row.dataset.position;
+        if (row.cgpFly === ship + to) return;
+        row.cgpFly = ship + to;
+        const tiny = /\(t\)\s*$/.test(whoCell.textContent);
+        skull.classList.add('cgp-skull');
+        row.classList.add(tiny ? 'cgp-pir-tiny' : 'cgp-pir-big');
+        row.querySelector('.cgp-ptime')?.remove();
+        const f = nearFly(to, mine, speed, fleetK(), galN());
+        const t = el('span', 'cgp-ptime', f ? '✈ ' + fmtDur(f.sec / 3600) : speed ? '' : '✈ ?');
+        t.title = f ? CG_U[ship][8] + ' z ' + f.n + ' [' + f.c + '], rychlost 100 %. Loď změníš v Nastavení → Galaxie a piráti.' : 'Neznám rychlost lodi ' + CG_U[ship][8] + '. Otevři jednou stránku Flotila.';
+        if (t.textContent) (actCell.querySelector('.cgp-tags') ? actCell.querySelector('.cgp-tags').after(t) : actCell.prepend(t));
+      });
+      place(set);
+    };
+    // Klik na planetu: klikací plocha vlastního tlačítka hry (👁 nebo ⚔) sahá i na obrázek planety. Doplněk nic nespouští,
+    // klikne hráč a obslouží to hra; jeden klik = jedna akce (pravidlo 7).
+    const place = (set) => {
+      const want = { spy: '.spy-btn', attack: 'a[href*="mission=attack"]' }[pirClick(set.pclick)];
+      const now = want ? [...body.querySelectorAll('.galaxy-pos-row')].map((row) => [row.querySelector(want), row.querySelector('.planet-icon')]).filter((x) => x[0] && x[1]) : [];
+      body.querySelectorAll('.cgp-pclick').forEach((b) => { if (!now.some((x) => x[0] === b)) b.classList.remove('cgp-pclick'); });
+      now.map(([b, p]) => [b, Math.round(p.getBoundingClientRect().left - b.getBoundingClientRect().left - b.clientLeft - 1)])
+        .forEach(([b, dx]) => { b.style.setProperty('--cgp-dx', dx + 'px'); b.classList.add('cgp-pclick'); });
+    };
+    // Druhý klik na sondy: 30 minut ho doplněk zastaví (👁 i planeta). Nic neposílá, jen nepustí klik do hry.
+    const SPIED = 'cgplus:spied:' + UNI;
+    const spyCoord = (b) => { const m = /\((\d+),\s*(\d+),\s*(\d+)/.exec(b.getAttribute('onclick') || ''); return m ? m.slice(1).join(':') : ''; };
+    const hm = (t) => new Date(t).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+    let spyTimer;
+    const setSpied = (c, t) => {
+      const o = loadObj(SPIED), now = Date.now(), min = spyMin(loadSettings().spyMin);
+      Object.keys(o).forEach((k) => { if (!spyLeft(o, k, now, min)) delete o[k]; });
+      if (t) o[c] = t; else delete o[c];
+      saveObj(SPIED, o);
+    };
+    const spies = () => {
+      const now = Date.now(), btns = [...body.querySelectorAll('.spy-btn')];
+      btns.forEach((b) => { // hra skončila: ✓ = odesláno, jinak chyba a zámek pryč
+        if (!b.cgpSent || b.disabled) return;
+        b.cgpSent = false;
+        if (!b.querySelector('.bi-check-lg')) setSpied(spyCoord(b), 0);
+      });
+      const o = loadObj(SPIED), min = spyMin(loadSettings().spyMin);
+      let next = 0;
+      btns.forEach((b) => {
+        const left = b.cgpSent ? 0 : spyLeft(o, spyCoord(b), now, min);
+        if (left) next = next ? Math.min(next, left) : left;
+        b.classList.toggle('cgp-spied', !!left);
+        if (left && b.cgpTip === undefined) b.cgpTip = b.getAttribute('data-tooltip') || '';
+        if (left) b.setAttribute('data-tooltip', 'Sondy odeslané v ' + hm(now + left - min * 60e3) + '. Znovu od ' + hm(now + left) + '.');
+        if (!left && b.cgpTip !== undefined) { b.setAttribute('data-tooltip', b.cgpTip); b.cgpTip = undefined; }
+      });
+      clearTimeout(spyTimer);
+      if (next) spyTimer = setTimeout(spies, next + 500);
+    };
+    body.addEventListener('click', (e) => {
+      const b = e.target.closest('.spy-btn'), c = b && spyCoord(b);
+      if (!c) return;
+      const left = spyLeft(loadObj(SPIED), c, Date.now(), spyMin(loadSettings().spyMin));
+      if (left) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (typeof window.toast === 'function') window.toast('Sondy na [' + c + '] už letěly. Znovu za ' + fmtDur(left / 3600e3) + '.', 'error');
+        return;
+      }
+      setSpied(c, Date.now());
+      b.cgpSent = true;
+      setTimeout(spies, 0); // hra klik hned odmítla (např. žádné sondy)
+    }, true);
+    redrawPirates = () => { draw(); spies(); };
+    redrawPirates();
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => place(loadSettings())).observe(body);
+    new MutationObserver(redrawPirates).observe(body, { childList: true, subtree: true });
+    addEventListener('storage', (e) => { if (e.key === SET_KEY || e.key === SPIED) redrawPirates(); }); // změna v jiné kartě
+  }
 
   function galaxy() {
     const body = document.getElementById('galaxy-table-body');
     if (!body) return;
-    const decorate = redrawNotes = () => {
-      const notes = loadNotes();
-      body.querySelectorAll('.galaxy-pos-row').forEach((row) => {
-        const btn = row.querySelector('button[onclick^="scanPlayer("]');
-        const m = btn && btn.getAttribute('onclick').match(/^scanPlayer\((\d+),/);
-        const old = row.querySelector('.cgp-note');
-        if (!m) { if (old) old.remove(); return; }
-        const id = m[1];
-        if (old && old.dataset.id === id && old.dataset.v === JSON.stringify(notes[id] || null)) return;
-        if (old) old.remove();
-        btn.after(noteButton(id, btn.textContent.trim(), notes[id]));
-      });
-    };
+    if (isOn('pir')) pirateRows(body);
     if (isOn('notes')) {
+      const old = tagImport(loadTags(), loadNotes());
+      if (old.moved && saveTags(old.store)) saveNotes(old.notes);
+      const tagBtn = el('button', 'cgp-btn cgp-notes-btn'), listBtn = el('button', 'cgp-btn cgp-notes-btn');
+      tagBtn.type = listBtn.type = 'button';
+      const decorate = redrawNotes = () => {
+        const notes = loadNotes(), store = loadTags();
+        tagBtn.textContent = '🏷 Moje štítky (' + store.tags.length + ')';
+        listBtn.textContent = '📝 Moje poznámky (' + Object.keys(notes).length + ')';
+        const sys = tableSys(body);
+        body.querySelectorAll('.galaxy-pos-row').forEach((row) => {
+          const [, , , nameCell, whoCell, actCell] = row.children;
+          if (!actCell || !row.querySelector('.planet-icon')) return; // prázdná pozice
+          if (!row.cgpWho) { // jednou, než do buněk přidáme štítky
+            const scan = row.querySelector('button[onclick^="scanPlayer("]');
+            const id = scan && (scan.getAttribute('onclick').match(/^scanPlayer\((\d+),/) || [])[1];
+            const who = (scan || whoCell).textContent.replace(/\s+/g, ' ').trim().replace(/^\[[^\]]*\]\s*/, '');
+            row.cgpWho = { id: id || '', who, owner: id || 'x ' + who, name: nameCell.textContent.replace(/\s+/g, ' ').trim(), coord: sys && sys + ':' + row.dataset.position };
+            if (!row.cgpWho.id && !row.cgpWho.coord) return;
+            const add = el('button', 'cgp-tadd');
+            add.type = 'button';
+            add.title = 'Štítky';
+            add.setAttribute('aria-label', 'Štítky: ' + row.cgpWho.name + ', ' + who);
+            add.innerHTML = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 2.5h5.2L14 9.3 9.3 14 2.5 7.2z" stroke-linejoin="round"/><circle cx="5.3" cy="5.3" r=".9" fill="currentColor"/></svg>';
+            add.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); openTags(add, row.cgpWho); });
+            actCell.prepend(el('span', 'cgp-tags'));
+            actCell.append(add);
+          }
+          const box = actCell.querySelector('.cgp-tags');
+          if (!box) return; // řádek bez hráče i souřadnic štítky nemá
+          const w = row.cgpWho, note = notes[w.id] && notes[w.id].text;
+          const mine = w.coord ? tagsOf(store, tagPlanet(store, w.coord, w.owner)) : [], all = tagsOf(store, (store.player[w.id] || {}).t);
+          const sig = JSON.stringify([mine, all, note]);
+          if (row.cgpSig === sig) return;
+          row.cgpSig = sig;
+          const pill = (t, where) => { const x = tagPill(t); x.title = t.n + ' – ' + where; return x; };
+          const pills = [...mine.map((t) => pill(t, 'jen tato planeta')), ...all.map((t) => { const x = pill(t, 'všechny planety: ' + w.who); x.classList.add('all'); return x; })];
+          if (typeof note === 'string' && note) { const n = el('span', 'cgp-tnote', '📝'); n.title = note; pills.push(n); }
+          box.replaceChildren(...pills);
+          const first = mine[0] || all[0];
+          row.classList.toggle('cgp-trow', !!first);
+          if (first) row.style.setProperty('--c', first.c);
+        });
+      };
       decorate();
       new MutationObserver(decorate).observe(body, { childList: true, subtree: true });
-      // N5: tlačítko se seznamem všech poznámek nad tabulkou galaxie
-      const listBtn = el('button', 'cgp-btn cgp-notes-btn');
-      listBtn.type = 'button';
-      const count = () => { listBtn.textContent = '📝 Moje poznámky (' + Object.keys(loadNotes()).length + ')'; };
-      count();
-      listBtn.addEventListener('click', () => openNotesList(count));
-      body.parentElement.before(listBtn);
+      addEventListener('storage', (e) => { if (e.key === TAG_KEY || e.key === NOTE_KEY) decorate(); }); // změna v jiné kartě
+      tagBtn.addEventListener('click', () => openTagList());
+      listBtn.addEventListener('click', openNotesList);
+      body.parentElement.before(tagBtn, listBtn);
     }
 
     if (!isOn('wasd')) return;
@@ -5065,7 +5227,7 @@
   }
 
   // N5: všechny poznámky na jednom místě, hledání podle textu a štítku, mazání.
-  function openNotesList(onChange) {
+  function openNotesList() {
     if (document.querySelector('.cgp-notes')) return;
     const wrap = el('div', 'cgp-help cgp-notes');
     const box = el('div');
@@ -5079,29 +5241,29 @@
     q.setAttribute('aria-label', 'Hledat v poznámkách');
     const tag = el('select', 'cgp-notes-q');
     tag.setAttribute('aria-label', 'Štítek');
-    [['*', 'všechny štítky'], ...Object.entries(TAGS)].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; tag.append(o); });
+    [['*', 'všechny štítky'], ...loadTags().tags.map((t) => [t.id, t.n])].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; tag.append(o); });
     const list = el('div', 'cgp-notes-list');
     const prev = document.activeElement;
     const close = () => { wrap.remove(); prev && prev.focus && prev.focus(); };
     const draw = () => {
-      const notes = loadNotes();
+      const notes = loadNotes(), store = loadTags();
+      const ids = (id) => (store.player[id] || { t: [] }).t;
       const needle = q.value.trim().toLowerCase();
       const rows = Object.entries(notes)
         .filter(([, n]) => n && typeof n === 'object')
-        .filter(([, n]) => tag.value === '*' || (n.tag || '') === tag.value)
+        .filter(([id]) => tag.value === '*' || ids(id).includes(tag.value))
         .filter(([id, n]) => !needle || [n.n, n.text, id].some((x) => String(x || '').toLowerCase().includes(needle)))
         .sort((a, b) => String(a[1].n || a[0]).localeCompare(String(b[1].n || b[0]), 'cs'));
       list.replaceChildren(...(rows.length ? rows.map(([id, n]) => {
         const r = el('div', 'cgp-notes-row');
         const head = el('div');
-        head.append(el('b', '', n.n || 'Hráč #' + id));
-        if (n.tag && TAGS[n.tag]) head.append(el('span', 'cgp-pill cgp-' + n.tag, TAGS[n.tag]));
+        head.append(el('b', '', n.n || 'Hráč #' + id), ...tagsOf(store, ids(id)).flatMap((t) => [' ', tagPill(t)]));
         const del = el('button', 'cgp-btn', 'Smazat');
         del.type = 'button';
         del.setAttribute('aria-label', 'Smazat poznámku ' + (n.n || id));
         del.addEventListener('click', () => {
           if (!confirm('Smazat poznámku k hráči ' + (n.n || id) + '?')) return;
-          const all = loadNotes(); delete all[id]; saveNotes(all); draw(); redrawNotes(); onChange();
+          const all = loadNotes(); delete all[id]; saveNotes(all); draw(); redrawNotes();
         });
         r.append(head, el('div', 'cgp-mut', typeof n.text === 'string' ? n.text : ''), del);
         return r;
@@ -5120,66 +5282,129 @@
     q.focus();
   }
 
-  function noteButton(id, name, note) {
-    const b = el('button', 'cgp-note' + (note ? ' has' : ''));
-    b.type = 'button';
-    b.dataset.id = id;
-    b.dataset.v = JSON.stringify(note || null);
-    b.setAttribute('aria-label', 'Poznámka k hráči ' + name);
-    b.title = note && note.text ? note.text : 'Přidat poznámku';
-    b.append(el('span', '', '📝'));
-    if (note && TAGS[note.tag] && note.tag) b.append(el('span', 'cgp-pill cgp-' + note.tag, TAGS[note.tag]));
-    b.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); openNote(b, id, name); });
-    return b;
+  // Moje štítky: název, barva, kde všude jsou (souřadnice = odkaz do Galaxie), sundání a smazání.
+  function openTagList(fresh) {
+    if (document.querySelector('.cgp-notes')) return;
+    const wrap = el('div', 'cgp-help cgp-notes');
+    const box = el('div');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Moje štítky');
+    const list = el('div');
+    const prev = document.activeElement;
+    const close = () => { wrap.remove(); prev && prev.focus && prev.focus(); };
+    const change = (fn) => { const s = loadTags(); fn(s); saveTags(s); redrawNotes(); };
+    const drop = (s, kind, k, id) => { const e = s[kind][k]; if (!e) return; e.t = e.t.filter((x) => x !== id); if (!e.t.length) delete s[kind][k]; };
+    const draw = () => {
+      const s = loadTags();
+      list.replaceChildren(...s.tags.map((t) => {
+        const r = el('div', 'cgp-tl'), h = el('div', 'cgp-tl-h'), c = el('input'), n = el('input', 'cgp-notes-q'), del = el('button', 'cgp-btn', 'Smazat');
+        c.type = 'color'; c.value = t.c; c.setAttribute('aria-label', 'Barva štítku ' + t.n);
+        c.addEventListener('input', () => change((x) => { const q = x.tags.find((y) => y.id === t.id); if (q) q.c = c.value; }));
+        n.type = 'text'; n.value = t.n; n.maxLength = 20; n.setAttribute('aria-label', 'Název štítku');
+        n.addEventListener('input', () => { if (n.value.trim()) change((x) => { const q = x.tags.find((y) => y.id === t.id); if (q) q.n = n.value.trim(); }); });
+        n.addEventListener('blur', () => { if (!n.value.trim()) n.value = (loadTags().tags.find((y) => y.id === t.id) || t).n; }); // prázdný název nejde
+        const at = ['planet', 'player'].flatMap((kind) => Object.entries(s[kind]).filter(([, e]) => e.t.includes(t.id)).map(([k, e]) => [kind, k, e]));
+        del.type = 'button';
+        del.setAttribute('aria-label', 'Smazat štítek ' + t.n);
+        del.addEventListener('click', () => {
+          if (at.length && !confirm('Smazat štítek „' + n.value + '“? Zmizí z ' + at.length + ' míst.')) return;
+          change((x) => { x.tags = x.tags.filter((y) => y.id !== t.id); ['planet', 'player'].forEach((kind) => Object.keys(x[kind]).forEach((k) => drop(x, kind, k, t.id))); });
+          draw(); add.focus();
+        });
+        h.append(c, n, del);
+        const where = el('div', 'cgp-tl-w cgp-mut');
+        at.forEach(([kind, k, e]) => {
+          const i = el('span');
+          if (kind === 'planet') {
+            const a = el('a', '', '[' + k + ']'), [g, y, p] = k.split(':');
+            a.href = '/' + UNI + '/galaxy?galaxy=' + g + '&system=' + y + '&position=' + p;
+            i.append(a, ' ' + e.n);
+          } else i.append('hráč ' + (e.n || '#' + k));
+          const x = el('button', '', '✕');
+          x.type = 'button';
+          x.title = 'Sundat štítek';
+          x.setAttribute('aria-label', 'Sundat štítek ' + t.n + ': ' + (kind === 'planet' ? k : e.n || k));
+          x.addEventListener('click', () => { change((s2) => drop(s2, kind, k, t.id)); draw(); add.focus(); });
+          i.append(x);
+          where.append(i);
+        });
+        if (!at.length) where.textContent = 'Zatím nikde.';
+        r.append(h, where);
+        return r;
+      }));
+      if (!s.tags.length) list.append(el('div', 'cgp-mut', 'Nemáš žádný štítek. Přidej první.'));
+    };
+    const add = el('button', 'cgp-btn pri', '+ Nový štítek');
+    add.type = 'button';
+    add.style.marginTop = '12px';
+    const addNew = () => {
+      change((s) => s.tags.push({ id: 't' + Date.now().toString(36), n: 'nový štítek', c: TAG_COLORS.find((c) => !s.tags.some((t) => t.c === c)) || TAG_COLORS[s.tags.length % TAG_COLORS.length] }));
+      draw();
+      const i = [...list.querySelectorAll('input[type=text]')].pop();
+      if (i) { i.focus(); i.select(); }
+    };
+    add.addEventListener('click', addNew);
+    box.append(modalHead('🏷 Moje štítky', close), list, add);
+    wrap.append(box);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+    document.body.append(wrap);
+    draw();
+    if (fresh) addNew(); else add.focus();
   }
 
-  function openNote(anchor, id, name) {
+  // Menu u planety: nahoře štítky jen této planety, pod nimi štítky všech planet hráče a poznámka. Vše se uloží hned.
+  function openTags(anchor, w) {
     document.querySelector('.cgp-pop')?.remove();
-    const notes = loadNotes();
-    const cur = notes[id] || { text: '', tag: '' };
-    const pop = el('div', 'cgp-pop');
+    const pop = el('div', 'cgp-pop cgp-tpop');
     pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', 'Poznámka k hráči ' + name);
-    const sel = el('select');
-    for (const [v, t] of Object.entries(TAGS)) { const o = el('option', '', t); o.value = v; o.selected = v === cur.tag; sel.append(o); }
-    const ta = el('textarea');
-    ta.maxLength = 300;
-    ta.value = typeof cur.text === 'string' ? cur.text : '';
-    ta.placeholder = 'Poznámka (jen v tomto prohlížeči)';
-    const save = el('button', 'pri', 'Uložit');
-    const del = el('button', '', 'Smazat');
-    const close = () => { pop.remove(); anchor.isConnected && anchor.focus(); };
-    save.type = del.type = 'button';
-    save.addEventListener('click', () => {
-      const n = loadNotes();
-      const text = ta.value.trim().slice(0, 300);
-      if (text || sel.value) n[id] = { text, tag: TAGS[sel.value] ? sel.value : '', n: String(name).slice(0, 40) }; else delete n[id];
-      saveNotes(n);
-      pop.remove();
-      redrawNotes();
-      document.querySelector('.cgp-note[data-id="' + id + '"]')?.focus();
-    });
-    del.addEventListener('click', () => {
-      const n = loadNotes(); delete n[id]; saveNotes(n); pop.remove();
-      redrawNotes();
-      document.querySelector('.cgp-note[data-id="' + id + '"]')?.focus();
-    });
-    pop.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save.click(); }
-    });
-    const act = el('div', 'act');
-    act.append(del, save);
-    pop.append(modalHead('📝 ' + name, close), ta, sel, act);
+    pop.setAttribute('aria-label', 'Štítky: ' + w.name);
+    const off = (e) => { if (pop.isConnected && pop.contains(e.target)) return; gone(); };
+    const gone = () => { pop.remove(); anchor.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', off); };
+    const close = () => { gone(); anchor.isConnected && anchor.focus(); };
+    const part = (title, kind, key, meta) => {
+      const set = el('div', 'set'), on = (s) => (kind === 'planet' ? tagPlanet(s, key, meta.o) : (s.player[key] || { t: [] }).t);
+      const s0 = loadTags();
+      s0.tags.forEach((t) => {
+        const b = tagPill(t, 'button');
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(on(s0).includes(t.id)));
+        b.addEventListener('click', () => { const s = tagToggle(loadTags(), kind, key, t.id, meta); saveTags(s); b.setAttribute('aria-pressed', String(on(s).includes(t.id))); redrawNotes(); });
+        set.append(b);
+      });
+      if (!s0.tags.length) set.append(el('span', 'cgp-mut', 'Nemáš žádný štítek.'));
+      pop.append(el('h4', '', title), set);
+    };
+    pop.append(modalHead('🏷 Štítky', close));
+    if (w.coord) part('Jen planeta ' + w.name + ' [' + w.coord + ']', 'planet', w.coord, { o: w.owner, n: w.name.slice(0, 40) });
+    if (w.id) {
+      part('Všechny planety: ' + w.who, 'player', w.id, { n: w.who.slice(0, 40) });
+      const ta = el('textarea'), cur = loadNotes()[w.id];
+      ta.maxLength = 300;
+      ta.value = cur && typeof cur.text === 'string' ? cur.text : '';
+      ta.placeholder = 'Poznámka k hráči (nemusíš vyplnit)';
+      ta.setAttribute('aria-label', 'Poznámka k hráči ' + w.who);
+      ta.addEventListener('input', () => {
+        const n = loadNotes(), text = ta.value.trim().slice(0, 300);
+        if (text) n[w.id] = { text, n: w.who.slice(0, 40) }; else delete n[w.id];
+        saveNotes(n);
+        redrawNotes();
+      });
+      pop.append(ta);
+    }
+    const add = el('button', '', '+ Nový štítek');
+    add.type = 'button';
+    add.addEventListener('click', (e) => { e.stopPropagation(); close(); openTagList(true); });
+    pop.append(add);
+    pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
     document.body.append(pop);
-    const r = anchor.getBoundingClientRect();
-    pop.style.top = window.scrollY + r.bottom + 4 + 'px';
-    pop.style.left = Math.max(8, Math.min(window.scrollX + r.left, window.scrollX + document.documentElement.clientWidth - pop.offsetWidth - 8)) + 'px';
-    ta.focus();
-    setTimeout(() => document.addEventListener('click', function off(e) {
-      if (!pop.isConnected) return document.removeEventListener('click', off);
-      if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener('click', off); }
-    }), 0);
+    anchor.setAttribute('aria-expanded', 'true');
+    const r = anchor.getBoundingClientRect(), up = r.bottom + pop.offsetHeight + 12 > innerHeight && r.top > pop.offsetHeight + 12;
+    pop.style.top = scrollY + (up ? r.top - pop.offsetHeight - 4 : r.bottom + 4) + 'px';
+    pop.style.left = Math.max(8, scrollX + Math.min(r.right, document.documentElement.clientWidth - 8) - pop.offsetWidth) + 'px';
+    (pop.querySelector('.set button') || add).focus({ preventScroll: true });
+    setTimeout(() => { if (pop.isConnected) document.addEventListener('click', off); }, 0);
   }
 
   // ---------- P4: klávesové zkratky (jen přechod na stránku) ----------
@@ -6360,7 +6585,7 @@
   const SPEED_KEY = 'cgplus:speed:' + UNI;
   const FLEETK_KEY = 'cgplus:fleetk:' + UNI;
   const fleetK = () => Number(loadObj(FLEETK_KEY).k) || FLEET_K[UNI] || 5;
-  const galN = () => Number(document.getElementById('target-galaxy')?.max) || CG_GAL[UNI] || 0;
+  const galN = () => Number((document.getElementById('target-galaxy') || document.getElementById('galaxy-input'))?.max) || CG_GAL[UNI] || 0;
   // Rychlosti lodí z bublin karet na stránce Flotila („Rychlost 16.150“); jinde poslední uložené.
   const shipSpeeds = () => {
     const out = {};
@@ -7413,7 +7638,7 @@
     if (!b) return;
     const nv = updNewer();
     b.querySelector('.cgp-dot')?.classList.toggle('upd', nv);
-    b.title = nv ? 'Je nová verze ' + updState.ver + '. Klik: Nastavení → Aktualizace.' : 'CozmoGame Plus je aktivní. Klik pro nastavení.';
+    b.title = nv ? 'Je nová verze ' + updState.ver + '. Klik: Nastavení → Kurz, záloha, verze.' : 'CozmoGame Plus je aktivní. Klik pro nastavení.';
   };
   const updCheck = () => fetch(REPO_META + '?t=' + Date.now(), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' })
     .then((r) => (r.ok ? r.text() : Promise.reject(new Error('HTTP ' + r.status))))
@@ -7571,7 +7796,7 @@
       try { localStorage.setItem(WATCH_KEY, JSON.stringify({ ...wc, sound: !wc.sound })); } catch (e) { return; }
       tick();
     });
-    pSnd.title = 'Zvuk při útoku. Klik: ztlumit nebo zapnout. Tón a hlasitost: ⚙ Nastavení → Hlídka útoků.';
+    pSnd.title = 'Zvuk při útoku. Klik: ztlumit nebo zapnout. Tón a hlasitost: ⚙ Nastavení → Upozornění.';
     const pDc = pill('dc', openSettings);
     pDc.title = 'Discord webhook je nastavený. Klik: Nastavení.';
     pDc.append(el('i', '', '●'), el('span', '', 'Discord'));
@@ -7626,7 +7851,7 @@
     R.setAttribute('aria-label', 'Boční panel vpravo');
     document.body.append(L, R);
     const save = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(cfg)); } catch (e) { /* plné úložiště */ } };
-    const TITLE = { utok: '⚠ Útoky na mě', radce: '🧭 Rádce · co stavět', flotily: '🚀 Moje letící flotily', exp: '🛰 Expedice a sloty', fronty: '🏗 Fronty planet', pirati: '☠ Nejlepší piráti' };
+    const TITLE = { utok: '⚠ Útoky na mě', radce: '🧭 Rádce · co stavět', flotily: '🚀 Moje letící flotily', exp: '🛰 Expedice a sloty', fronty: '🏗 Fronty planet', pirati: '☠ Nejlepší piráti', stitky: '🏷 Moje štítky' };
     const live = (at, pre) => { const s = el('span', 't'); s.dataset.at = String(at); s.dataset.pre = pre || ''; return s; };
     const row = (href, dot, name, mut, t, k) => {
       const r = el(href ? 'a' : 'div', 'cgp-sr');
@@ -7728,6 +7953,28 @@
           b.append(row('/' + UNI + '/fleet?galaxy=' + g + '&system=' + s + '&position=' + q + '&mission=attack', '', '[' + p.c + ']', p.pi ? 'zmizí ' + leftText(p.pi, now) : 'pirát', t, 'p' + p.c));
         });
       },
+    };
+    body.stitky = (b, h) => {
+      const groups = sideTags(loadTags()), all = groups.reduce((n, g) => n + g.rows.length, 0);
+      if (all) h.textContent = String(all);
+      else b.append(el('div', 'cgp-sm', 'Zatím nic. Označ planetu v Galaxii ikonou štítku vpravo v řádku.'));
+      let left = 12; // delší seznam ukáže okno Moje štítky
+      groups.forEach((g) => {
+        if (left <= 0) return;
+        const hd = el('div', 'cgp-stag');
+        hd.append(tagPill(g.t), el('span', '', String(g.rows.length)));
+        b.append(hd);
+        g.rows.slice(0, left).forEach((x) => {
+          const [ga, sy, po] = x.c.split(':');
+          b.append(row(x.c ? '/' + UNI + '/galaxy?galaxy=' + ga + '&system=' + sy + '&position=' + po : '', g.t.c, x.c ? '[' + x.c + ']' : x.n,
+            x.c ? [x.n, x.who].filter(Boolean).join(' · ') : 'všechny planety hráče', '', g.t.id + x.c));
+        });
+        left -= g.rows.length;
+      });
+      const m = el('button', 'cgp-sedit', all > 12 ? 'Všech ' + all + ' a úpravy' : 'Upravit štítky');
+      m.type = 'button';
+      m.addEventListener('click', () => openTagList());
+      b.append(m);
     };
     let drag = '';
     const move = (k, side, i) => {
@@ -7859,6 +8106,7 @@
       if (k) [...document.querySelectorAll('.cgp-side [data-k]')].find((a) => a.dataset.k === k)?.focus(); // obnova vezme fokus: vrátit
     };
     draw();
+    redrawSide = () => { if (!editing) draw(); };
     addEventListener('resize', onResize);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) show(''); });
     addEventListener('storage', (e) => { if (!editing && !document.hidden && e.key && /^cgplus:/.test(e.key)) draw(); });
@@ -7877,6 +8125,7 @@
   if (PAGE === 'shipyard' && isOn('detail')) run(() => units(() => shipsData, 'selectShip', 'ship-detail')); // eslint-disable-line no-undef
   if (PAGE === 'defense' && isOn('detail')) run(() => units(() => defensesData, 'selectDefense', 'defense-detail')); // eslint-disable-line no-undef
   if (PAGE === 'galaxy') run(galaxy);
+  if (PAGE === 'fleet') run(shipSpeeds); // uloží rychlosti lodí pro dobu letu v Galaxii
   if (inGame && isOn('scan')) run(scanColors); // okno skenu má Galaxie i Piráti
   if (inGame) run(topbar);
   if (inGame) run(() => { paintUpd(); updCheck(); }); // tichá kontrola nové verze na GitHubu
