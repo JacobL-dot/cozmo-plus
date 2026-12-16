@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.35.0
+// @version      1.35.1
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1775,6 +1775,14 @@
     return { store: s, notes: left, moved };
   };
   // Štítek planety platí jen pro toho, komu patřila: po zmizení piráta nebo osídlení jiným hráčem se neukáže.
+  // první adresa, ve které je galaxie i systém → 'g:s', jinak ''
+  const sysOf = (...urls) => {
+    for (const u of urls) {
+      const q = new URLSearchParams(String(u || '').split('?')[1] || ''), g = q.get('galaxy'), s = q.get('system');
+      if (/^\d+$/.test(g) && /^\d+$/.test(s)) return g + ':' + s;
+    }
+    return '';
+  };
   const tagPlanet = (store, coord, owner) => { const p = store.planet[coord]; return p && p.o === owner ? p.t : []; };
   const tagToggle = (store, kind, key, id, meta) => {
     const cur = kind === 'planet' ? tagPlanet(store, key, meta.o) : (store.player[key] || { t: [] }).t;
@@ -1811,7 +1819,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -5063,10 +5071,11 @@
   const tagPill = (t, tag) => { const s = el(tag || 'span', 'cgp-tag', t.n); s.title = t.n; s.style.setProperty('--c', t.c); s.style.setProperty('--ink', tagInk(t.c)); return s; };
 
   let redrawNotes = () => {}, redrawPirates = () => {}, redrawSide = () => {};
-  // Systém čteme z odkazů v tabulce. Adresa a pole nahoře se mění dřív než řádky a po chybě načtení by neseděly.
+  // Systém čteme z odkazů v tabulce. Kde žádné nejsou (samí hráči, na které nejde útočit), platí adresa stránky, jinak pole nahoře.
+  // Adresa se mění dřív než řádky, proto si každý řádek souřadnice zapamatuje hned po načtení (cgpWho).
   const tableSys = (body) => {
-    const q = new URLSearchParams((body.querySelector('a[href*="galaxy="][href*="system="]')?.getAttribute('href') || '').split('?')[1] || '');
-    return /^\d+$/.test(q.get('galaxy')) && /^\d+$/.test(q.get('system')) ? q.get('galaxy') + ':' + q.get('system') : '';
+    const def = (id) => document.getElementById(id)?.defaultValue;
+    return sysOf(body.querySelector('a[href*="galaxy="][href*="system="]')?.getAttribute('href'), location.search, '?galaxy=' + def('galaxy-input') + '&system=' + def('system-input'));
   };
 
   // Piráti: velký a drobný „(t)“ mají každý svou barvu, před tlačítky je doba letu z nejbližší mé planety.

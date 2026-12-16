@@ -1951,4 +1951,14 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(setFind(SEC, 'xyzq'), []);
 }
 
+// systém v Galaxii: odkaz v tabulce, jinak adresa stránky, jinak pole nahoře
+{
+  const { sysOf } = require('../cozmo-plus.user.js');
+  const link = '/atlas/fleet?mission=attack&galaxy=4&system=79&position=3', pole = '?galaxy=1&system=2';
+  assert.strictEqual(sysOf(link, '?galaxy=2&system=385', pole), '4:79', 'odkaz má přednost před adresou');
+  assert.strictEqual(sysOf(undefined, '?galaxy=2&system=385&position=10', pole), '2:385', 'systém bez odkazů');
+  assert.strictEqual(sysOf(undefined, '', pole), '1:2');
+  assert.strictEqual(sysOf(undefined, '?galaxy=2', '?galaxy=undefined&system=undefined'), '');
+}
+
 console.log('OK – všechny testy výpočtů prošly');

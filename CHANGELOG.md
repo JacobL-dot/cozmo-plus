@@ -1,5 +1,8 @@
 # Changelog – CozmoGame Plus
 
+## 1.35.1 – 2026-12-16
+- **Oprava štítků:** v systému, kde na nikoho nejde útočit, chyběla v menu štítků část „Jen planeta“. Teď tam je všude.
+
 ## 1.35.0 – 2026-12-16
 - **Vlastní štítky v Galaxii:** klikni na ikonu štítku vpravo v řádku. Nahoře označíš jen tu planetu, pod tím všechny planety hráče. Jedna planeta i hráč můžou mít víc štítků, řádek se obarví podle prvního. Fungují i u pirátů. Řádky tabulky zůstanou stejně velké.
 - **Piráti barvou:** velcí piráti jsou oranžoví, drobní „(t)“ modří. U každého je ✈ doba letu z tvé nejbližší planety. Počítá se podle recyklátoru; jinou loď i obě barvy vybereš v Nastavení → Galaxie a piráti.
