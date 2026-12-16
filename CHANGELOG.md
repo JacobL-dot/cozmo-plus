@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.33.0 – 2026-12-16
+- **⚠ Útoky na mě:** nový blok v bočním panelu. U každého útoku na tvou planetu (hráč, pirát i mimozemšťané) ukazuje, za jak dlouho dopadne, přesný čas dopadu a počet lodí. Čas je tvůj i herní, protože hra má jiné hodiny. Blok je nahoře vlevo; doprava ho dáš přes ✎ Upravit.
+- **🚀 Moje letící flotily:** útoky a sběry jsou zvlášť na dopad a návrat, expedice a ostatní na tam a zpět. Každá flotila se počítá jednou, podle toho, kde právě je.
+
 ## 1.32.0 – 2026-12-16
 - **Sken falangy (Galaxie i Piráti):** útoky z tvých planet jsou teď tyrkysové. Jinou barvu vybereš v Nastavení → Galaxie → Sken falangy, platí hned. Útoky ostatních hráčů zůstanou červené. U spojeného útoku (svazu) se obarví jen tvoje flotily; celý řádek jen tehdy, když jsou všechny tvoje. Vypneš to tamtéž.
 - **Oprava Nastavení:** když jsi Nastavení zavřel a bez obnovení stránky znovu otevřel, další změna vrátila tu předchozí. Teď zůstanou obě.

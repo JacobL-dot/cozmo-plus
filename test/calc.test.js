@@ -1813,23 +1813,27 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 // Boční panely (1.31.0)
 {
   const { sideCfg, sideFleets, sideExp, sideQueues, sidePirates } = require('../cozmo-plus.user.js');
-  assert.deepStrictEqual(sideCfg({}), { l: ['radce', 'flotily', 'exp'], r: ['fronty', 'pirati'] }, 'výchozí rozvržení');
+  assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati'], v: 2 }, 'výchozí rozvržení');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['radce'], v: 2 }, 'rozvržení z 1.31: nový blok se ukáže');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['utok'], 'útoky jdou dát vpravo');
   assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'pirati']);
-  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'] }), { l: ['exp'], r: ['pirati'] }, 'jen známé bloky, každý jednou');
-  assert.deepStrictEqual(sideCfg({ l: [], r: [] }), { l: [], r: [] }, 'všechno schované zůstane schované');
+  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['pirati'], v: 2 }, 'jen známé bloky, každý jednou');
+  assert.deepStrictEqual(sideCfg({ l: [], r: [], v: 2 }), { l: [], r: [], v: 2 }, 'všechno schované zůstane schované');
   const mine = new Set(['4:83:6']);
   const rows = [
     { id: '1', from: '4:83:6', to: '4:80:13', at: 500, back: false, mission: 'Útok', atk: true },
     { id: '1', from: '4:83:6', to: '4:80:13', at: 900, back: true, mission: 'Útok', atk: true },
     { id: '2', from: '4:83:6', to: '4:93:10', at: 600, back: false, mission: 'Útok · Vytvořit svaz', atk: true },
     { id: '3', from: '4:83:6', to: '4:134:16', at: 300, back: true, mission: 'Expedice' },
+    { id: '5', from: '4:83:6', to: '4:80:13', at: 700, back: true, mission: 'Útok', atk: true },
     { id: '4', from: '4:83:6', to: '4:134:16', at: 50, back: false, mission: 'Expedice' },
     { id: '4', from: '4:83:6', to: '4:134:16', at: 400, back: true, mission: 'Expedice' },
     { id: '9', from: '9:9:9', to: '4:83:6', at: 200, back: false, mission: 'Útok', atk: true },
   ];
   const g = sideFleets(rows, mine, 100);
-  assert.deepStrictEqual(g.map((x) => [x.mission, x.n, x.at, x.back]), [['Expedice', 2, 300, true], ['Útok', 2, 500, false]], 'cizí útok ne, každá flotila jednou');
-  assert.deepStrictEqual(g[1].tos, ['4:80:13', '4:93:10']);
+  assert.deepStrictEqual(g.map((x) => [x.mission, x.leg, x.n, x.at]), [['Útok', 'dopad', 2, 500], ['Útok', 'návrat', 1, 700], ['Expedice', 'zpět', 2, 300]], 'cizí útok ne, každá flotila jednou, dopad a návrat zvlášť');
+  assert.deepStrictEqual(g[0].tos, ['4:80:13', '4:93:10']);
+  assert.deepStrictEqual(sideFleets([{ id: '1', from: '4:83:6', to: '4:93:10', at: 9, back: false, mission: 'Sběr trosek' }, { id: '2', from: '4:83:6', to: '4:85:16', at: 5, back: false, mission: 'Těžba asteroidů' }, { id: '3', from: '4:83:6', to: '4:93:10', at: 7, back: true, mission: 'Sběr trosek' }], mine, 1).map((x) => x.mission + ' ' + x.leg), ['Sběr trosek dopad', 'Sběr trosek návrat', 'Těžba asteroidů tam']);
   assert.deepStrictEqual(sideExp(rows, 100), { n: 2, first: 300 });
   assert.deepStrictEqual(sideExp([], 0), { n: 0, first: 0 });
   const q = sideQueues([{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }],

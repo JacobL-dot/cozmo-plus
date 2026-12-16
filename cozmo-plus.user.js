@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.32.0
+// @version      1.33.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -872,16 +872,20 @@
   const scanMine = (origins, mine) => origins.length > 0 && origins.every((c) => !!c && mine.has(c));
 
   // ---------- Boční panely (1.31.0): čisté výpočty bloků ----------
-  const SIDE_BLOCKS = ['radce', 'flotily', 'exp', 'fronty', 'pirati'];
+  const SIDE_BLOCKS = ['utok', 'radce', 'flotily', 'exp', 'fronty', 'pirati'];
   // Rozvržení { l: [...], r: [...] }: jen známé bloky, každý nejvýš jednou. Blok, který chybí v obou, je schovaný.
   const sideCfg = (o) => {
     const c = o && typeof o === 'object' ? o : {};
-    if (!Array.isArray(c.l) && !Array.isArray(c.r)) return { l: ['radce', 'flotily', 'exp'], r: ['fronty', 'pirati'] };
+    if (!Array.isArray(c.l) && !Array.isArray(c.r)) return { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati'], v: 2 };
     const seen = new Set();
     const pick = (a) => (Array.isArray(a) ? a : []).filter((k) => SIDE_BLOCKS.includes(k) && !seen.has(k) && seen.add(k));
-    return { l: pick(c.l), r: pick(c.r) };
+    const out = { l: pick(c.l), r: pick(c.r), v: 2 };
+    if (c.v !== 2 && !seen.has('utok')) out.l.unshift('utok'); // rozvržení z 1.31 blok neznalo: ukázat, ne brát jako schovaný
+    return out;
   };
-  // Moje letící flotily podle mise: u každé flotily nejbližší událost (dopad tam, nebo návrat). mine = souřadnice mých planet.
+  // Moje letící flotily podle mise a směru: u každé flotily nejbližší událost (dopad tam, nebo návrat). mine = souřadnice mých planet.
+  // Pořadí je pevné: útoky, sběry, expedice, ostatní; vždy nejdřív tam, pak zpět.
+  const sideLeg = (m, back) => (/útok|attack|sběr|trosek/i.test(m) ? (back ? 'návrat' : 'dopad') : back ? 'zpět' : 'tam');
   const sideFleets = (rows, mine, now) => {
     const next = new Map();
     rows.forEach((f, i) => {
@@ -892,13 +896,15 @@
     const g = new Map();
     for (const f of next.values()) {
       const m = String(f.mission || '?').replace(/\s*·.*$/, '').trim() || '?';
-      if (!g.has(m)) g.set(m, { mission: m, color: f.color || '', n: 0, tos: [], at: f.at, back: f.back });
-      const x = g.get(m);
+      const key = m + (f.back ? '<' : '>');
+      if (!g.has(key)) g.set(key, { mission: m, leg: sideLeg(m, f.back), color: f.color || '', n: 0, tos: [], at: f.at, back: !!f.back });
+      const x = g.get(key);
       x.n++;
       if (f.to && !x.tos.includes(f.to)) x.tos.push(f.to);
-      if (f.at < x.at) { x.at = f.at; x.back = f.back; }
+      if (f.at < x.at) x.at = f.at;
     }
-    return [...g.values()].sort((a, b) => a.at - b.at);
+    const ord = (m) => { const i = [/útok|attack/i, /sběr|trosek/i, /expedi/i].findIndex((r) => r.test(m)); return i < 0 ? 3 : i; };
+    return [...g.values()].sort((a, b) => ord(a.mission) - ord(b.mission) || a.mission.localeCompare(b.mission, 'cs') || a.back - b.back);
   };
   // Expedice: kolik jich letí (různá id) a kdy se první vrátí domů.
   const sideExp = (rows, now) => {
@@ -1887,6 +1893,8 @@
     .cgp-sx:hover,.cgp-sx:focus-visible{background:rgba(88,166,255,.25);color:#fff}
     .cgp-sr{display:flex;align-items:baseline;gap:8px;padding:4px 0;border-top:1px solid rgba(240,246,252,.07);color:#e6edf3;text-decoration:none;min-width:0}
     .cgp-sb h3+.cgp-sr{border-top:0}
+    .cgp-sr.sub{border-top:0;padding:0 0 3px 16px;font-size:12px}
+    .cgp-sr.sub .n{color:#8b949e}
     a.cgp-sr:hover .n,a.cgp-sr:focus-visible .n{color:#58a6ff}
     .cgp-sr .d{width:8px;height:8px;border-radius:50%;flex:none;align-self:center}
     .cgp-sr .n{white-space:nowrap}
@@ -2438,7 +2446,7 @@
     { n: 'Obecné', c: '#8b949e', w: 'všude', f: [
       ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
       ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.'],
-      ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: rádce, letící flotily, expedice a sloty, fronty planet, piráti. ✎ Upravit pod panelem vybere bloky a strany.']] },
+      ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti. ✎ Upravit pod panelem vybere bloky a strany.']] },
   ];
   const PRESET_MIN = ['planets', 'timers', 'compact', 'bar', 'empire', 'spy', 'waves', 'clock'];
 
@@ -7580,7 +7588,7 @@
     R.setAttribute('aria-label', 'Boční panel vpravo');
     document.body.append(L, R);
     const save = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(cfg)); } catch (e) { /* plné úložiště */ } };
-    const TITLE = { radce: '🧭 Rádce · co stavět', flotily: '🚀 Moje letící flotily', exp: '🛰 Expedice a sloty', fronty: '🏗 Fronty planet', pirati: '☠ Nejlepší piráti' };
+    const TITLE = { utok: '⚠ Útoky na mě', radce: '🧭 Rádce · co stavět', flotily: '🚀 Moje letící flotily', exp: '🛰 Expedice a sloty', fronty: '🏗 Fronty planet', pirati: '☠ Nejlepší piráti' };
     const live = (at, pre) => { const s = el('span', 't'); s.dataset.at = String(at); s.dataset.pre = pre || ''; return s; };
     const row = (href, dot, name, mut, t, k) => {
       const r = el(href ? 'a' : 'div', 'cgp-sr');
@@ -7594,6 +7602,26 @@
     const mineOf = () => new Set(planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean));
     const rowsOf = () => [...document.querySelectorAll('#fleet-bar .fleet-row')].map(readFleetRow).filter(Boolean);
     const body = {
+      utok: (b, h) => {
+        const mine = mineOf(), now = nowAbs();
+        const list = incomingAttacks(rowsOf(), mine).filter((f) => f.at > now).sort((x, y) => x.at - y.at);
+        if (!list.length) { b.append(el('div', 'cgp-sm', 'Nikdo na tebe neútočí (podle načtené stránky).')); return; }
+        h.textContent = String(list.length);
+        const names = {};
+        planetLinks().forEach((a) => { const c = coordKey(a.textContent); if (c) names[c] = names[c] || (a.querySelector('.truncate')?.textContent || '').trim(); });
+        const off = new Date().getTimezoneOffset() !== 0; // hra běží v UTC: tvoje hodiny se liší
+        list.slice(0, 5).forEach((f) => {
+          const t = live(f.at);
+          t.style.color = '#f85149';
+          t.style.fontWeight = '600';
+          const sub = (mut, time) => { const r = row('', '', mut, '', time); r.classList.add('sub'); return r; };
+          b.append(row('', '#f85149', names[f.to] || '[' + f.to + ']', names[f.to] ? '[' + f.to + ']' : '', t),
+            sub(f.alien ? '👽 mimozemšťané' : 'od ' + atkFrom(f), f.n > 0 ? f.n.toLocaleString('cs-CZ') + ' lodí' : 'počet lodí neznám'),
+            sub('dopad' + (off ? ' (tvůj čas)' : ''), new Date(f.at).toLocaleTimeString('cs-CZ')),
+            ...(off ? [sub('dopad (čas hry)', hms(f.at))] : []));
+        });
+        if (list.length > 5) b.append(el('div', 'cgp-sm', 'a další ' + (list.length - 5)));
+      },
       radce: (b, h) => {
         if (!RADCE_ON) { b.append(el('div', 'cgp-sm', 'Zapni Rádce růstu v ⚙ Nastavení.')); return; }
         const st = radceState(nowAbs());
@@ -7612,8 +7640,8 @@
         if (m) h.textContent = m[1] + ' / ' + m[2];
         const g = sideFleets(rowsOf(), mineOf(), Date.now());
         if (!g.length) { b.append(el('div', 'cgp-sm', 'Žádná tvoje flotila neletí.')); return; }
-        g.slice(0, 8).forEach((x) => b.append(row('', x.color || '#8b949e', x.mission + (x.n > 1 ? ' ×' + x.n : ''),
-          x.tos.slice(0, 2).map((c) => '[' + c + ']').join(', ') + (x.tos.length > 2 ? ' +' + (x.tos.length - 2) : ''), live(x.at, x.back ? 'návrat ' : ''))));
+        g.slice(0, 12).forEach((x) => b.append(row('', x.color || '#8b949e', x.mission + ' · ' + x.leg + (x.n > 1 ? ' ×' + x.n : ''),
+          x.tos.slice(0, 2).map((c) => '[' + c + ']').join(', ') + (x.tos.length > 2 ? ' +' + (x.tos.length - 2) : ''), live(x.at))));
       },
       exp: (b) => {
         const m = /(\d+)\s*\/\s*(\d+)\s*misí/.exec(document.getElementById('fleet-bar')?.parentElement?.textContent || '');
@@ -7726,7 +7754,7 @@
       });
     });
     const tick = () => {
-      const now = Date.now();
+      const now = nowAbs(); // hodiny hry: odpočet sedí s hrou, i když jdou hodiny počítače jinak
       document.querySelectorAll('.cgp-side [data-at]').forEach((s) => {
         const at = Number(s.dataset.at);
         s.textContent = at > now ? s.dataset.pre + fmtLeft((at - now) / 1000) : 'teď';
