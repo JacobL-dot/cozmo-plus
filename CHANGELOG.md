@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.38.0 – 2026-12-16
+- **Doplněk na telefonu:** widgety jsou v liště dole. U každé ikony vidíš živé číslo. Klepnutím na ikonu vyjede karta zdola, tahem do strany přejdeš na další widget a tahem hlavičky dolů kartu zavřeš. Při útoku ikona zčervená a ukazuje odpočet. Widgety přidáš nebo schováš tlačítkem ⋯ na konci lišty.
+- **Špionáž na telefonu:** každá zpráva je karta s velkými tlačítky Kořist, Simulovat, Sondy, archiv a koš. Nahoře je pruh řazení. Nic není za okrajem.
+- **Koš u zpráv (telefon i počítač):** v tabulce Špionáž je 🗑 zase vedle 📁. U ostatních zpráv z letů je koš hry červený a větší. Zprávu smaže jen tvůj klik. Rychlý dvojklik nesmaže další zprávu a nepošle druhé sondy. Archivovaná zpráva v archivu zůstane.
+- **Nastavení na telefonu** je přes celou obrazovku a části mají názvy. Přepínače a tlačítka jsou větší.
+- **Další drobnosti na telefonu:** záložka Archiv se vejde do řádku, ve zprávách jsou větší tlačítka a v simulátoru větší zaškrtávátka.
+
 ## 1.37.0 – 2026-12-16
 - **Widgety jdou zmenšit na ikonu:** čárka v hlavičce widgetu (nebo dvojklik na hlavičku) ho zmenší. Ikona dál ukazuje živé číslo, třeba odpočet, „2 stojí“ nebo „12/12“. Když na ni najedeš myší, uvidíš náhled; klik widget vrátí. Ikony stojí hned vedle hry. Dole zmenšíš nebo rozbalíš všechny najednou.
 - **Přesun bez úprav:** widget i ikonu rovnou přetáhni myší, i na druhou stranu. Menu ⋯ v hlavičce umí totéž z klávesnice a widget schová; „+ Přidat widget“ ho vrátí. Tlačítko ✎ Upravit už není potřeba.

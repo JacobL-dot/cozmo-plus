@@ -1859,7 +1859,8 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   }
   assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['utok', 'stitky'], 'útoky jdou dát vpravo');
   assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'pirati', 'stitky']);
-  const { sideSize } = require('../cozmo-plus.user.js');
+  const { sideSize, sideDock } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual([['', '', 375], ['', '', 1023], ['', '', 1024], ['mini', '', 900], ['', 'full', 800], ['', '', NaN]].map((x) => sideDock(...x)), [true, true, false, false, false, false], 'lišta dole jen na úzké obrazovce bez místa vedle hry');
   assert.deepStrictEqual([356, 262, 261, 164, 150, 149, 79, 34, 33, 0, NaN].map((x) => sideSize(x).m), ['full', 'full', 'small', 'small', 'small', 'mini', 'mini', 'mini', '', '', ''], 'velikost panelu podle místa');
   for (let x = 34; x < 600; x++) assert.ok(sideSize(x).w > 0 && sideSize(x).w <= x - 4, 'panel se vejde vedle hry: ' + x);
   assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['pirati', 'stitky'], v: 3 }, 'jen známé bloky, každý jednou');

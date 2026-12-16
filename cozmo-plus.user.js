@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.37.0
+// @version      1.38.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -890,6 +890,8 @@
   // Velikost panelu podle volného místa vedle hry (px): celý, úzký, jen ikony (klik panel otevře přes hru), nebo nic.
   const sideSize = (free) => (free >= 262 ? { m: 'full', w: Math.min(340, free - 32) } : free >= 150 ? { m: 'small', w: free - 16 }
     : free >= 34 ? { m: 'mini', w: Math.min(48, free - 4) } : { m: '', w: 0 });
+  // Vedle hry není místo a hra sama přešla na telefonní vzhled (pod 1024 px): widgety jdou do lišty dole.
+  const sideDock = (l, r, vw) => !l && !r && vw > 0 && vw < 1024;
   const SIDE_BLOCKS = ['utok', 'radce', 'flotily', 'exp', 'fronty', 'pirati', 'stitky'];
   // Co si panel pamatuje navíc: min = zmenšené na ikonu, f = filtry a řazení, fold = sbalené štítky, atk = útoky, které už kartu otevřely
   const SIDE_F = { fl: ['', 'atk', 'col', 'exp'], ps: ['', 'fly', 'end'], q: ['', 'stop'] };
@@ -1857,7 +1859,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { maxLevel, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2012,7 +2014,24 @@
     .cgp-set-ln a{color:var(--c-primary,#58a6ff);font-size:13px}
     .cgp-set-pct{min-width:42px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
     .cgp-set-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:49px;padding:8px 16px;border-top:1px solid var(--c-dark-600,#21262d);color:var(--c-dark-300,#8b949e);font-size:13px}
-    @media(max-width:640px){.cgp-set-nav{width:54px}.cgp-set-nav span,.cgp-set-nav small{display:none}.cgp-set-nav button{justify-content:center;padding:9px 0}.cgp-set-main{padding:12px}.cgp-set-h{padding:10px;gap:6px}}
+    @media(max-width:640px){
+      .cgp-set>div{width:100%!important;max-width:none!important;height:100dvh;max-height:none!important;margin:0!important;border:0!important;border-radius:0!important}
+      .cgp-set-h{flex-wrap:wrap;padding:8px 12px;gap:8px}
+      .cgp-set-h h2{flex:1}
+      .cgp-set-h input{order:9;flex:1 0 100%}
+      .cgp-set-mid{flex-direction:column}
+      .cgp-set-nav{width:auto;flex-direction:row;overflow:auto hidden;scrollbar-width:none;border-right:0;border-bottom:1px solid var(--c-dark-600,#21262d);padding:6px 12px}
+      .cgp-set-nav button{width:auto;min-height:44px;gap:6px;padding:0 12px;white-space:nowrap}
+      .cgp-set-nav small{display:none}
+      .cgp-set-main{padding:12px}
+      .cgp-set input:not([type=checkbox],[type=range]),.cgp-set select,.cgp-set-bt{min-height:44px;font-size:16px}
+      .cgp-set-h .cgp-set-bt{min-width:44px}
+      .cgp-set-tg{width:52px;height:30px}
+      .cgp-set-tg::after{width:24px;height:24px}
+      .cgp-set-tg[aria-checked="true"]::after{left:25px}
+      .cgp-set-tg::before{content:"";position:absolute;inset:-8px -6px}
+      .cgp-set-ln input[type=checkbox]{width:24px;min-height:24px}
+    }
     .cgp-watch-toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;background:#2a1215;border:1px solid #f85149;color:#f0f6fc;padding:10px 40px 10px 14px;max-width:min(560px,92vw);box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:13px;display:grid;gap:3px}
     .cgp-watch-toast b{color:#ff7b72}
     .cgp-watch-mut{color:#e3b341;font-size:12px}
@@ -2123,6 +2142,34 @@
     .cgp-side.small .cgp-wgn .n{white-space:normal;min-width:0}
     .cgp-side.small .cgp-wgd dl,.cgp-side.small .cgp-wgd .a{padding-left:6px}
     @media (prefers-reduced-motion:reduce){.cgp-wgd,.cgp-wgd>div,.cgp-wgx,.cgp-wgi,.cgp-wga button,.cgp-wgs svg{transition:none!important}}
+    /* telefon: lišta s widgety dole, karta vyjede nad ní; žluté tlačítko menu hry zůstane vlevo volné */
+    .cgp-dock:not([hidden]){display:flex;left:0;right:0;bottom:0;z-index:45;height:64px;max-height:none;gap:2px;align-items:center;padding:0 8px 0 68px;overflow:auto hidden;overscroll-behavior-x:contain;scrollbar-width:none;background:#0e1319;box-shadow:0 -1px 0 rgba(240,246,252,.12)}
+    .cgp-side.cgp-dock .cgp-wgi{flex:1 0 auto;width:auto;min-width:48px;height:54px;gap:4px;padding:0 5px;background:none;box-shadow:none}
+    .cgp-side.cgp-dock .cgp-wgi:not(.hot):not([aria-expanded=true]):hover{background:none}
+    .cgp-side.cgp-dock .cgp-wgi[aria-expanded=true]{background:#24425f}
+    .cgp-side.cgp-dock .cgp-wgi.hot{order:-1;background:#6b1d1f}
+    .cgp-side.cgp-dock .cgp-wgi em{font-size:12px;letter-spacing:0}
+    .cgp-docked main{padding-bottom:80px!important}
+    .cgp-docked #sidebar-menu-btn{bottom:8px;opacity:1;transform:none;pointer-events:auto}
+    .cgp-docked .cgp-ret{bottom:76px}
+    body:has(#sidebar.expanded) .cgp-dock{display:none}
+    .cgp-sheeton{overflow:hidden}
+    .cgp-wgp.sheet{inset:0 0 64px;display:flex;align-items:flex-end;background:rgba(1,4,9,.6)}
+    .cgp-wgp.sheet .cgp-wg{width:100%;max-width:640px;margin:0 auto;max-height:min(520px,100%);border-radius:20px 20px 0 0;box-shadow:0 -1px 0 rgba(240,246,252,.14)}
+    .cgp-wgp.sheet .cgp-wgh{position:relative;flex:none;min-height:60px;padding:12px 8px 4px 18px;touch-action:none}
+    .cgp-wgp.sheet .cgp-wgh::before{content:"";position:absolute;top:7px;left:50%;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:#484f58}
+    .cgp-wgp.sheet .cgp-wgh h3{font-size:17px}
+    .cgp-wgp.sheet .cgp-wgh .s{font-size:14px}
+    .cgp-wgp.sheet .cgp-wgx{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;color:#9aa4af}
+    .cgp-wgp.sheet .cgp-wgb{padding:0 14px 16px;font-size:14.5px;overscroll-behavior:contain}
+    .cgp-wgp.sheet .cgp-wgn,.cgp-wgp.sheet .cgp-wgs{min-height:44px;align-items:center}
+    .cgp-wgp.sheet .cgp-wgc{gap:8px}
+    .cgp-wgp.sheet .cgp-wgc button{min-height:40px;padding:0 14px;font-size:14px}
+    .cgp-wgp.sheet .cgp-wgd .a a{display:flex;align-items:center;min-height:44px;padding:0 16px}
+    .cgp-wgp.sheet .cgp-wge{min-height:44px;font-size:14px}
+    .cgp-wgp.sheet .cgp-sm{font-size:13.5px}
+    .cgp-docked .cgp-wgm{overflow:auto}
+    .cgp-docked .cgp-wgm button{min-height:44px;font-size:14px}
     .cgp-sp{display:inline-block;padding:0 7px;border-radius:999px;font-size:11px;background:rgba(63,185,80,.15);color:#7ee787}
     .cgp-sm{margin:0;padding:2px 4px;color:#9aa4af;font-size:12px;text-wrap:pretty}
     .cgp-ret{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:100000;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:999px;max-width:min(680px,94vw);background:rgba(28,33,40,.88);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(48,209,88,.4);box-shadow:0 12px 32px rgba(0,0,0,.5),0 0 0 4px rgba(48,209,88,.07);color:#f5f5f7;font:13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;animation:cgp-ret-in .5s cubic-bezier(.2,.9,.25,1.15) both}
@@ -2379,6 +2426,73 @@
     .cgp-spy-t th,.cgp-spy-t td{padding:5px clamp(2px,.5cqi,5px)}
     .cgp-spy-t .cgp-wr{white-space:normal;min-width:9ch}
     .cgp-act a,.cgp-act button{min-width:0;padding:0 clamp(2px,.6cqi,6px);margin-left:clamp(1px,.3cqi,3px);font-size:clamp(9px,1.45cqi,12px);line-height:1.5}
+    /* koš u zpráv hry: stejné tlačítko, jen je vidět a jde trefit */
+    .notification-item form>button:has(>.bi-trash3),.spy-row .col-delete button:has(>.bi-trash3){color:#ff7b72!important;padding:4px 7px!important;border-radius:5px;background:rgba(248,81,73,.1)}
+    .notification-item form>button:has(>.bi-trash3):hover,.spy-row .col-delete button:has(>.bi-trash3):hover{background:rgba(248,81,73,.28)}
+    .cgp-act .cgp-del{color:#ff7b72}
+    .cgp-arch-tx{margin:0 1px}
+    /* špionáž v úzkém sloupci: řádek = karta, záhlaví = pruh řazení */
+    @container (max-width:640px){
+      .cgp-spy-t{display:block}
+      .cgp-spy-t{font-size:14px}
+      .cgp-spy-t>tr:first-child{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:8px 0}
+      .cgp-spy-t>tr:first-child th{flex:none;padding:0;border:0;font-size:13px;letter-spacing:0;text-transform:none}
+      .cgp-spy-t>tr:first-child th:not([aria-sort]){display:none}
+      .cgp-spy-t .cgp-sort{min-height:40px;padding:0 13px;border-radius:99px;background:rgba(240,246,252,.07);font-size:13px}
+      .cgp-spy-t .s .cgp-sort{background:rgba(227,179,65,.16)}
+      .cgp-spy-t>tr:not(:first-child):not(.cgp-wrow){display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:0 6px;align-items:center;margin-bottom:8px;padding:10px;border-radius:10px;background:rgba(240,246,252,.045)}
+      .cgp-spy-t>tr.top{box-shadow:inset 0 0 0 1px rgba(126,231,135,.4)}
+      .cgp-spy-t>tr:not(.cgp-wrow)>td[data-k]{border:0;padding:0;text-align:left}
+      .cgp-spy-t td[data-k=player]{grid-area:1/1/2/8;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+      .cgp-spy-t>tr:not(.cgp-wrow)>td[data-k=loot]{grid-area:1/8/2/12;text-align:right;font-size:19px}
+      .cgp-spy-t>tr:not(.cgp-wrow)>td[data-k=ex]{grid-area:1/12/2/13;text-align:right}
+      .cgp-spy-t td[data-k=coords]{grid-area:2/1/3/5}
+      .cgp-spy-t td[data-k=coords] a{display:inline-flex;align-items:center;min-height:40px}
+      .cgp-spy-t td[data-k=age]{grid-area:2/5/3/8;font-size:13px}
+      .cgp-spy-t td[data-k=gone]{grid-area:2/8/3/13;font-size:13px}
+      .cgp-spy-t td:is([data-k=debris],[data-k=fleet],[data-k=def],[data-k=lc]){grid-row:3;font-variant-numeric:tabular-nums}
+      .cgp-spy-t td[data-k=debris]{grid-column:1/4}.cgp-spy-t td[data-k=fleet]{grid-column:4/7}.cgp-spy-t td[data-k=def]{grid-column:7/10}.cgp-spy-t td[data-k=lc]{grid-column:10/13}
+      .cgp-spy-t td:is([data-k=age],[data-k=gone],[data-k=debris],[data-k=fleet],[data-k=def],[data-k=lc])::before{content:attr(data-l);display:block;color:#9aa4af;font-size:12px;font-weight:400}
+      .cgp-spy-t>tr:not(.cgp-wrow)>td[data-k=act]{grid-area:4/1/5/13;display:flex;gap:6px;padding-top:10px}
+      .cgp-spy-t td[data-k=act]>*{flex:1 1 auto;display:flex;align-items:center;justify-content:center;min-width:40px;min-height:44px;margin:0;padding:0 6px;border-color:transparent!important;border-radius:9px;background:#262d36;color:#e6edf3;font-size:16px}
+      .cgp-spy-t td[data-k=act]>[data-m]{flex-grow:2;font-size:0}
+      .cgp-spy-t td[data-k=act]>[data-m]::before{content:attr(data-m);font-size:13.5px;font-weight:600}
+      .cgp-spy-t td[data-k=act]>[data-m=Kořist]{background:#4a3b12;color:#f2cc60}
+      .cgp-spy-t td[data-k=act]>.cgp-del{background:rgba(248,81,73,.16)}
+      .cgp-spy-t .cgp-wx{width:30px;min-height:44px}
+      .cgp-spy-t .cgp-wrow,.cgp-spy-t .cgp-wrow>td{display:block;padding:0;border:0}
+      .cgp-spy-t .cgp-wrow{margin:-4px 0 10px}
+      .cgp-waves{overflow-x:auto}
+      .cgp-waves .cgp-wt th,.cgp-waves .cgp-wt td{padding:3px 2px;vertical-align:middle}
+      .cgp-waves .cgp-wt td.l{white-space:normal}
+      .cgp-waves .cgp-wt a,.cgp-waves .cgp-wt button{display:inline-block;padding:9px 0}
+    }
+    @media(max-width:1023px){
+      .cgp-arch-tx{display:none}
+      .cgp-arch-tab{position:relative;padding-left:0!important;padding-right:0!important;font-size:15px!important}
+      .cgp-arch-tab .cgp-arch-n{position:absolute;top:1px;right:1px;min-width:0;padding:0 3px;font-size:10px}
+    }
+    @media(max-width:640px){
+      .cgp-spy-tw{padding:0 8px 2px}
+      .cgp-spy-bar .cgp-chip{min-height:40px;padding:0 12px;font-size:13px}
+      .cgp-badge{position:relative}
+      .cgp-badge::after{content:"";position:absolute;inset:-11px -4px}
+      .notification-item>div:first-child{flex-wrap:wrap;row-gap:2px}
+      .notification-item>div:first-child>.flex-1{flex:1 0 calc(100% - 32px)}
+      .notification-item>div:first-child>span.tabular-nums{flex:1 0 100%;font-size:12px}
+      .notification-item>div:first-child>form{margin-left:auto}
+      .cgp-arch-chip,.cgp-arch-act,.cgp-arch-x,.cgp-arch-tools input[type=search]{min-height:40px;min-width:40px;font-size:13px}
+      .notification-item>div:first-child>button,.notification-item>div:first-child>form>button,.spy-row .col-delete button:has(>.bi-trash3){min-width:40px;min-height:40px;justify-content:center}
+      .notification-item>div:first-child>button i,.notification-item>div:first-child>form>button i{font-size:16px}
+      div:has(>.cgp-recb){flex-wrap:wrap}
+      main .cgp-btn{min-height:40px}
+      .cgp-mx{min-width:40px;min-height:40px}
+      .cgp-tadd::after{content:"";position:absolute;inset:-4px -8px -4px -2px}
+      .cgp-sim-on~div .w-28{width:6rem}
+      .cgp-recb{order:-1;flex:1 0 100%}
+      .cgp-sim-on,.cgp-sim-sure{width:24px!important;height:24px!important}
+      .cgp-sim-clr{min-width:44px;min-height:44px}
+    }
     /* Plán planety (1.9.0): 📋 u planety a okno jako Todolist v OGLight */
     .cgp-tdl-host{position:relative}
     .cgp-tdl-ic{position:absolute;left:2px;top:4px;z-index:2;font-size:9.5px;line-height:13px;padding:0 3px;border-radius:3px;border:1px solid var(--c-dark-500,#30363d);background:var(--c-dark-800,#161b22);color:var(--c-dark-200,#c9d1d9);cursor:pointer;font-family:ui-monospace,monospace}
@@ -2522,7 +2636,7 @@
     .cgp-stm .cgp-st-leg{font-size:13px}
     .cgp-stm .cgp-st-ships{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
     .cgp-stm .cgp-st-ships>span{font-size:12.5px;padding:4px 8px}
-    @media (max-width:640px){.cgp-stm .cgp-st-two{grid-template-columns:1fr}}
+    @media (max-width:640px){.cgp-stm .cgp-st-two{grid-template-columns:minmax(0,1fr)}.cgp-stm>div{width:100%;max-width:none;height:100dvh;max-height:none;border-radius:0}.cgp-stm table{font-size:12.5px}.cgp-stm th,.cgp-stm td{padding:9px 3px}.cgp-st-bar button{min-width:40px;min-height:40px}}
     /* Animace A · klidné přechody (1.14.0): pohyb jen jako odpověď na akci nebo změnu dat, 0,15–0,5 s.
        Vypnuté animace ve Windows (prefers-reduced-motion) je vypnou i tady. */
     .cgp-st-bars button{transform-origin:bottom}
@@ -4655,7 +4769,9 @@
     const tab = el('button', 'cgp-arch-tab flex-1 min-w-0 flex items-center justify-center gap-1.5 py-2.5 px-2 text-[0.7rem] font-medium');
     tab.type = 'button';
     tab.setAttribute('aria-pressed', 'false');
-    tab.append('📁 Archiv ', el('span', 'cgp-arch-n', String(archIds.size)));
+    tab.append('📁', el('span', 'cgp-arch-tx', 'Archiv'), el('span', 'cgp-arch-n', String(archIds.size)));
+    tab.title = 'Archiv zpráv';
+    tab.setAttribute('aria-label', 'Archiv zpráv');
     tab.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); archShow(!archOpen); });
     row.append(tab);
     // záložka hry zavře archiv (hra pak ukáže svůj seznam); posluchač jen jednou, i když hra řádek překreslí
@@ -5669,6 +5785,7 @@
     if (Object.keys(fixU).length) saveObj(UNITS_KEY, { ...loadObj(UNITS_KEY), ...fixU });
     const W = isOn('waves');
     const openW = new Set(); // rozbalené vlny (souřadnice)
+    let busyTill = 0;
     const st = {}; // st.from = planeta, ze které posílám
     let flt;
     try { flt = JSON.parse(localStorage.getItem(SPY_KEY) || '{}') || {}; } catch (e) { flt = {}; }
@@ -5740,8 +5857,8 @@
       const t = el('table', 'cgp-spy-t');
       const hr = el('tr');
       const sNow = srvNow();
-      [...(W ? [['', 'l']] : []), ['Stáří', 'l', 'age'], ...(W ? [['Pirát zmizí', 'l']] : []), ['Hráč', 'l', 'player'], ['Souřadnice', 'l', 'coords'], ['Kořist', '', 'loot'], ['Trosky', '', 'debris'], ['Flotila', '', 'fleet'], ['Obrana', '', 'def'], ['VN lodí', '', 'lc'], ['Akce', '']]
-        .forEach(([h, c, k]) => hr.append(sortTh(h, c, k, sst, SPY_DEF, spySorted)));
+      const cols = [...(W ? [['', 'l', '', 'ex']] : []), ['Stáří', 'l', 'age', 'age'], ...(W ? [['Pirát zmizí', 'l', '', 'gone']] : []), ['Hráč', 'l', 'player', 'player'], ['Souřadnice', 'l', 'coords', 'coords'], ['Kořist', '', 'loot', 'loot'], ['Trosky', '', 'debris', 'debris'], ['Flotila', '', 'fleet', 'fleet'], ['Obrana', '', 'def', 'def'], ['VN lodí', '', 'lc', 'lc'], ['Akce', '', '', 'act']];
+      cols.forEach(([h, c, k]) => hr.append(sortTh(h, c, k, sst, SPY_DEF, spySorted)));
       t.append(hr);
       list.forEach((r) => {
         const tr = el('tr', r === best ? 'top' : inArch(r) ? 'cgp-arch-row' : '');
@@ -5799,16 +5916,23 @@
           const b = el('button', cls, text);
           b.type = 'button';
           tipIt(b, tipText);
-          b.addEventListener('click', (e) => { e.stopPropagation(); gb.click(); if (after) after(); });
+          b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (Date.now() < busyTill) return; // dvojité klepnutí nesmí poslat druhé sondy ani smazat další zprávu
+            busyTill = Date.now() + 700;
+            gb.click();
+            if (after) after();
+          });
           act.append(b);
           return b;
         };
-        link(r.lootHref, 'cgp-a-loot', '📦', 'Kořist: otevře Flotilu s nákladními loďmi (odešleš sám)');
-        const simL = link(r.simHref, 'cgp-a-y cgp-sim-l', '⚔', 'Simulovat: bojový simulátor hry');
+        const word = (n, t) => { if (n) n.dataset.m = t; return n; }; // na telefonu slovo místo ikony
+        word(link(r.lootHref, 'cgp-a-loot', '📦', 'Kořist: otevře Flotilu s nákladními loďmi (odešleš sám)'), 'Kořist');
+        const simL = word(link(r.simHref, 'cgp-a-y cgp-sim-l', '⚔', 'Simulovat: bojový simulátor hry'), 'Simulovat');
         if (simL) simL.dataset.c = coordKey(r.coords);
         // po Špeh rozsvítíme 🗑 a dáme na něj fokus; smazat musí hráč sám (automatické smazání = makro, pravidlo 7)
-        gameBtn(r.spyBtn, 'cgp-a-y', '👁', 'Špehovat: pošle sondy jako tlačítko ve zprávě', () => { r.spied = true; draw(); box.querySelector('.cgp-del[data-c="' + r.coords + '"]')?.focus(); });
-        if (isOn('arch')) { // místo koše 📁 archiv (přání uživatele 11. 12. 2026); smazat jde dál košem ve zprávě hry
+        word(gameBtn(r.spyBtn, 'cgp-a-y', '👁', 'Špehovat: pošle sondy jako tlačítko ve zprávě', () => { r.spied = true; draw(); box.querySelector('.cgp-del[data-c="' + r.coords + '"]')?.focus(); }), 'Sondy');
+        if (isOn('arch')) { // 📁 archiv i 🗑 koš (přání uživatele 16. 12. 2026)
           const id = archSpyId(r);
           const b = el('button', 'cgp-a-loot cgp-arch-s');
           b.type = 'button';
@@ -5817,10 +5941,11 @@
           b.setAttribute('aria-label', 'Archivovat špionážní zprávu');
           b.addEventListener('click', (e) => { e.stopPropagation(); refocus = [...box.querySelectorAll('.cgp-arch-s')].indexOf(b); archClick(b, id, () => archSpyRead(r)); });
           act.append(b);
-        } else {
-          const delB = gameBtn(r.delBtn, 'cgp-a-loot cgp-del' + (r.spied ? ' cgp-hl' : ''), '🗑', r.spied ? 'Sonda letí: tuhle starou zprávu můžeš smazat' : 'Smazat zprávu (jako koš ve zprávě hry)');
-          if (delB) delB.dataset.c = r.coords;
         }
+        const delB = gameBtn(r.delBtn, 'cgp-a-loot cgp-del' + (r.spied ? ' cgp-hl' : ''), '🗑', r.spied ? 'Sonda letí: tuhle starou zprávu můžeš smazat' : 'Smazat zprávu (jako koš ve zprávě hry)');
+        if (delB) delB.dataset.c = r.coords;
+        // na telefonu je řádek karta: CSS pozná buňku podle data-k a popisek vezme z data-l
+        [...tr.children].forEach((c, i) => { c.dataset.k = cols[i][3]; c.dataset.l = cols[i][0]; });
         // klik na řádek = rozbalit vlny (přání uživatele 21. 11. 2026); bez vln otevře zprávu hry
         tr.addEventListener('click', () => { if (W && coordKey(r.coords)) { tr.querySelector('.cgp-wx')?.click(); return; } r.d.open = true; r.d.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
         t.append(tr);
@@ -5857,6 +5982,7 @@
     // zpráva smazaná dole (koš hry) nebo přes 🗑 nahoře zmizí z obou míst; jen zobrazení, nic se neodesílá
     new MutationObserver(() => {
       if (!data.some((r) => !r.d.isConnected)) return;
+      busyTill = Math.max(busyTill, Date.now() + 400); // pod prst se posunula jiná zpráva
       for (let i = data.length - 1; i >= 0; i--) if (!data[i].d.isConnected) data.splice(i, 1);
       if (data.length) draw(); else box.remove();
     }).observe(header.parentElement || document.body, { childList: true, subtree: true });
@@ -7396,7 +7522,7 @@
     const tick = () => {
       let text;
       try { text = window.fmtTime(getServerNow(), 'datetime'); } catch (e) { text = st.textContent; } // eslint-disable-line no-undef
-      mine.textContent = czDateTime(text);
+      mine.textContent = innerWidth < 640 ? text.slice(11) || text : czDateTime(text); // na telefonu by datum zalomilo lištu
       holder.setAttribute('data-tooltip', 'Čas serveru · tvůj čas ' + new Date().toLocaleTimeString('cs-CZ'));
     };
     tick();
@@ -8020,7 +8146,12 @@
     R.setAttribute('aria-label', 'Boční panel vpravo');
     L.setAttribute('role', 'group');
     R.setAttribute('role', 'group');
-    document.body.append(L, R);
+    const D = el('div', 'cgp-side mini cgp-dock'); // telefon: lišta dole
+    D.setAttribute('aria-label', 'Widgety');
+    D.setAttribute('role', 'group');
+    D.hidden = true;
+    let docked = false, touching = false;
+    document.body.append(L, R, D);
     const save = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(cfg)); } catch (e) { /* plné úložiště */ } };
     const still = () => !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const btn = (cls, text, label, key, fn) => {
@@ -8088,7 +8219,7 @@
               ['Kdo', atkFrom(f)], ['Lodí', f.n > 0 ? fmt(f.n) : 'neznám'], ['Dopad' + (off ? ' (tvůj čas)' : ''), clock(f.at)], ...(off ? [['Dopad (čas hry)', hms(f.at)]] : []),
             ], [['Otevřít planetu', pl[f.to].href], MOVES], true)),
             ...(list.length > 5 ? [note('a další ' + (list.length - 5))] : []),
-          ] : [note('Nikdo na tebe neútočí (podle načtené stránky). Nový útok kartu otevře sám.')]),
+          ] : [note('Nikdo na tebe neútočí (podle načtené stránky). ' + (docked ? 'Při útoku ikona zčervená.' : 'Nový útok kartu otevře sám.'))]),
         };
       },
       radce: () => {
@@ -8240,7 +8371,7 @@
       return data[k];
     };
     const size = { l: { m: '', w: 0 }, r: { m: '', w: 0 } };
-    const mini = (side) => size[side].m === 'mini';
+    const mini = (side) => docked || size[side].m === 'mini';
     const sideOf = (k) => (cfg.l.includes(k) ? 'l' : 'r');
     const byKey = (key) => [...document.querySelectorAll('.cgp-side [data-k],.cgp-wgp [data-k]')].find((a) => a.dataset.k === key);
 
@@ -8261,9 +8392,10 @@
       const px = beside ? (left ? r.right + 8 : r.left - w - 8) : left || !from.matches('.cgp-wgi') ? r.right - w : r.left;
       x.style.width = w + 'px';
       x.style.left = Math.max(8, Math.min(px, vw - w - 8)) + 'px';
-      const top = Math.max(8, Math.min(beside ? r.top : r.bottom + 6, innerHeight - x.offsetHeight - 8));
+      const low = docked ? r.top - 6 : innerHeight - 8; // v telefonu nad lištou, ať nezakryje své tlačítko
+      const top = Math.max(8, Math.min(beside ? r.top : r.bottom + 6, low - x.offsetHeight));
       x.style.top = top + 'px';
-      x.style.maxHeight = innerHeight - top - 8 + 'px'; // rozbalený řádek se posouvá uvnitř, nevyleze z okna
+      x.style.maxHeight = low - top + 'px'; // rozbalený řádek se posouvá uvnitř, nevyleze z okna
     };
     const openMenu = (from, items) => {
       const again = menu && menu.from === from;
@@ -8301,23 +8433,34 @@
       const p = peek;
       peek = null;
       p.el.remove();
+      document.body.classList.remove('cgp-sheeton');
       const i = byKey('i:' + p.k);
       if (i) { i.removeAttribute('aria-expanded'); if (focus) i.focus(); }
     };
     const showPeek = (k, pin) => {
+      const was = !!peek;
       closePeek();
       const from = byKey('i:' + k);
       if (!from || menu || drag || (!pin && !from.matches(':hover'))) return;
       const x = el('div', 'cgp-wgp');
       x.append(card(k, true));
-      near(x, from, Math.min(300, document.documentElement.clientWidth - 16), mini(sideOf(k)));
+      if (docked) { // telefon: karta vyjede zdola nad lištou, klepnutí vedle ji zavře
+        x.classList.add('sheet');
+        x.setAttribute('role', 'dialog');
+        x.setAttribute('aria-label', SIDE_T[k]);
+        x.addEventListener('click', (e) => { if (e.target === x) closePeek(true); });
+        document.body.append(x);
+        document.body.classList.add('cgp-sheeton');
+        from.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } else near(x, from, Math.min(300, document.documentElement.clientWidth - 16), mini(sideOf(k)));
       from.setAttribute('aria-expanded', 'true');
       peek = { el: x, k, pin };
       x.addEventListener('mouseenter', () => clearTimeout(peekT));
       x.addEventListener('mouseleave', later);
       tick();
-      if (pin) x.querySelector('button,a')?.focus();
-      if (!still() && x.animate) x.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 140, easing: 'ease-out' });
+      if (pin) x.querySelector('button,a')?.focus({ preventScroll: true });
+      if (still() || !x.animate) return;
+      if (docked) { if (!was) x.firstElementChild.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' }); } else x.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 140, easing: 'ease-out' });
     };
     const later = () => { clearTimeout(peekT); if (!peek || !peek.pin) peekT = setTimeout(closePeek, 160); };
 
@@ -8409,6 +8552,28 @@
       addEventListener('blur', up);
     });
 
+    const dockKeys = () => [...cfg.l, ...cfg.r].filter((k) => k !== 'radce' || RADCE_ON); // vypnutý rádce by v liště jen zabíral místo
+    // karta na telefonu: křížek, tah hlavičky dolů zavře, tah do strany přepne widget
+    const swipe = (k, w, hd, b) => {
+      const c = btn('cgp-wgx', null, 'Zavřít: ' + SIDE_T[k], 'close', () => closePeek(true));
+      c.append(sideSvg('hide'));
+      hd.append(c);
+      let x = 0, y = 0;
+      const start = (e) => { touching = true; x = e.touches[0].clientX; y = e.touches[0].clientY; };
+      const end = (go) => (e) => { touching = false; go(e.changedTouches[0].clientX - x, e.changedTouches[0].clientY - y); };
+      const stop = () => { touching = false; w.style.transform = ''; };
+      hd.addEventListener('touchstart', start, { passive: true });
+      hd.addEventListener('touchmove', (e) => { w.style.transform = 'translateY(' + Math.max(0, e.touches[0].clientY - y) + 'px)'; }, { passive: true });
+      hd.addEventListener('touchcancel', stop);
+      b.addEventListener('touchcancel', stop);
+      hd.addEventListener('touchend', end((dx, dy) => { w.style.transform = ''; if (dy > 60) closePeek(true); }));
+      b.addEventListener('touchstart', start, { passive: true });
+      b.addEventListener('touchend', end((dx, dy) => {
+        const ks = dockKeys();
+        if (Math.abs(dx) < 70 || Math.abs(dy) > 40 || ks.length < 2) return;
+        showPeek(ks[(ks.indexOf(k) + (dx < 0 ? 1 : -1) + ks.length) % ks.length], true);
+      }));
+    };
     const card = (k, peeking) => {
       const d = get(k), w = el('section', 'cgp-wg' + (d.cls === 'hot' ? ' hot' : '')), hd = el('div', 'cgp-wgh'), b = el('div', 'cgp-wgb'), sum = el('span', 's');
       w.dataset.w = k;
@@ -8416,7 +8581,7 @@
       hd.append(sideSvg(k), el('h3', '', (!peeking && size[sideOf(k)].m === 'small' ? SIDE_SHORT : SIDE_T)[k]), sum);
       try { sum.append(d.sum ? d.sum() : ''); b.append(...d.rows()); } catch (e) { b.replaceChildren(note('Widget se nepodařilo spočítat.')); console.warn('[CozmoGame Plus]', e); }
       w.append(hd, b);
-      if (peeking) return w;
+      if (peeking) { if (docked) swipe(k, w, hd, b); return w; }
       const m = btn('cgp-wgx', null, 'Zmenšit na ikonu: ' + SIDE_T[k], 'm:' + k, () => shrink(k));
       const o = btn('cgp-wgx', null, 'Další možnosti: ' + SIDE_T[k], 'o:' + k, () => blockMenu(k, o));
       o.setAttribute('aria-haspopup', 'menu');
@@ -8442,23 +8607,23 @@
       b.append(sideSvg(k), n);
       b.addEventListener('pointerenter', (e) => {
         clearTimeout(peekT);
-        if (e.pointerType === 'mouse' && !(peek && (peek.pin || peek.k === k))) peekT = setTimeout(() => showPeek(k), 160);
+        if (e.pointerType === 'mouse' && !docked && !(peek && (peek.pin || peek.k === k))) peekT = setTimeout(() => showPeek(k), 160);
       });
       b.addEventListener('pointerleave', later);
       if (!small) grip(b, k, b);
       return b;
     };
     const fill = (P, side) => {
-      const ks = cfg[side];
+      const ks = docked ? dockKeys() : cfg[side];
       if (mini(side)) {
         const ed = btn('cgp-wgi', null, 'Schovat nebo přidat widget', 'ed:' + side, () => openMenu(ed, [
           ...ks.map((k) => ['hide', 'Schovat: ' + SIDE_T[k], () => move(k, '', 0, false, 'ed:' + side)]),
-          ...SIDE_BLOCKS.filter((k) => !cfg.l.includes(k) && !cfg.r.includes(k)).map((k) => [k, 'Přidat: ' + SIDE_T[k], () => move(k, side, ks.length, false, 'i:' + k)]),
+          ...SIDE_BLOCKS.filter((k) => !cfg.l.includes(k) && !cfg.r.includes(k)).map((k) => [k, 'Přidat: ' + SIDE_T[k], () => move(k, side, cfg[side].length, false, 'i:' + k)]),
         ]));
         ed.setAttribute('aria-haspopup', 'menu');
         ed.setAttribute('aria-expanded', 'false');
         ed.append(sideSvg('more'));
-        P.replaceChildren(...ks.map(icon), ...(ks.length || (side === 'l' && !cfg.r.length) ? [ed] : []));
+        P.replaceChildren(...ks.map(icon), ...(docked || ks.length || (side === 'l' && !cfg.r.length) ? [ed] : []));
         return;
       }
       const tray = el('div', 'cgp-wgt'), ft = el('div', 'cgp-wgf'), hidden = SIDE_BLOCKS.filter((k) => !cfg.l.includes(k) && !cfg.r.includes(k));
@@ -8489,39 +8654,47 @@
       const top = Math.min(160, Math.max(60, Math.round(Math.min(...rs.map((r) => r.top)) + scrollY)));
       size.l = sideSize(left);
       size.r = sideSize(vw - right);
+      docked = sideDock(size.l.m, size.r.m, vw);
+      D.hidden = !docked;
+      if (!docked) D.replaceChildren(); // skryté ikony by pletly přesuny a fokus
+      document.body.classList.toggle('cgp-docked', docked);
       [[L, 'l', left], [R, 'r', vw - right]].forEach(([P, side, free]) => {
         const s = size[side];
         const gap = Math.max(2, Math.min(s.m === 'full' ? 16 : 6, free - s.w - 2)); // panel i ikony stojí hned u hry
         P.hidden = !s.m;
+        if (docked) P.replaceChildren(); // ikony jsou v liště dole
         P.classList.toggle('small', s.m === 'small');
         P.classList.toggle('mini', mini(side));
         const x = free - gap - s.w;
         Object.assign(P.style, { width: s.w + 'px', left: (side === 'l' ? x : vw - x - s.w) + 'px', top: top + 'px' });
       });
     };
+    let lastW = innerWidth;
     const onResize = () => {
-      const was = size.l.m + size.r.m;
+      if (docked && innerWidth === lastW) return; // na telefonu jen zajela lišta prohlížeče nebo klávesnice
+      lastW = innerWidth;
+      const was = size.l.m + size.r.m + docked;
       closeMenu();
       closePeek();
       place();
-      if (size.l.m + size.r.m !== was) draw(); // jiná velikost má jiný obsah
+      if (size.l.m + size.r.m + docked !== was) draw(); // jiná velikost má jiný obsah
     };
     const draw = () => {
-      if (menu || drag) return; // pod rukou nic neměnit
+      if (menu || drag || touching) return; // pod rukou nic neměnit
       const a = document.activeElement, k = a && a.closest && a.closest('.cgp-side,.cgp-wgp') ? a.dataset.k : '';
       data = {};
       place();
-      if (L.hidden && R.hidden) { closePeek(); return; } // není kam kreslit
+      if (peek && peek.el.matches('.sheet') !== docked) closePeek();
+      if (L.hidden && R.hidden && !docked) { closePeek(); return; } // není kam kreslit
       // nový útok kartu otevře jednou; když ji pak zmenšíš, zůstane malá
       try {
         const na = newAttacks(attacks(), cfg.atk, nowAbs());
-        if (na.fresh.length) { cfg.atk = na.seen; cfg.min = cfg.min.filter((x) => x !== 'utok'); save(); }
+        if (na.fresh.length && !docked) { cfg.atk = na.seen; cfg.min = cfg.min.filter((x) => x !== 'utok'); save(); }
       } catch (e) { console.warn('[CozmoGame Plus]', e); }
-      fill(L, 'l');
-      fill(R, 'r');
+      if (docked) { const x = D.scrollLeft; fill(D, 'r'); D.scrollLeft = x; } else { fill(L, 'l'); fill(R, 'r'); }
       if (peek) {
-        const i = byKey('i:' + peek.k);
-        if (i) { peek.el.replaceChildren(card(peek.k, true)); i.setAttribute('aria-expanded', 'true'); } else closePeek();
+        const i = byKey('i:' + peek.k), y = peek.el.querySelector('.cgp-wgb')?.scrollTop || 0;
+        if (i) { peek.el.replaceChildren(card(peek.k, true)); peek.el.querySelector('.cgp-wgb').scrollTop = y; i.setAttribute('aria-expanded', 'true'); } else closePeek();
       }
       tick();
       document.querySelectorAll('.cgp-side .cgp-wgi[data-w]').forEach((i) => i.setAttribute('aria-label', SIDE_T[i.dataset.w] + ', ' + i.querySelector('em').textContent));

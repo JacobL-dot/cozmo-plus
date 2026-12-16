@@ -18,7 +18,15 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.37.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.38.0**.
+
+## Instalace na telefon (Android)
+
+1. Nainstaluj prohlížeč **Firefox** a v něm doplněk **Tampermonkey**.
+2. Otevři odkaz z kroku 3 výše a dej **Nainstalovat**.
+3. Otevři hru. Widgety jsou v liště dole.
+
+Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenášejí. Štítky a nastavení přeneseš přes Zálohovat data a Obnovit ze zálohy.
 
 ## Aktualizace
 
