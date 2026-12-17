@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.46.0 – 2026-12-17
+- **Volné suroviny v horní liště:** pod kovem, krystalem a deuteriem vidíš, kolik zbývá bez fronty budov a výzkumu. Když suroviny na frontu nestačí, je tam červeně „chybí“. S prázdnou frontou se lišta nezmění. Vypneš to v Nastavení → Volné suroviny.
+- **Detail v Budovách, Výzkumu, Loděnici a Obraně:** nové sloupce Volné (kolik smíš utratit) a Zbude (kolik zůstane po nákupu). Nahradily sloupec 🌐.
+- **Max v Loděnici a Obraně:** nechá suroviny pro to, co čeká ve frontě budov a výzkumu. Chceš-li utratit všechno, napiš počet ručně.
+- **Stará fronta:** když mezitím mohla začít další položka nebo frontu neznám celou, je u čísla ≈. Otevři Budovy a Výzkum a číslo se opraví.
+
 ## 1.45.0 – 2026-12-17
 - **Historie ve widgetu Nejlepší piráti:** pod živými piráty vidíš zisk za každý den jako sloupec. Klik na den ukáže, kdy jsi na koho letěl a kolik jsi získal. Vlny na jednoho piráta jsou v jednom řádku, po kliknutí uvidíš kov, krystal, deuterium, ztráty, trosky a každou vlnu. Šipkami jdeš o 7 dní zpět.
 - **Odkud data jsou:** doplněk si tvoje útoky uloží, když otevřeš Oznámení → Boj. Drží 90 dní, i když zprávu smažeš. Historie je i v záloze dat.

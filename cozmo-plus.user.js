@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.45.0
+// @version      1.46.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -69,7 +69,8 @@
   };
 
   // Kolik chybí a za kolik hodin to bude. hours: 0 = máš dost, Infinity = nikdy.
-  const waitFor = (cost, live, fill) => {
+  // keep = suroviny pro frontu: musí se do skladu vejít spolu s cenou
+  const waitFor = (cost, live, fill, keep) => {
     const missing = {};
     let hours = 0;
     let reason = '';
@@ -78,7 +79,7 @@
       if (need <= 0) continue;
       missing[r] = need;
       const f = fill[r] || {};
-      if ((cost[r] || 0) > f.cap) { hours = Infinity; reason = 'malý sklad'; continue; }
+      if ((cost[r] || 0) + ((keep && keep[r]) || 0) > f.cap) { hours = Infinity; reason = 'malý sklad'; continue; }
       if (!(f.rate > 0)) { hours = Infinity; reason = reason || 'žádná těžba'; continue; }
       hours = Math.max(hours, need / f.rate);
     }
@@ -372,18 +373,30 @@
   const queueHold = (all, here) => {
     const q = { ...((all && all[here]) || {}) };
     if (!q.research && Object.values(all || {}).some((o) => o && o.tr)) q.research = { n: 0 }; // výzkum je jeden pro účet a tahle planeta v něm nic nemá
-    const out = { keep: { metal: 0, crystal: 0, deuterium: 0 }, n: 0, miss: 0, what: [], unknown: [], ages: [q.tb, q.tr].filter((x) => x > 0) };
-    for (const [k, name, page] of [['building', 'staveb', 'Budovy'], ['research', 'výzkumů', 'Výzkum']]) {
+    const out = { keep: { metal: 0, crystal: 0, deuterium: 0 }, n: 0, miss: 0, what: [], unknown: [], ages: [q.tb, q.tr].filter((x) => x > 0), until: Infinity };
+    for (const [k, name, page, at, end] of [['building', 'stavby', 'Budovy', q.tb, q.eb], ['research', 'výzkum', 'Výzkum', q.tr, q.er]]) {
       const v = q[k];
       if (!v || typeof v !== 'object') { out.unknown.push(page); continue; }
       RES.forEach((r) => { out.keep[r] += Number(v[r]) || 0; });
       out.n += Number(v.n) || 0;
       out.miss += Number(v.miss) || 0;
-      if (v.n > 0) out.what.push(v.n + ' ' + name);
+      // dokdy údaj platí: když skončí běžící položka, hra spustí další a strhne suroviny; bez známého konce 10 minut od čtení
+      if (v.n > 0) { out.what.push(name + ': ' + v.n); out.until = Math.min(out.until, Number(end) > 0 ? Number(end) : (Number(at) || 0) + 6e5); }
     }
     return out;
   };
-  const afterHold = (live, keep) => Object.fromEntries(RES.map((r) => [r, Math.max(0, (Number(live && live[r]) || 0) - keep[r])]));
+  // cost = co kupuju: u těchto surovin i záporné číslo (kolik chybí už na frontu), ostatní nákup neomezí
+  const afterHold = (live, keep, cost) => Object.fromEntries(RES.map((r) => {
+    const v = (Number(live && live[r]) || 0) - keep[r];
+    return [r, cost && cost[r] > 0 ? v : Math.max(0, v)];
+  }));
+  // Max v Loděnici a Obraně: prev = počet před klikem, cur = co vyplnila hra (její Max, při druhém kliku 1), free = na kolik kusů stačí volné suroviny.
+  // Přepíná jako hra: Max bez fronty → 1 → Max bez fronty.
+  const unitMax = (prev, cur, free) => {
+    const to = Math.max(1, Math.min(cur === 1 ? prev : cur, free));
+    return prev === to ? 1 : to;
+  };
+  const unitsFor = (cost, free) => Math.min(...RES.filter((r) => cost[r] > 0).map((r) => Math.max(0, Math.floor(free[r] / cost[r]))));
   // Náklad pro FS bez surovin fronty: pořadí jako „Max Vše“ hry (deuterium, krystal, kov), z každé suroviny jen to,
   // co zbude nad frontou. avail.deuterium = deuterium pro náklad (hra už odečetla palivo), cap = volné místo lodí.
   const fsCargo = (avail, keep, cap) => {
@@ -1951,7 +1964,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { histClean, histPack, histRaids, dayNo, queueHold, afterHold, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2413,7 +2426,11 @@
     .cgp-bar>a.cgp-bmc{background:#FFDD00;border-color:#FFDD00;color:#000}.cgp-bar>a.cgp-bmc:hover,.cgp-bar>a.cgp-bmc:focus-visible{border-color:#fff}
     .cgp-cnt{position:absolute;top:-5px;right:-4px;min-width:14px;height:14px;border-radius:7px;background:var(--c-warning,#e3b341);color:#000;font-size:9px;font-weight:700;line-height:14px;padding:0 3px;text-align:center}
     .cgp-stale{background-image:linear-gradient(to right,var(--c-warning,#e3b341) 0 2px,transparent 2px)!important}
-    .cgp-grid{display:grid;grid-template-columns:34px repeat(3,minmax(0,1fr));gap:3px;max-width:420px}
+    .cgp-grid{display:grid;grid-template-columns:34px repeat(4,minmax(0,1fr));gap:3px;max-width:480px}
+    /* řádek „volné“ pod surovinou v horní liště: nesmí přetéct, hra podle přetečení zkracuje svoje číslo */
+    .cgp-free{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:15px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--c-success-light,#7ee787)}
+    .cgp-free.no{color:var(--c-danger,#f85149);font-weight:600}
+    .cgp-free i{font-style:normal;color:var(--c-dark-300,#8b949e)}
     .cgp-c{background:var(--c-dark-700,#1c2128);border-radius:3px;text-align:center;padding:1px 6px;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .cgp-h{background:transparent;color:var(--c-dark-300,#8b949e);font-size:12px}
     .cgp-ic{background:transparent;display:flex;align-items:center;justify-content:center;font-size:11px}
@@ -2867,7 +2884,7 @@
       ['bar', 'Lišta ⚙ ⟳ 🏗 ?', 'Nastavení, Impérium a staré časy nad planetami.']]]] },
     { i: '🏗', n: 'Stavby a Impérium', s: [
       ['Budovy, Výzkum, Loděnice, Obrana', [
-        ['detail', 'Detail ceny', 'Cena, součet více úrovní, co chybí, doba, návratnost dolu. U budov a výzkumu tlačítko Max: nejvyšší úroveň, na kterou máš suroviny.'],
+        ['detail', 'Detail ceny', 'Cena, součet více úrovní, co chybí, doba, návratnost dolu. U budov a výzkumu tlačítko Max. Max všude nechá suroviny pro frontu.'],
         ['copy', 'Kopírovat cenu', 'Klik na mřížku ceny ji zkopíruje.'],
         ['plan', 'Plán staveb', '➕ Do plánu (i na více planet) a 📋 Plán planety se svozem surovin.']]],
       ['Impérium', [
@@ -2887,6 +2904,7 @@
         ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']]],
       ['Na všech stránkách', [
         ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti s historií útoků, štítky. Čárka v hlavičce zmenší widget na ikonu, menu ⋯ ho přesune nebo schová.'],
+        ['free', 'Volné suroviny', 'Horní lišta: pod kovem, krystalem a deuteriem je, kolik zbývá bez fronty budov a výzkumu. Frontu čte, když otevřeš Budovy a Výzkum.', 'rezervace zbytek'],
         ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
         ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.']]]] },
     { i: '⚙', n: 'Kurz, záloha, verze', s: [['', [
@@ -3508,7 +3526,24 @@
   function units(getData, selectName, hostId) {
     if (!hookDetail(getData, selectName, (u) => renderUnits(u, hostId))) return;
     document.getElementById('detail-build-quantity')?.addEventListener('input', safeRender);
-    document.getElementById('detail-max-btn')?.addEventListener('click', () => setTimeout(safeRender, 0));
+    const max = document.getElementById('detail-max-btn'), input = document.getElementById('detail-build-quantity');
+    if (max && input) {
+      const qty = () => (typeof window.parseQtyK === 'function' ? window.parseQtyK(input.value) : parseNum(input.value));
+      let prev = 1;
+      max.parentElement.addEventListener('click', (e) => { if (max.contains(e.target)) prev = qty(); }, true); // dřív než hra
+      // po tvém kliku na Max hry: co čeká ve frontě, nech na planetě (jen číslo v poli, stavbu zadáváš ty)
+      max.addEventListener('click', () => setTimeout(() => {
+        const h = holdNow(), cost = selected && selected.cost, cur = qty();
+        if (h.n && cur > 0 && cost && RES.some((r) => cost[r] > 0)) {
+          const to = unitMax(prev, cur, unitsFor(cost, afterHold(liveRes(), h.keep)));
+          if (to !== cur) {
+            input.value = typeof window.fmtFull === 'function' ? window.fmtFull(to) : String(to);
+            if (typeof input.oninput === 'function') input.oninput(); // souhrn hry (Celkem) ať sedí s číslem
+          }
+        }
+        safeRender();
+      }, 0));
+    }
     // čas „Celkem“ hra přepíše až po naší události input → překreslit i po jeho změně (jinak by ukázal starý čas)
     const tot = document.getElementById('detail-total-time');
     if (tot) new MutationObserver(safeRender).observe(tot, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
@@ -3554,8 +3589,8 @@
     }
   };
 
-  // Mřížka jako v OGL: [ikona] | cena jedné | součet | rozdíl proti zásobě. h1/h2 = [nadpis, bublina].
-  function costGrid(h1, h2, one, sum, live, label, held) {
+  // Mřížka: [ikona] | cena jedné | součet | volné | zbude. h1/h2 = [nadpis, bublina], free = suroviny bez toho, co čeká ve frontě (1.46.0).
+  function costGrid(h1, h2, one, sum, free, label) {
     const grid = el('div', 'cgp-grid');
     // N11: klik (nebo Enter) na mřížku zkopíruje cenu jako text, třeba pro alianci
     if (label && isOn('copy')) {
@@ -3576,7 +3611,8 @@
     cell('', 'cgp-h');
     cell(h1[0], 'cgp-h', h1[1]);
     cell(h2[0], 'cgp-h', h2[1]);
-    cell('🌐', 'cgp-h', 'Rozdíl proti surovinám na planetě' + (held ? ' bez toho, co čeká ve frontě' : ''));
+    cell('Volné', 'cgp-h', 'Suroviny na planetě bez toho, co čeká ve frontě budov a výzkumu');
+    cell('Zbude', 'cgp-h', 'Kolik volných surovin zůstane po tomhle nákupu');
     for (const r of RES) {
       if (!(one[r] > 0) && !(sum[r] > 0)) continue;
       const ic = el('div', 'cgp-c cgp-ic');
@@ -3585,13 +3621,15 @@
       grid.append(ic);
       cell(short(one[r]), 'cgp-cost', fmt(one[r]));
       cell(short(sum[r]), 'cgp-sum', fmt(sum[r]));
-      const diff = (live[r] || 0) - sum[r];
-      cell(diff >= 0 ? '✓' : short(diff), diff >= 0 ? 'cgp-ok' : 'cgp-full', fmt(diff));
+      const have = free[r] || 0, diff = have - sum[r];
+      cell(short(have), have < 0 ? 'cgp-full' : '', fmt(have));
+      cell(short(diff), diff >= 0 ? 'cgp-ok' : 'cgp-full', fmt(diff));
     }
     cell('MSU', 'cgp-ic cgp-mut', 'Hodnota v kovu (kurz ' + ratioText() + ')');
     cell(short(msu(one)), 'cgp-cost', fmt(msu(one)));
     cell(short(msu(sum)), 'cgp-sum', fmt(msu(sum)));
-    cell('', '');
+    cell('', 'cgp-ic');
+    cell('', 'cgp-ic');
     return grid;
   }
 
@@ -3621,20 +3659,23 @@
     qty = Math.min(qty, 1e9);
     const total = {};
     for (const r of RES) total[r] = (u.cost[r] || 0) * qty;
-    const live = typeof window.getLiveResources === 'function' ? window.getLiveResources() : {};
-    const grid = costGrid(['1', 'Cena 1 kusu'], ['× ' + fmt(qty), 'Cena ' + fmt(qty) + ' kusů (změň počet ve hře)'], u.cost, total, live, fmt(qty) + '× ' + (u.name || u.type));
+    const live = liveRes(), hold = holdNow(), free = afterHold(live, hold.keep, total);
+    const grid = costGrid(['1', 'Cena 1 kusu'], ['× ' + (qty > 99999 ? short(qty) : fmt(qty)), 'Cena ' + fmt(qty) + ' kusů (změň počet ve hře)'], u.cost, total, free, fmt(qty) + '× ' + (u.name || u.type));
     const { facts, fact } = factRow();
     // hra od 30. 11. 2026 staví levné jednotky pod 1 s rychleji → celkovou dobu ber ze hry („Celkem“), jinak počet × 1 kus
     const tot = document.getElementById('detail-total-time');
     const gameSecs = tot && !tot.classList.contains('hidden') ? hmsSec(tot.textContent) : 0;
     const secs = gameSecs > 0 ? gameSecs : (u.build_time_seconds || 0) * qty;
     if (secs > 0) fact('⏳', fmtDur(secs / 3600), '', 'Doba stavby ' + fmt(qty) + ' kusů (bez fronty)');
-    if (u.max_affordable >= 0) fact('🔢', 'max ' + fmt(u.max_affordable), 'cgp-mut', 'Kolik kusů zaplatíš teď (podle hry, při načtení stránky)');
+    // u.max_affordable hry je strop jedné objednávky (100 000), Max hry ale dá až input.max: počítáme stejně jako Max
+    const cap = Number(input && input.max) || Infinity, most = (res) => Math.min(cap, unitsFor(u.cost, res));
+    if (isFinite(most(free))) fact('🔢', 'max ' + fmt(most(free)), 'cgp-mut', hold.n ? 'Kolik kusů zaplatíš a necháš suroviny pro frontu. Se vším, co je na planetě: ' + fmt(most(live)) : 'Kolik kusů zaplatíš teď');
+    if (hold.n) fact('📋', 've frontě čeká ' + hold.n, 'cgp-mut', holdText(hold));
     if (u.max) fact('🔒', 'limit ' + fmt(u.max), 'cgp-mut', 'Nejvyšší povolený počet');
     if (u.stats && u.stats.cargo > 0 && u.boosted_cargo > 0) fact('📦', short(u.boosted_cargo * qty), '', 'Náklad ' + fmt(qty) + ' kusů (' + fmt(u.boosted_cargo) + ' na kus)');
-    const w = waitFor(total, live, window.RESOURCE_FILL || {});
+    const w = waitFor(total, free, window.RESOURCE_FILL || {}, hold.keep);
     if (Object.keys(w.missing).length) {
-      fact('⌛', isFinite(w.hours) ? 'suroviny za ' + fmtDur(w.hours) : 'nikdy (' + w.reason + ')', isFinite(w.hours) ? 'cgp-soon' : 'cgp-full', 'Kdy budeš mít suroviny na ' + fmt(qty) + ' kusů');
+      fact('⌛', isFinite(w.hours) ? 'suroviny za ' + fmtDur(w.hours) : 'nikdy (' + w.reason + ')', isFinite(w.hours) ? 'cgp-soon' : 'cgp-full', 'Kdy budeš mít suroviny na ' + fmt(qty) + ' kusů' + (hold.n ? ' i na to, co čeká ve frontě' : ''));
     }
     // N10: lodě a obrana do plánu (počet kusů z pole hry)
     if (isOn('plan')) facts.append(planButton(String(u.name || u.type), { q: qty }, total, u.type));
@@ -3646,13 +3687,40 @@
   // Hra bere suroviny za čekající položku až při jejím startu: co čeká ve frontě, se proto odečte (1.44.0, přání hráče).
   // Každá úroveň zabere jedno místo ve frontě (Budovy: maxQueueSize 10), víc úrovní než volných míst Max nenabídne.
   const holdNow = () => queueHold(loadObj(FSQ_KEY), activePlanet().id);
-  const liveFree = () => afterHold(typeof window.getLiveResources === 'function' ? window.getLiveResources() : {}, holdNow().keep);
+  const liveRes = () => (typeof window.getLiveResources === 'function' ? window.getLiveResources() : {});
+  const liveFree = () => afterHold(liveRes(), holdNow().keep);
   const queueFree = () => {
     try { return PAGE === 'buildings' && maxQueueSize > 0 ? Math.max(0, maxQueueSize - queueCount) : Infinity; } catch (e) { return Infinity; } // eslint-disable-line no-undef
   };
   const holdText = (h) => [h.n ? 'Odečteno, co čeká ve frontě (' + h.what.join(', ') + '): kov ' + short(h.keep.metal) + ', krystal ' + short(h.keep.crystal) + ', deut ' + short(h.keep.deuterium) + '.' : '',
     h.miss ? h.miss + ' položek fronty neumím spočítat.' : '', h.unknown.length ? 'Frontu neznám celou: otevři ' + h.unknown.join(' a ') + '.' : '',
-    h.n && Date.now() - Math.min(...h.ages) > 6e5 ? 'Část fronty jsem četl před ' + fmtDur((Date.now() - Math.min(...h.ages)) / 3.6e6) + ': otevři Budovy a Výzkum, ať je čerstvá.' : ''].filter(Boolean).join(' ');
+    Date.now() > h.until ? 'Frontu jsem četl před ' + fmtDur((Date.now() - Math.min(...h.ages)) / 3.6e6) + ' a další položka už mohla začít: otevři Budovy a Výzkum, ať je číslo čerstvé.' : ''].filter(Boolean).join(' ');
+
+  // Horní lišta hry: pod množstvím řádek „volné“ = co je na planetě bez toho, co čeká ve frontě (1.46.0, přání hráče). Prázdná fronta = lišta beze změny.
+  // Podrobnosti jsou v bublině hry (šablona data-tip-tpl, hra z ní bublinu skládá každou sekundu).
+  function freeBar() {
+    const tpl = new Map(), full = (n) => (typeof window.fmtFull === 'function' ? window.fmtFull(n) : fmt(n));
+    const draw = () => {
+      const live = liveRes(), h = holdNow(), about = h.miss > 0 || h.unknown.length > 0 || Date.now() > h.until;
+      for (const r of RES) {
+        const val = document.getElementById('resource-' + r), tip = val && val.closest('[data-tip-tpl]');
+        if (!val || live[r] == null) continue;
+        if (tip && !tpl.has(r)) tpl.set(r, tip.getAttribute('data-tip-tpl'));
+        let row = val.parentElement.querySelector('.cgp-free');
+        if (!h.n) { if (row) { row.remove(); if (tip) tip.setAttribute('data-tip-tpl', tpl.get(r)); } continue; }
+        if (!row) { row = el('span'); val.parentElement.append(row); }
+        const left = live[r] - h.keep[r];
+        row.className = 'cgp-free' + (left < 0 ? ' no' : '');
+        row.replaceChildren(el('i', '', (left < 0 ? 'chybí' : 'volné') + (about ? ' ≈ ' : ' ')), short(Math.abs(left)));
+        const line = (k, v) => '<span class="tooltip-stats-label">' + k + '</span><span class="tooltip-stats-value">' + v + '</span>';
+        if (tip) tip.setAttribute('data-tip-tpl', tpl.get(r) + '<div class="tooltip-title">Fronta</div><div class="tooltip-stats">' + line('Čeká (' + h.what.join(', ') + ')', full(h.keep[r])) + line(left < 0 ? 'Chybí' : 'Volné', full(Math.abs(left))) + '</div>'
+          + (about ? '<div class="tooltip-stats-label">≈ Číslo nemusí být přesné.<br>Otevři Budovy a Výzkum.</div>' : ''));
+      }
+    };
+    draw();
+    every(5000, draw); // jen z uložených dat, žádný dotaz na server
+    addEventListener('storage', (e) => { if (e.key === FSQ_KEY) draw(); }); // frontu přečetla jiná karta
+  }
   let maxAgain = null;
   function maxButton(b, busy) {
     const input = document.getElementById('detail-target-level');
@@ -3718,14 +3786,13 @@
     to = Math.min(to, next + 99);
     let sum = rangeCost(b.type, from, to, b.cost);
     if (!sum) { sum = b.cost; to = next; } // neznámý vzorec: jen jedna úroveň
-    const live = typeof window.getLiveResources === 'function' ? window.getLiveResources() : {};
     const fill = window.RESOURCE_FILL || {};
-    const hold = holdNow();
+    const hold = holdNow(), avail = afterHold(liveRes(), hold.keep, sum);
 
     const grid = costGrid(
       [String(next), 'Cena úrovně ' + next],
       [from + ' → ' + to, 'Součet úrovní ' + next + ' až ' + to + ' (změň pole Úroveň)'],
-      b.cost, sum, afterHold(live, hold.keep), (b.name || b.type) + ' ' + from + ' → ' + to, hold.n);
+      b.cost, sum, avail, (b.name || b.type) + ' ' + from + ' → ' + to);
 
     // spodní řádek: čas, energie, hotovo v, kdy bude na to
     const { facts, fact } = factRow();
@@ -3740,7 +3807,7 @@
     if (busy) fact('🕒', 'po frontě', 'cgp-mut', 'Fronta není prázdná');
     else if (secs > 0) fact('🕒', doneAt(secs), '', 'Hotovo, když začneš teď (čas hry)');
     if (hold.n) fact('📋', 've frontě čeká ' + hold.n, 'cgp-mut', holdText(hold));
-    const w = waitFor(sum, afterHold(live, hold.keep), fill);
+    const w = waitFor(sum, avail, fill, hold.keep);
     if (Object.keys(w.missing).length) {
       fact('⌛', isFinite(w.hours) ? 'suroviny za ' + fmtDur(w.hours) : 'nikdy (' + w.reason + ')', isFinite(w.hours) ? 'cgp-soon' : 'cgp-full', 'Kdy budeš mít suroviny na úrovně ' + next + '–' + to + (hold.n ? ' i na to, co čeká ve frontě' : ''));
     }
@@ -7413,7 +7480,12 @@
     if (!here || !main) return;
     const known = new Set(data.map((d) => d.type));
     const cnt = /fronta\s*(\d+)\s*\/\s*\d+/i.exec(main.textContent || '');
-    let cards;
+    let cards, end = 0; // end = kdy skončí běžící položka, za kterou něco čeká (čas počítače)
+    const endOf = (root) => {
+      const c = [...root.querySelectorAll('[id*="countdown"]')].find((e) => !/total|banner/.test(e.id));
+      const s = c ? hmsSec(c.textContent) : 0;
+      return s > 0 ? Date.now() + s * 1000 : 0;
+    };
     if (cnt) {
       // jedna fronta „Fronta 1 / 10“
       const h = [...main.querySelectorAll('h2')].find((e) => /fronta/i.test(e.textContent));
@@ -7421,6 +7493,7 @@
       // počet ve frontě = běžící + čekající; když nesedí, hra stránku změnila: nic neukládat (radši „neznám“ než nula)
       const total = Number(cnt[1]);
       if (total !== cards.length + (total > 0 ? 1 : 0)) { console.warn('[CozmoGame Plus] fronta: nesedí počet', total, cards.length); return; }
+      if (cards.length) end = endOf(main);
     } else {
       // paralelní fronty (23. 11. 2026, Výzkum): rámečky „FRONTA 1“, „FRONTA 2“…; běžící položka není karta,
       // čekající jsou karty .queue-building-card v mřížce rámečku
@@ -7430,6 +7503,8 @@
       const head = [...main.querySelectorAll('h2')].some((e) => /fronty/i.test(e.textContent));
       // karta mimo rámeček fronty nebo stránka bez nadpisu front = neznámý tvar: nic neukládat
       if (cards.length !== all || (!lanes.length && !head)) { console.warn('[CozmoGame Plus] paralelní fronty: neznámý tvar', lanes.length, cards.length, all); return; }
+      const ends = lanes.filter((d) => d.querySelector('.queue-building-card')).map(endOf);
+      if (ends.length) end = Math.min(...ends); // neznámý konec (0) u jedné fronty = konec neznám
     }
     const items = cards.map((b) => ({
       type: [...b.querySelectorAll('[class]')].flatMap((x) => [...x.classList]).find((c) => known.has(c)),
@@ -7443,11 +7518,11 @@
     const zero = { metal: 0, crystal: 0, deuterium: 0, n: 0, miss: 0 };
     if (kind === 'research') {
       // výzkum je jedna fronta pro účet: přepiš všechny planety
-      for (const k of Object.keys(all)) if (all[k] && typeof all[k] === 'object') { all[k].research = zero; all[k].tr = t; }
-      for (const [k, v] of Object.entries(need)) all[k] = { ...(all[k] || {}), research: v, tr: t };
+      for (const k of Object.keys(all)) if (all[k] && typeof all[k] === 'object') { all[k].research = zero; all[k].tr = t; all[k].er = end; }
+      for (const [k, v] of Object.entries(need)) all[k] = { ...(all[k] || {}), research: v, tr: t, er: end };
       if (!all[here]) all[here] = { research: zero, tr: t };
     } else {
-      all[here] = { ...(all[here] || {}), building: need[here] || zero, tb: t };
+      all[here] = { ...(all[here] || {}), building: need[here] || zero, tb: t, eb: end };
     }
     saveObj(FSQ_KEY, all);
   }
@@ -9077,8 +9152,9 @@
   if (PAGE === 'empire' && isOn('mines')) run(bestMines);
   if (PAGE === 'buildings' && isOn('mines')) run(recordMines);
   // fronta dřív než detail: Max ji odečítá
-  if (PAGE === 'buildings' && (isOn('fsq') || isOn('detail'))) run(() => scanQueue('building'));
-  if ((PAGE === 'researches' || PAGE === 'researches/ships') && (isOn('fsq') || isOn('detail'))) run(() => scanQueue('research'));
+  if (PAGE === 'buildings' && (isOn('fsq') || isOn('detail') || isOn('free'))) run(() => scanQueue('building'));
+  if ((PAGE === 'researches' || PAGE === 'researches/ships') && (isOn('fsq') || isOn('detail') || isOn('free'))) run(() => scanQueue('research'));
+  if (inGame && isOn('free')) run(freeBar);
   if (PAGE === 'buildings' && isOn('detail')) run(buildings);
   if ((PAGE === 'researches' || PAGE === 'researches/ships') && isOn('detail')) run(researches);
   if (PAGE === 'shipyard' && isOn('detail')) run(() => units(() => shipsData, 'selectShip', 'ship-detail')); // eslint-disable-line no-undef
