@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.38.0
+// @version      1.45.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -164,6 +164,9 @@
     return to;
   };
 
+  // Šipky ◀ ▶ u pole „Úroveň“: o krok níž nebo výš, nejméně další úroveň, nejvýš strop budovy.
+  const levelStep = (val, d, from, cap) => Math.max(from + 1, Math.min((parseInt(val, 10) || from + 1) + d, cap || Infinity, from + 100));
+
   // Úroveň budovy z buňky Impéria: „35“, při stavbě „35 +1“ → 36. Bez čísla → NaN.
   // shortcut: „+N“ bereme jako rozestavěné úrovně; kdyby hra ukazovala něco jiného, upravit podle buňky.
   const parseLevel = (text) => {
@@ -184,8 +187,9 @@
   const msu = (c) => (c.metal || 0) + (c.crystal || 0) * RATIO.metal / RATIO.crystal + (c.deuterium || 0) * RATIO.metal / RATIO.deuterium;
 
   // N6: kurz z nastavení. Bere jen kladná čísla do 100, jinak nechá původní.
+  const ratioOk = (r) => !!r && ['metal', 'crystal', 'deuterium'].every((k) => typeof r[k] === 'number' && r[k] > 0 && r[k] <= 100);
   const setRatio = (r) => {
-    const ok = r && ['metal', 'crystal', 'deuterium'].every((k) => typeof r[k] === 'number' && r[k] > 0 && r[k] <= 100);
+    const ok = ratioOk(r);
     if (ok) Object.assign(RATIO, { metal: r.metal, crystal: r.crystal, deuterium: r.deuterium });
     return ok;
   };
@@ -219,6 +223,7 @@
       const [d, h, m, sec] = [0, 0, 0, 0].concat(n).slice(-4);
       return d * 86400 + h * 3600 + m * 60 + sec;
     }
+    if (/^\d+\s*d\s+\d+:\d{2}:\d{2}$/.test(str)) return hmsSec(str); // „1d 02:03:04“
     const u = { d: 86400, h: 3600, m: 60, s: 1 };
     const parts = [...str.matchAll(/(\d+)\s*([dhms])\b/g)];
     return parts.length ? parts.reduce((acc, x) => acc + Number(x[1]) * u[x[2]], 0) : NaN;
@@ -258,7 +263,19 @@
   // Vracející se útok patří do plánu vln, jen když dopadl po špionáži (since); jinak už je ve špionáži započtený.
   // imp = { id flotily: dopad } zapamatovaný, když letěla tam; neznámý dopad = starý útok. Bez špionáže (NaN) beru vše.
   // Útok, který žádná stránka neviděla letět tam (starý, jiné zařízení), dostane odhad est(f) = backImpact; NaN = starý.
-  const afterSpy = (f, imp, since, est) => !f.back || !(since >= 0) || (imp[f.id] > 0 ? imp[f.id] : est ? est(f) : NaN) > since;
+  // Záporný dopad = útok odvolaný před cílem: nic nevzal.
+  const afterSpy = (f, imp, since, est) => !f.back || (!(imp[f.id] < 0) && (!(since >= 0) || (imp[f.id] > 0 ? imp[f.id] : est ? est(f) : NaN) > since));
+  // Odvolaný útok: vrací se, ač měl dopadnout až později. První čtení = 'ask' (lišta se mohla právě překreslovat), po 2 s 'yes'.
+  const recalled = (seen, f, at, now) => {
+    if (!f.back || !(at > now + 5000)) { seen.delete(f.id); return ''; }
+    if (!seen.has(f.id)) { seen.set(f.id, now); return 'ask'; }
+    return now - seen.get(f.id) >= 2000 ? 'yes' : '';
+  };
+  // Útoky po špionáži, které už jsou doma: v liště flotil nejsou, ale kořist vzaly. rec.hit = { id flotily: [dopad, nosnost] }, inBar = id v liště.
+  const homeHits = (rec, since, inBar, now) => Object.entries((rec && rec.hit) || {})
+    .filter(([id, h]) => Array.isArray(h) && h[0] > since && h[0] <= now && !inBar.has(id)).sort((a, b) => a[1][0] - b[1][0]);
+  // Věk piráta ve zprávě patří pirátovi, který na pozici stojí teď. Usadil se až po zprávě → zpráva je o jiném, který už zmizel.
+  const pirOld = (spyT, pAt, pa) => typeof pa === 'number' && typeof pAt === 'number' && spyT < pAt - pa * 60000 - 120000;
   // Dopad vracející se flotily = návrat − doba letu (tam i zpět letí stejně dlouho) podle nejpomalejší lodi.
   // shortcut: počítá s rychlostí 100 % (nejpozdější možný dopad); flotila poslaná pomaleji dopadla dřív, než vyjde.
   const backImpact = (f, speeds, k, gal = 0) => {
@@ -350,6 +367,23 @@
     }
     return out;
   };
+  // Co si čekající fronta planety ještě vezme (stavby + výzkum zahájený odtud). all = uložené fronty podle id planety.
+  // unknown = stránky, které je potřeba otevřít, aby fronta byla známá.
+  const queueHold = (all, here) => {
+    const q = { ...((all && all[here]) || {}) };
+    if (!q.research && Object.values(all || {}).some((o) => o && o.tr)) q.research = { n: 0 }; // výzkum je jeden pro účet a tahle planeta v něm nic nemá
+    const out = { keep: { metal: 0, crystal: 0, deuterium: 0 }, n: 0, miss: 0, what: [], unknown: [], ages: [q.tb, q.tr].filter((x) => x > 0) };
+    for (const [k, name, page] of [['building', 'staveb', 'Budovy'], ['research', 'výzkumů', 'Výzkum']]) {
+      const v = q[k];
+      if (!v || typeof v !== 'object') { out.unknown.push(page); continue; }
+      RES.forEach((r) => { out.keep[r] += Number(v[r]) || 0; });
+      out.n += Number(v.n) || 0;
+      out.miss += Number(v.miss) || 0;
+      if (v.n > 0) out.what.push(v.n + ' ' + name);
+    }
+    return out;
+  };
+  const afterHold = (live, keep) => Object.fromEntries(RES.map((r) => [r, Math.max(0, (Number(live && live[r]) || 0) - keep[r])]));
   // Náklad pro FS bez surovin fronty: pořadí jako „Max Vše“ hry (deuterium, krystal, kov), z každé suroviny jen to,
   // co zbude nad frontou. avail.deuterium = deuterium pro náklad (hra už odečetla palivo), cap = volné místo lodí.
   const fsCargo = (avail, keep, cap) => {
@@ -432,6 +466,9 @@
       const targets = live(side);
       const others = targets.some((g) => !g.dome);
       const aimable = targets.filter((g) => !g.dome || !others); // kupole jsou cílem, jen když nezbyla jiná jednotka
+      // Střela slabší než 1 % štítu stojící kupole se o ni zastaví a na ostatní obranu se nedostane (dvě skutečné bitvy
+      // s kupolemi, 17. 12. 2026: stíhačky na obranu nestřílely vůbec; odchylka klesla ze 7 % a 25 % pod 1 %).
+      const domeMin = others ? 0.01 * Math.max(0, ...targets.filter((g) => g.dome).map((g) => g.s)) : 0;
       const dmg = new Map(targets.map((g) => [g, 0]));
       if (!aimable.length) return dmg;
       shooters.forEach((s) => {
@@ -441,7 +478,7 @@
         const ws = aimable.reduce((x, t) => x + t.n, 0) || 1;
         const pAvg = aimable.reduce((x, t) => x + t.n * (rf[t.k] > 1 ? 1 - 1 / rf[t.k] : 0), 0) / ws;
         const shots = s.n / (1 - Math.min(0.97, pAvg));
-        aimable.forEach((t) => { if (s.a >= 0.01 * t.s) dmg.set(t, dmg.get(t) + shots * s.a * t.n / ws); });
+        aimable.forEach((t) => { if (s.a >= 0.01 * t.s && (!t.defense || s.a >= domeMin)) dmg.set(t, dmg.get(t) + shots * s.a * t.n / ws); });
       });
       const domes = targets.filter((g) => g.dome);
       if (domes.length && others) {
@@ -486,7 +523,10 @@
     const dLive = live(D).length > 0;
     return { winner: aLive && !dLive ? 'A' : dLive && !aLive ? 'D' : 'draw', rounds, att: a.out, def: d.out, lossA: a.loss, lossD: d.loss };
   };
-  // Násobič plošné škody: výchozí 10 = nejlepší shoda s 10 simulacemi ve hře (22. 11. 2026: lodě, obrana, kupole,
+  // Násobič plošné škody: 10 sedí na 40 skutečných bitev (17. 12. 2026: průměrná odchylka skupin 0,2 %, s 9,5 nebo 10,5 už 3,7 %)
+  // i na 10 simulací ve hře. Proto se mění, jen když aspoň 5 záznamů ukáže, že 10 nesedí (medián nad 5 %) – hra změnila pravidla;
+  // jedna divná simulace ho neposune.
+  // Původně: nejlepší shoda s 10 simulacemi ve hře (22. 11. 2026: lodě, obrana, kupole,
   // rychlopalba, malá bitva, mix s malými skupinami). Doplněk ho dál dopočítá ze záznamů hráčových simulací (cgFitK): hledá k, při kterém
   // sedí ztráty obou stran (logaritmická chyba s podlahou 1 % ztrát bitvy, ať malé bitvy nepřehluší velké).
   // err = medián chyby (%) přes simulace, horší strana z útočníka a obránce.
@@ -501,10 +541,10 @@
       return [Math.log((r.lossA.total + f) / (c.gl + f)), Math.log((r.lossD.total + f) / (c.gd + f))];
     });
     const sse = (k) => errs(k).reduce((s, [x, y]) => s + x * x + y * y, 0);
+    const med = (k) => { const per = errs(k).map(([x, y]) => Math.max(Math.abs(x), Math.abs(y))).sort((x, y) => x - y); return (Math.exp(per[Math.floor(per.length / 2)]) - 1) * 100; };
     let best = [CG_K, sse(CG_K)];
-    for (let k = 1; k <= 60; k += 0.5) { const e = sse(k); if (e < best[1]) best = [k, e]; }
-    const per = errs(best[0]).map(([x, y]) => Math.max(Math.abs(x), Math.abs(y))).sort((x, y) => x - y);
-    return { k: best[0], n: rec.length, err: Math.round((Math.exp(per[Math.floor(per.length / 2)]) - 1) * 100) };
+    if (rec.length >= 5 && med(CG_K) > 5) for (let k = 1; k <= 60; k += 0.5) { const e = sse(k); if (e < best[1]) best = [k, e]; }
+    return { k: best[0], n: rec.length, err: Math.round(med(best[0])) };
   };
   // Plán pro každý bojový typ zvlášť (type = klíč lodi) a pro všechny bojové dohromady (type = 'all').
   // Pro každý: nejmenší vítězná velikost (půlením) a pár větších. Cíl (mode), výchozí podle hráče 22. 11. 2026:
@@ -559,7 +599,7 @@
   // Cíl jako u cgBest: 'loss' = nejdřív nejmenší ztráty, pak v pásmu +5 % co nejméně lodí a nejmenší palivo;
   // 'cheap' = ztráty + palivo, pak v pásmu +10 % nejlevnější; 'few' = nejméně lodí. Mix nikdy nevyjde hůř než nejlepší start
   // v hlavní veličině (ztráty / ztráty + palivo / počet lodí).
-  // shortcut: najde velmi dobrý mix, ne zaručeně nejlepší ze všech kombinací; strop 4000 bitev (desítky ms).
+  // shortcut: najde velmi dobrý mix, ne zaručeně nejlepší ze všech kombinací; strop 20000 bitev (obvykle desítky ms, nejvýš asi půl sekundy).
   const cgMix = (avail, def, techA, techD, k = CG_K, fuelMsu = () => 0, mode = 'loss', starts = [], sure = false) => {
     const pool = SIM_COMBAT.filter((t) => Number(avail[t]) > 0);
     if (!pool.length) return null;
@@ -571,7 +611,7 @@
     const run = (f) => {
       const key = pool.map((t) => f[t] || 0).join(',');
       if (memo.has(key)) return memo.get(key);
-      if (++evals > 4000) return null;
+      if (++evals > 20000) return null;
       const fleet = Object.fromEntries(pool.filter((t) => f[t] > 0).map((t) => [t, f[t]]));
       const res = cgBattle(fleet, def, techA, techD, k);
       const fuel = fuelMsu(fleet);
@@ -589,24 +629,30 @@
         const moves = [];
         for (const a of pool) {
           moves.push([[a, -step(a)]], [[a, step(a)]]);
+          if (frac >= 0.1) for (const part of [0, 0.07, 0.3]) moves.push([[a, (n) => Math.floor(n * part)]]); // velký skok: typ pryč nebo jen zlomek (menší kroky přes horší střed nepřejdou)
           for (const b of pool) if (a !== b) moves.push([[a, -step(a)], [b, Math.max(1, Math.round(step(a) * one(a) / one(b)))]]);
         }
         for (let again = true; again;) {
           again = false;
           for (const mv of moves) {
-            const f = { ...cur.fleet };
-            if (!mv.every(([t, d]) => { f[t] = (f[t] || 0) + d; return f[t] >= 0 && f[t] <= Number(avail[t]); })) continue;
-            if (!pool.some((t) => f[t] > 0)) continue;
-            const c = run(f);
-            if (!c) return cur; // strop bitev
-            if (ok(c) && obj(c) < obj(cur)) { cur = c; again = true; break; }
+            for (;;) { // krok, který pomohl, hned zkusí znovu (šetří pokusy: strop je společný pro všechny starty)
+              const f = { ...cur.fleet };
+              if (!mv.every(([t, d]) => { const n = f[t] || 0; f[t] = typeof d === 'function' ? d(n) : n + d; return f[t] !== n && f[t] >= 0 && f[t] <= Number(avail[t]); })) break;
+              if (!pool.some((t) => f[t] > 0)) break;
+              const c = run(f);
+              if (!c) return cur; // strop bitev
+              if (!ok(c) || obj(c) >= obj(cur)) break;
+              cur = c;
+              again = true;
+            }
           }
         }
       }
       return cur;
     };
-    const st = (starts || []).filter((s) => s && typeof s === 'object');
-    if (!st.length) st.push(Object.fromEntries(pool.map((t) => [t, Number(avail[t])])));
+    const st = (starts || []).filter((s) => s && typeof s === 'object').slice(0, 4); // plány jsou od nejlepšího
+    // i celá flotila a celá flotila bez jednoho typu: odtud najde mixy, ke kterým se od malých plánů nedostane
+    [null, ...(pool.length > 1 ? pool : [])].forEach((skip) => st.push(Object.fromEntries(pool.filter((t) => t !== skip).map((t) => [t, Number(avail[t])]))));
     const bestOf = (list, obj) => list.filter(Boolean).sort((x, y) => obj(x) - obj(y))[0] || null;
     let r;
     if (mode === 'few') {
@@ -835,6 +881,7 @@
   // Invaze mimozemšťanů (Wiki → Invaze mimozemšťanů): vlny letí z mateřské lodi, odkud často bez souřadnic (from = '').
   const ALIEN_RE = /mimozem|alien|invaz/i;
   const incomingAttacks = (rows, mine) => rows.filter((f) => f && !f.back && (f.alien || f.atk || /útok|attack/i.test(f.mission || '')) && mine.has(f.to) && !mine.has(f.from));
+  const MY_TIME = new Date().getTimezoneOffset() ? ' tvého času' : ''; // hra ukazuje UTC
   const atkKey = (f) => f.id || f.from + '>' + f.to + '@' + f.at;
   const atkFrom = (f) => (f.alien ? '👽 mimozemšťané' + (f.from ? ' [' + f.from + ']' : '') : '[' + f.from + ']');
   // seen = { klíč: { at, ack } }. Vrátí nové útoky (zvuk, Discord), neodkliknuté (okno) a seen bez útoků, které dopadly před víc než hodinou.
@@ -894,7 +941,7 @@
   const sideDock = (l, r, vw) => !l && !r && vw > 0 && vw < 1024;
   const SIDE_BLOCKS = ['utok', 'radce', 'flotily', 'exp', 'fronty', 'pirati', 'stitky'];
   // Co si panel pamatuje navíc: min = zmenšené na ikonu, f = filtry a řazení, fold = sbalené štítky, atk = útoky, které už kartu otevřely
-  const SIDE_F = { fl: ['', 'atk', 'col', 'exp'], ps: ['', 'fly', 'end'], q: ['', 'stop'] };
+  const SIDE_F = { fl: ['', 'atk', 'col', 'exp'], ps: ['', 'fly', 'end', 'age'], q: ['', 'stop'] };
   const sideMem = (c) => {
     const arr = (a) => (Array.isArray(a) ? a : []), f = c.f && typeof c.f === 'object' ? c.f : {};
     return {
@@ -931,7 +978,7 @@
   const sideTags = (store) => {
     const num = (k) => k.split(':').reduce((a, x) => a * 1000 + Number(x), 0);
     return store.tags.map((t) => ({ t, rows: [
-      ...Object.entries(store.planet).filter(([, e]) => e.t.includes(t.id)).sort(([a], [b]) => num(a) - num(b)).map(([c, e]) => ({ c, n: e.n, who: e.o.startsWith('x ') ? e.o.slice(2) : '' })),
+      ...Object.entries(store.planet).filter(([, e]) => e.t.includes(t.id)).sort(([a, x], [b, y]) => !!x.x - !!y.x || num(a) - num(b)).map(([c, e]) => ({ c, n: e.n, who: e.o.startsWith('x ') ? e.o.slice(2) : '', ...(e.x ? { gone: true } : {}) })),
       ...Object.entries(store.player).filter(([, e]) => e.t.includes(t.id)).map(([id, e]) => ({ c: '', n: e.n || '#' + id, who: '' })),
     ] })).filter((g) => g.rows.length);
   };
@@ -959,28 +1006,43 @@
     }
     return [...g.values()].sort((a, b) => ord(a.mission) - ord(b.mission) || a.mission.localeCompare(b.mission, 'cs') || a.back - b.back);
   };
-  // Expedice: kolik jich letí (různá id) a kdy se první vrátí domů.
-  const sideExp = (rows, now) => {
-    const ex = rows.filter((f) => f && f.at > now && /expedi/i.test(f.mission || ''));
+  // Expedice (nebo jiná mise podle re): kolik jich letí (různá id) a kdy se první vrátí domů.
+  const sideExp = (rows, now, re = /expedi/i) => {
+    const ex = rows.filter((f) => f && f.at > now && re.test(f.mission || ''));
     const back = ex.filter((f) => f.back).map((f) => f.at);
     return { n: new Set(ex.map((f, i) => f.id || 'r' + i)).size, first: back.length ? Math.min(...back) : 0 };
   };
-  // Fronty planet: stojí (budovy nic nestaví) → staví (podle konce) → stará data. tm = uložené konce front (Přehled).
+  // Fronty planet: stojí → staví (podle konce) → staví, konec neznám. Jestli staví, říká ikonka hry v seznamu planet (p.icon);
+  // uložený konec (tm) jen doplní čas. Samotný uložený záznam nestačí: stavbu mezitím někdo přidal, zrušil nebo skončila.
   const sideQueues = (planets, tm, now) => {
-    const ord = { stop: 0, run: 1, old: 2 };
-    return planets.map((p) => {
-      const r = tm && tm[p.id];
-      if (!r || typeof r.t !== 'number') return { ...p, kind: 'old', at: 0 };
-      if (r.building > now) return { ...p, kind: 'run', at: r.building, ship: r.ship > now ? r.ship : 0 };
-      return { ...p, kind: now - r.t > 3600000 ? 'old' : 'stop', at: 0, ship: r.ship > now ? r.ship : 0 };
-    }).sort((a, b) => ord[a.kind] - ord[b.kind] || a.at - b.at);
+    const ord = (p) => (p.kind === 'stop' ? 0 : p.at ? 1 : 2);
+    return planets.map(({ icon, ...p }) => {
+      const r = (tm && tm[p.id]) || {}, ship = r.ship > now ? r.ship : 0;
+      return icon ? { ...p, kind: 'run', at: r.building > now ? r.building : 0, ship } : { ...p, kind: 'stop', at: 0, ship };
+    }).sort((a, b) => ord(a) - ord(b) || a.at - b.at);
   };
-  // Nejlepší piráti ze špionáže podle kořisti. info(c, rec) = kdy zmizí ({ from, to }) nebo null; neznámý odlet = jen špionáž do 6 h.
-  const sidePirates = (db, now, flying, info, spyMs) => Object.entries(db || {})
+  // Které špionáže pirátů už nemají zprávu (smazaná nebo v archivu). page = { all, lo, hi } ze stránky Špionáž při načtení:
+  // zprávy na stránce a časy, mezi kterými stránka ukazuje všechny; shown = zprávy, které tam teď jsou. Obojí Map souřadnice → Set časů:
+  // na jedné pozici může být víc zpráv a rozhoduje ta uložená. Vrátí, jestli se něco změnilo.
+  const spyMarkDel = (db, page, shown, spyMs) => {
+    let ch = false;
+    Object.entries(db).forEach(([c, r]) => {
+      const t = r && r.pir ? spyMs(r.t) : NaN;
+      if (isNaN(t)) return;
+      const on = (m) => !!m.get(c) && m.get(c).has(r.t);
+      const del = on(shown) ? false : t <= page.hi && (t > page.lo || on(page.all)) ? true : !!r.del;
+      if (del !== !!r.del) { r.del = del; ch = true; }
+    });
+    return ch;
+  };
+  // Nejlepší piráti ze špionáže podle kořisti. info(c, rec) = kdy zmizí ({ from, to }) nebo null; neznámý odlet = jen špionáž mladší než nejdelší život piráta.
+  // Bez zprávy (del) nebo s prázdnou pozicí v Galaxii (dead) ne. maybe = podle věku už mohl zmizet → až za jistými.
+  // next(c, rec) = { n, loot } další vlny, když tam útok už letí nebo dopadl (jinak null): kořist ze zprávy pak neplatí celá.
+  const sidePirates = (db, now, flying, info, spyMs, next) => Object.entries(db || {})
     .map(([c, r]) => ({ c, r, loot: r && r.res > 0 && r.rate > 0 ? r.res * r.rate : 0, pi: r && r.pir ? info(c, r) : null, age: now - spyMs(r && r.t) }))
-    .filter((x) => x.r && x.r.pir && x.loot > 0 && (x.pi ? x.pi.to > now : x.age >= 0 && x.age < 6 * 3600000))
-    .map((x) => ({ c: x.c, loot: x.loot, pi: x.pi, fly: flying.has(x.c) }))
-    .sort((a, b) => b.loot - a.loot);
+    .filter((x) => x.r && x.r.pir && !x.r.del && !x.r.dead && x.loot > 0 && (x.pi ? x.pi.to > now : x.age >= 0 && x.age < PIRATE_LIFE.legendarni[1] * 60000))
+    .map((x) => { const w = next && next(x.c, x.r); return { c: x.c, loot: w ? w.loot : x.loot, wave: w ? w.n : 1, pi: x.pi, age: x.age, maybe: !x.pi || x.pi.from <= now, fly: flying.has(x.c) }; })
+    .sort((a, b) => a.maybe - b.maybe || b.loot - a.loot);
 
   // Návrat mých flotil domů (1.31.0): řádek lišty „back“ má přesný čas návratu. exp = expedice, atk = můj útok, '' = nehlásit.
   const retKind = (f) => (!f || !f.back ? '' : /expedi/i.test(f.mission || '') ? 'exp' : f.atk ? 'atk' : '');
@@ -1656,6 +1718,10 @@
       }
       // stavba ze záznamu už skončila, úrovně jsou staré: planeta potřebuje nová data z Budov, nic za ni nehádat
       if (p.busyType && p.busyUntil > 0 && p.busyUntil <= now) p.t = 0;
+      // ikonka hry v seznamu planet je živá: staví, ale konec neznám → stará data; nestaví → uložená stavba je zrušená
+      const ic = obj(s.icon)[id];
+      if (ic === true && !(p.busyUntil > now)) p.t = 0;
+      if (ic === false && p.busyUntil > now) { p.busyUntil = 0; p.busyType = ''; }
       planets.push(p);
     }
     // souřadnice ze jména záznamu (bez seznamu planet): přednost má záznam s doly (měsíc doly nemá jako v OGame; ve hře neověřeno)
@@ -1714,7 +1780,7 @@
       const days = obj(s.days), list = [1, 2, 3].map((i) => days[shiftDay(today, -i)]).filter((d) => d && typeof d === 'object' && !Array.isArray(d)).map(fixDay);
       if (list.length) { const t = dayTotal(sumDays(list)); for (const x of RS) loot[x] = Math.max(0, t[x] / list.length); }
     }
-    if (planets.some((p) => !(String(p.id) in e))) hints.push('Otevři Impérium (energie planet)');
+    if (planets.some((p) => !(String(p.id) in e)) || (num(e.t) > 0 && num(e.t) + shift < now - 86400000)) hints.push('Otevři Impérium (energie planet)');
     if (!Object.keys(research).length) hints.push('Otevři Výzkum');
     if (!cl && !mission.next.length && m.done !== true) hints.push('Otevři Úroveň velitele (mise)');
     if (!('free' in a)) hints.push('Otevři Akademii');
@@ -1762,6 +1828,32 @@
     return archClean({ id: o.id, uni: o.uni, title: o.title, time: o.time, side, opp: them && them.name, coords: them && them.coords,
       loot: o.kor, debris: o.tro, myLoss: me && me.loss, theirLoss: them && them.loss, saved: o.saved, html: o.html });
   };
+  // Historie nájezdů (1.45.0): uložené zprávy z boje { id: [čas, cíl, jméno, kov, krystal, deut, moje ztráty, trosky, 1 = hráč] }.
+  // Úložiště i záloha jsou cizí vstup: projde jen známý tvar. Drží 90 dní a nejvýš 2000 zpráv.
+  const histClean = (o, now) => Object.entries(o && typeof o === 'object' ? o : {}).map(([id, r]) => {
+    if (!/^\d{1,20}$/.test(id) || !Array.isArray(r)) return null;
+    const [t, c, who] = r, n = r.slice(3, 8).map((x) => (typeof x === 'number' && x >= 0 && x < 1e18 ? x : 0));
+    if (typeof t !== 'number' || !(t > now - 90 * 864e5 && t < now + 864e5) || typeof c !== 'string' || !/^\d+:\d+:\d+$/.test(c) || typeof who !== 'string') return null;
+    return { id, t, c, who: who.slice(0, 60), res: [0, 1, 2].map((i) => n[i] || 0), loss: n[3] || 0, deb: n[4] || 0, player: r[8] === 1 };
+  }).filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 2000);
+  const histPack = (list) => Object.fromEntries(list.map((r) => [r.id, [r.t, r.c, r.who, ...r.res, r.loss, r.deb, ...(r.player ? [1] : [])]]));
+  // Číslo dne podle hodin hráče (dny od 1. 1. 1970): týden zpět = -7, i při změně letního času
+  const dayNo = (ms) => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
+  // Vlny na stejného piráta do hodiny po sobě = jeden nájezd. Patří ke dni první vlny. Nejnovější nájezd první.
+  const histRaids = (list) => {
+    const last = {}, out = [];
+    list.filter((r) => !r.player).sort((a, b) => a.t - b.t).forEach((r) => {
+      const k = r.c + '|' + r.who, loot = r.res[0] + r.res[1] + r.res[2];
+      let g = last[k];
+      if (!g || r.t - g.end > 36e5) { g = last[k] = { id: r.id, c: r.c, who: r.who, t: r.t, day: dayNo(r.t), res: [0, 0, 0], loss: 0, deb: 0, waves: [] }; out.push(g); }
+      g.end = r.t;
+      g.res = g.res.map((x, i) => x + r.res[i]);
+      g.loss += r.loss;
+      g.deb += r.deb;
+      g.waves.push({ t: r.t, loot });
+    });
+    return out.map((g) => ({ ...g, loot: g.res[0] + g.res[1] + g.res[2], net: g.res[0] + g.res[1] + g.res[2] - g.loss })).reverse();
+  };
   // Řazení tabulek klikem na záhlaví: dir 1 = od nejmenšího (A–Z), -1 = od největšího (Z–A).
   // Neznámá hodnota (NaN, prázdný text) je vždy dole. Stejné hodnoty drží původní pořadí.
   const sortRows = (list, key, dir) => {
@@ -1797,7 +1889,7 @@
       }
       return out;
     };
-    return { tags, planet: pick(s.planet, /^\d+:\d+:\d+$/, (v) => ({ o: str(v.o, 60), n: str(v.n, 40) })), player: pick(s.player, /^\d+$/, (v) => ({ n: str(v.n, 40) })) };
+    return { tags, planet: pick(s.planet, /^\d+:\d+:\d+$/, (v) => ({ o: str(v.o, 60), n: str(v.n, 40), ...(v.x === true ? { x: true } : {}) })), player: pick(s.player, /^\d+$/, (v) => ({ n: str(v.n, 40) })) };
   };
   // Štítky z doby do 1.34 (jeden na hráče, uložený v poznámce) přejdou sem. Poznámka si nechá jen text.
   const tagImport = (store, notes) => {
@@ -1859,14 +1951,16 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { histClean, histPack, histRaids, dayNo, queueHold, afterHold, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
 
   const UNI = location.pathname.split('/')[1] || '';
   const PAGE = location.pathname.split('/').slice(2).join('/');
-  const fmt = (n) => Math.round(n).toLocaleString('cs-CZ');
+  // jeden formátovač pro celou stránku: toLocaleString si ho pro každé číslo zakládá znovu (300 čísel = 10 ms)
+  const NUM0 = new Intl.NumberFormat('cs-CZ'), NUM2 = new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 });
+  const fmt = (n) => NUM0.format(Math.round(n));
   const RES_CS = { metal: 'kovu', crystal: 'krystalu', deuterium: 'deuteria' };
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -2041,7 +2135,15 @@
     button#cgp-max{flex:none;padding-left:6px;padding-right:6px;font-variant-numeric:tabular-nums}
     button#cgp-max:disabled{opacity:.5;cursor:default}
     input.cgp-maxi{width:0;min-width:34px;padding-left:2px;padding-right:2px}
-    label:has(+.cgp-maxi){padding-left:6px;padding-right:6px}
+    .cgp-lv{container-type:inline-size;position:relative}
+    .cgp-lv>label{padding-left:8px;padding-right:8px}
+    @container (max-width:230px){.cgp-lv>label{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}}
+    button.cgp-lvb{flex:none;width:28px;align-self:stretch;display:flex;align-items:center;justify-content:center;border-radius:8px;color:var(--c-primary,#58a6ff);cursor:pointer}
+    button.cgp-lvb[hidden]{display:none}
+    button.cgp-lvb:hover{background:rgba(88,166,255,.15)}
+    button.cgp-lvb:active{background:rgba(88,166,255,.3)}
+    button.cgp-lvb[aria-disabled=true]{opacity:.35;cursor:default;background:none}
+    @media(max-width:640px){button.cgp-lvb{width:44px;min-height:44px}}
     .cgp-side{position:fixed;z-index:40;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start;max-height:calc(100vh - 160px);overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:#30363d transparent}
     .cgp-side,.cgp-wgp,.cgp-wgm,.cgp-wgg{font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:#e6edf3}
     .cgp-side[hidden]{display:none}
@@ -2131,6 +2233,18 @@
     .cgp-wgs svg{transition:transform .15s}
     .cgp-wgs[aria-expanded=true] svg{transform:rotate(90deg)}
     .cgp-wgs small{margin-left:auto;font-size:12px;color:#9aa4af}
+    .cgp-wgn .cgp-pos{color:#3fb950}.cgp-wgn .cgp-neg{color:#ff7b72}
+    .cgp-hn{display:flex;align-items:center;justify-content:space-between;color:#9aa4af;font-size:12px;font-variant-numeric:tabular-nums}
+    .cgp-hn .prev svg{transform:rotate(180deg)}
+    .cgp-hn [aria-disabled=true]{opacity:.35;cursor:default}
+    .cgp-hb{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;margin-bottom:4px}
+    .cgp-side .cgp-hb button,.cgp-wgp .cgp-hb button{display:grid;grid-template-rows:44px 10px auto;justify-items:center;padding:6px 0 4px;border-radius:8px;color:#9aa4af;font-size:12px}
+    .cgp-side .cgp-hb button:hover,.cgp-wgp .cgp-hb button:hover{background:rgba(88,166,255,.13);color:#fff}
+    .cgp-side .cgp-hb [aria-pressed=true],.cgp-wgp .cgp-hb [aria-pressed=true]{background:#264f7d;color:#fff}
+    .cgp-hb i{display:block;width:16px;border-radius:3px 3px 0 0;background:#3fb950;grid-row:1;align-self:end}
+    .cgp-hb i.neg{grid-row:2;align-self:start;border-radius:0 0 3px 3px;background:#ff7b72}
+    .cgp-hb i.nic{height:2px;border-radius:1px;background:#8b949e}
+    .cgp-hb span{grid-row:3}
     .cgp-side.small .cgp-wgh{gap:6px;padding-left:9px}
     .cgp-side.small .cgp-wgh>svg{display:none}
     .cgp-side.small .cgp-wgh h3{font-size:12.5px}
@@ -2138,8 +2252,9 @@
     .cgp-side.small .cgp-wgh h3+.s+.cgp-wgx{margin-left:auto}
     .cgp-side.small .cgp-wgb{padding:0 6px 8px}
     .cgp-side.small .cgp-wgn{gap:5px}
-    .cgp-side.small .cgp-wgn .m{display:none}
+    .cgp-side.small .cgp-wgr:not(.cgp-hr) .cgp-wgn .m{display:none}
     .cgp-side.small .cgp-wgn .n{white-space:normal;min-width:0}
+    .cgp-side.small .cgp-hr .cgp-wgn .n{flex:none}
     .cgp-side.small .cgp-wgd dl,.cgp-side.small .cgp-wgd .a{padding-left:6px}
     @media (prefers-reduced-motion:reduce){.cgp-wgd,.cgp-wgd>div,.cgp-wgx,.cgp-wgi,.cgp-wga button,.cgp-wgs svg{transition:none!important}}
     /* telefon: lišta s widgety dole, karta vyjede nad ní; žluté tlačítko menu hry zůstane vlevo volné */
@@ -2679,7 +2794,8 @@
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|planets:|timers:|spyfilter|spy:|ships:|cargo:|pirt:|pirlife:|plan:|mines:|levels:|stats:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
+  // Momentky hry (suroviny, odpočty, špionáž, lodě, úrovně) v záloze nejsou: po obnově by přepsaly čerstvá data starými. Znovu se přečtou samy.
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -2770,7 +2886,7 @@
         ['tb_dc', '💬 Tečka Discordu', 'Zelená tečka, když je webhook nastavený.'],
         ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']]],
       ['Na všech stránkách', [
-        ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti, štítky. Čárka v hlavičce zmenší widget na ikonu, menu ⋯ ho přesune nebo schová.'],
+        ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti s historií útoků, štítky. Čárka v hlavičce zmenší widget na ikonu, menu ⋯ ho přesune nebo schová.'],
         ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
         ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.']]]] },
     { i: '⚙', n: 'Kurz, záloha, verze', s: [['', [
@@ -2815,9 +2931,11 @@
     let extra = shipExtra(cur);
     let scan = scanColor(cur.scan), fly = flyShip(cur.fly), pir = pirColors(cur.pir), pclick = pirClick(cur.pclick), smin = spyMin(cur.spyMin);
     const rc = radceCfg(cur);
+    const rs = ratioOk(cur.ratio) ? cur.ratio : RATIO;
+    let rat = { metal: rs.metal, crystal: rs.crystal, deuterium: rs.deuterium }; // uložený kurz, ne kurz z načtení této karty
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: { metal: RATIO.metal, crystal: RATIO.crystal, deuterium: RATIO.deuterium }, extra, radce: { on: rc.on, view: rc.view }, scan, fly, pir, pclick, spyMin: smin }));
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: rat, extra, radce: { on: rc.on, view: rc.view }, scan, fly, pir, pclick, spyMin: smin }));
         say(text || 'Uloženo. Projeví se po obnovení stránky.');
       } catch (e) { say('Nastavení se nepodařilo uložit.'); }
     };
@@ -2894,9 +3012,11 @@
       },
       '@rad': () => [line('Vzhled', select([['A', 'A Navigátor'], ['B', 'B Fronty']], rc.view, (v) => { rc.view = v === 'B' ? 'B' : 'A'; save('Vzhled rádce je uložený. Projeví se po obnovení stránky.'); }))],
       '@rat': () => {
-        const ins = [['metal', 'Kov'], ['crystal', 'Krystal'], ['deuterium', 'Deuterium']].map(([k, name]) => input('number', RATIO[k], () => {
-          const old = { ...RATIO };
-          if (!setRatio({ metal: Number(ins[0].value), crystal: Number(ins[1].value), deuterium: Number(ins[2].value) })) { setRatio(old); say('Kurz musí být tři čísla větší než 0 a nejvýš 100.'); return; }
+        const ins = [['metal', 'Kov'], ['crystal', 'Krystal'], ['deuterium', 'Deuterium']].map(([k, name]) => input('number', rat[k], () => {
+          const old = { ...RATIO }, want = { metal: Number(ins[0].value), crystal: Number(ins[1].value), deuterium: Number(ins[2].value) };
+          const ok = setRatio(want);
+          setRatio(old); // na této stránce platí starý kurz až do obnovení, ať se čísla nemíchají
+          if (ok) rat = want; else { say('Kurz musí být tři čísla větší než 0 a nejvýš 100.'); return; }
           save('Kurz je uložený. Projeví se po obnovení stránky.');
         }, { min: 0.1, max: 100, step: 0.1, 'aria-label': name }));
         return [line('Kov : krystal : deuterium', ins[0], ' : ', ins[1], ' : ', ins[2])];
@@ -3107,7 +3227,13 @@
     const ids = empireIds();
     if (!ids.length || ids.some((x) => !x)) return;
     const all = loadObj(LV_KEY);
-    for (const [id, l] of Object.entries(empireLevels(allRows, ids))) all[id] = Object.assign(all[id] || {}, l);
+    // Impérium ukazuje hotovou úroveň, Budovy i tu ve frontě: kde se staví, vyšší číslo z Budov nechat
+    const run = new Set(planetLinks().filter((a) => a.querySelector(ICON_BUILD)).map(planetIdOf));
+    for (const [id, l] of Object.entries(empireLevels(allRows, ids))) {
+      const old = all[id] || {};
+      all[id] = { ...old, ...l };
+      if (run.has(id)) Object.keys(l).forEach((k) => { if (old[k] > l[k]) all[id][k] = old[k]; });
+    }
     all._t = Date.now();
     try { localStorage.setItem(LV_KEY, JSON.stringify(all)); } catch (e) { /* plný úložný prostor */ }
   }
@@ -3233,7 +3359,8 @@
       const add = (kind, end, running) => {
         const future = end > now;
         // uložený konec platí jen, když s ním souhlasí ikonka hry (jinak stavbu mezitím někdo přidal nebo zrušil)
-        if (end > 0 && (running === null || running === future)) { const s = el('span', 'y'); cells.push([s, TM_ICON[kind], end]); row.append(s); return; }
+        // „hotovo“ jen hodinu: potom už nejspíš běží nebo skončilo něco jiného
+        if (end > now - STALE_MS && end > 0 && (running === null || running === future)) { const s = el('span', 'y'); cells.push([s, TM_ICON[kind], end]); row.append(s); return; }
         // v kompaktním seznamu „?“ a „nic“ vynecháme: to, že něco běží, ukazuje ikonka hry
         if (isOn('compact')) return;
         if (running) { const s = el('span', 'q', TM_ICON[kind] + ' ?'); s.title = 'Běží, přesný čas uvidím po otevření Impéria (⟳) nebo Přehledu této planety'; row.append(s); return; }
@@ -3246,7 +3373,7 @@
       if (row.childNodes.length) a.append(row);
     });
     const head = document.querySelector('aside a[data-planet-switch]')?.parentElement?.firstElementChild;
-    if (all._research > 0 && head && !head.matches('a')) {
+    if (all._research > nowAbs() - STALE_MS && head && !head.matches('a')) {
       const r = el('span', 'cgp-tm-r');
       head.append(r);
       cells.push([r, '🔬', all._research]);
@@ -3371,6 +3498,10 @@
     if (!data) return;
     busy = data.some((b) => b.is_researching || b.queued_count > 0);
     watchTarget();
+    const all = loadObj(LV_KEY); // úrovně výzkumů (_r): plán podle nich pozná, co je hotové
+    all._r = { ...(all._r || {}) };
+    data.forEach((b) => { const lv = b.effective_level != null ? b.effective_level : b.level; if (typeof lv === 'number' && /^[a-z_]+$/.test(b.type || '')) all._r[b.type] = lv; });
+    saveObj(LV_KEY, all);
   }
 
   // Loděnice a Obrana: počet kusů z pole hry; Max nastaví hodnotu bez události input, proto i klik.
@@ -3387,7 +3518,7 @@
   const short = (n) => {
     const a = Math.abs(n);
     for (const [u, s] of [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
-      if (a >= u) return (n / u).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + s;
+      if (a >= u) return NUM2.format(n / u) + s;
     }
     return fmt(n);
   };
@@ -3424,7 +3555,7 @@
   };
 
   // Mřížka jako v OGL: [ikona] | cena jedné | součet | rozdíl proti zásobě. h1/h2 = [nadpis, bublina].
-  function costGrid(h1, h2, one, sum, live, label) {
+  function costGrid(h1, h2, one, sum, live, label, held) {
     const grid = el('div', 'cgp-grid');
     // N11: klik (nebo Enter) na mřížku zkopíruje cenu jako text, třeba pro alianci
     if (label && isOn('copy')) {
@@ -3445,7 +3576,7 @@
     cell('', 'cgp-h');
     cell(h1[0], 'cgp-h', h1[1]);
     cell(h2[0], 'cgp-h', h2[1]);
-    cell('🌐', 'cgp-h', 'Rozdíl proti surovinám na planetě');
+    cell('🌐', 'cgp-h', 'Rozdíl proti surovinám na planetě' + (held ? ' bez toho, co čeká ve frontě' : ''));
     for (const r of RES) {
       if (!(one[r] > 0) && !(sum[r] > 0)) continue;
       const ic = el('div', 'cgp-c cgp-ic');
@@ -3512,9 +3643,22 @@
   }
 
   // Max u pole „Úroveň“ (Budovy, Výzkum), stejné jako Max v Loděnici: ukáže nejvyšší úroveň za suroviny planety, klik ji vyplní. Vylepšit klikáš ty.
+  // Hra bere suroviny za čekající položku až při jejím startu: co čeká ve frontě, se proto odečte (1.44.0, přání hráče).
+  // Každá úroveň zabere jedno místo ve frontě (Budovy: maxQueueSize 10), víc úrovní než volných míst Max nenabídne.
+  const holdNow = () => queueHold(loadObj(FSQ_KEY), activePlanet().id);
+  const liveFree = () => afterHold(typeof window.getLiveResources === 'function' ? window.getLiveResources() : {}, holdNow().keep);
+  const queueFree = () => {
+    try { return PAGE === 'buildings' && maxQueueSize > 0 ? Math.max(0, maxQueueSize - queueCount) : Infinity; } catch (e) { return Infinity; } // eslint-disable-line no-undef
+  };
+  const holdText = (h) => [h.n ? 'Odečteno, co čeká ve frontě (' + h.what.join(', ') + '): kov ' + short(h.keep.metal) + ', krystal ' + short(h.keep.crystal) + ', deut ' + short(h.keep.deuterium) + '.' : '',
+    h.miss ? h.miss + ' položek fronty neumím spočítat.' : '', h.unknown.length ? 'Frontu neznám celou: otevři ' + h.unknown.join(' a ') + '.' : '',
+    h.n && Date.now() - Math.min(...h.ages) > 6e5 ? 'Část fronty jsem četl před ' + fmtDur((Date.now() - Math.min(...h.ages)) / 3.6e6) + ': otevři Budovy a Výzkum, ať je čerstvá.' : ''].filter(Boolean).join(' ');
+  let maxAgain = null;
   function maxButton(b, busy) {
     const input = document.getElementById('detail-target-level');
     if (!input) return;
+    if (!maxAgain) every(10000, () => maxAgain()); // suroviny přibývají: Max ať nezůstane starý
+    maxAgain = () => maxButton(b, busy);
     let x = document.getElementById('cgp-max');
     if (!x) {
       x = el('button', 'text-accent-blue font-semibold px-3 py-2 text-sm select-none whitespace-nowrap hover:text-accent-blue/80 cursor-pointer transition-colors border-l border-dark-500 rounded-r-lg');
@@ -3523,16 +3667,38 @@
       input.classList.remove('rounded-r-lg');
       input.classList.add('cgp-maxi'); // ať je i vedle Max vidět číslo
       input.after(x);
+      input.parentElement.classList.add('cgp-lv');
+      const arrow = (d, t, path) => {
+        const a = el('button', 'cgp-lvb');
+        a.type = 'button';
+        a.title = t;
+        a.setAttribute('aria-label', t);
+        a.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
+        a.dataset.d = d;
+        return a;
+      };
+      input.before(arrow(-1, 'O úroveň níž', 'M10 3 5 8l5 5'));
+      input.after(arrow(1, 'O úroveň výš', 'm6 3 5 5-5 5'));
     }
     x.hidden = !b || !b.cost || b.at_max_level || b.meets_requirements === false;
+    const arrows = input.parentElement.querySelectorAll('.cgp-lvb');
+    arrows.forEach((a) => { a.hidden = x.hidden; });
     if (x.hidden) return;
     const from = b.effective_level != null ? b.effective_level : b.level;
-    const top = () => maxLevel(b.type, from, b.cost, typeof window.getLiveResources === 'function' ? window.getLiveResources() : {}, b.max_level);
-    const to = top();
+    const free = queueFree();
+    const top = () => maxLevel(b.type, from, b.cost, liveFree(), Math.min(b.max_level || Infinity, from + free));
+    const to = top(), note = holdText(holdNow());
     x.disabled = to === from;
     x.textContent = to === from ? 'Max –' : 'Max ' + to;
-    x.title = (to === from ? 'Na úroveň ' + (from + 1) + ' suroviny na planetě nestačí.' : 'Suroviny na planetě stačí až na úroveň ' + to + ' (+' + (to - from) + '). Klik ji vyplní.') + (busy ? ' Suroviny pro čekající frontu se neodečítají.' : '');
+    x.title = (!free ? 'Fronta je plná.' : to === from ? 'Na úroveň ' + (from + 1) + ' suroviny na planetě nestačí.' : 'Suroviny na planetě stačí až na úroveň ' + to + ' (+' + (to - from) + '). Klik ji vyplní.')
+      + (free && to - from === free ? ' Volná místa ve frontě: ' + free + '.' : '') + (note ? ' ' + note : '');
     x.onclick = () => { input.value = String(Math.max(top(), from + 1)); safeRender(); };
+    const cur = levelStep(input.value, 0, from, b.max_level);
+    arrows.forEach((a) => {
+      const go = () => levelStep(input.value, Number(a.dataset.d), from, b.max_level);
+      a.setAttribute('aria-disabled', String(go() === cur)); // ne disabled: klávesnice by na kraji ztratila fokus
+      a.onclick = () => { input.value = String(go()); safeRender(); };
+    });
   }
 
   function renderDetail(b, hostId, secsNext, busy) {
@@ -3554,11 +3720,12 @@
     if (!sum) { sum = b.cost; to = next; } // neznámý vzorec: jen jedna úroveň
     const live = typeof window.getLiveResources === 'function' ? window.getLiveResources() : {};
     const fill = window.RESOURCE_FILL || {};
+    const hold = holdNow();
 
     const grid = costGrid(
       [String(next), 'Cena úrovně ' + next],
       [from + ' → ' + to, 'Součet úrovní ' + next + ' až ' + to + ' (změň pole Úroveň)'],
-      b.cost, sum, live, (b.name || b.type) + ' ' + from + ' → ' + to);
+      b.cost, sum, afterHold(live, hold.keep), (b.name || b.type) + ' ' + from + ' → ' + to, hold.n);
 
     // spodní řádek: čas, energie, hotovo v, kdy bude na to
     const { facts, fact } = factRow();
@@ -3572,9 +3739,10 @@
     }
     if (busy) fact('🕒', 'po frontě', 'cgp-mut', 'Fronta není prázdná');
     else if (secs > 0) fact('🕒', doneAt(secs), '', 'Hotovo, když začneš teď (čas hry)');
-    const w = waitFor(sum, live, fill);
+    if (hold.n) fact('📋', 've frontě čeká ' + hold.n, 'cgp-mut', holdText(hold));
+    const w = waitFor(sum, afterHold(live, hold.keep), fill);
     if (Object.keys(w.missing).length) {
-      fact('⌛', isFinite(w.hours) ? 'suroviny za ' + fmtDur(w.hours) : 'nikdy (' + w.reason + ')', isFinite(w.hours) ? 'cgp-soon' : 'cgp-full', 'Kdy budeš mít suroviny na úrovně ' + next + '–' + to);
+      fact('⌛', isFinite(w.hours) ? 'suroviny za ' + fmtDur(w.hours) : 'nikdy (' + w.reason + ')', isFinite(w.hours) ? 'cgp-soon' : 'cgp-full', 'Kdy budeš mít suroviny na úrovně ' + next + '–' + to + (hold.n ? ' i na to, co čeká ve frontě' : ''));
     }
 
     // zisk dolu: hra dává produkci bez bonusů; bonusy planety dopočítáme poměrem skutečná / základní produkce
@@ -3637,11 +3805,15 @@
     if (!cont) return;
     const all = loadMines();
     const list = [];
+    const ids = empireIds(), lv = loadObj(LV_KEY);
+    const names = Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), planetLabel(a)]));
     for (const [pid, rec] of Object.entries(all)) {
       if (!rec || !Array.isArray(rec.rows) || typeof rec.t !== 'number') continue;
+      if (ids.length && !ids.includes(pid)) continue; // planeta už není tvoje
       rec.rows.forEach((m) => {
         if (!m || typeof m.gain !== 'number' || !m.cost || !RATIO[m.res]) return;
-        list.push({ pid, pn: String(rec.pn || ''), t: rec.t, ...m, days: roiDays(m.cost, m.gain, m.res) });
+        if (lv[pid] && lv[pid][m.type] > m.from) return; // důl je už vyšší (nebo se staví): cena i zisk jsou staré
+        list.push({ pid, pn: names[pid] || String(rec.pn || ''), t: rec.t, ...m, days: roiDays(m.cost, m.gain, m.res) });
       });
     }
     const box = el('div', 'cgp-spy cgp-mines');
@@ -3683,11 +3855,12 @@
     host.append(tag);
     const draw = () => {
       const sum = { metal: 0, crystal: 0, deuterium: 0 };
-      backRows().forEach((f) => RES.forEach((k) => { sum[k] += f.cargoRes[k]; }));
+      const now = nowAbs(); // řádek v liště zůstane chvíli i po přistání
+      backRows().filter((f) => f.at > now).forEach((f) => RES.forEach((k) => { sum[k] += f.cargoRes[k]; }));
       const any = RES.some((k) => sum[k] > 0);
       tag.hidden = !any;
       tag.textContent = any ? '↩ ' + RES.map((k) => short(sum[k])).join(' · ') : '';
-      tag.title = any ? 'Vrací se domů: ' + RES.map((k) => fmt(sum[k]) + ' ' + RES_CS[k]).join(', ') : '';
+      tag.title = any ? 'Flotily přivezou domů: ' + RES.map((k) => fmt(sum[k]) + ' ' + RES_CS[k]).join(', ') : '';
     };
     draw();
     every(15000, draw); // jen přepočet z lišty na stránce
@@ -3864,7 +4037,8 @@
     let known = planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim(), coord: coordKey(a.textContent) })).filter((p) => p.id);
     if (!known.length) known = Object.keys(loadPlanets()).map((id) => ({ id, name: '', coord: '' }));
     const raw = (k) => { try { return JSON.parse(localStorage.getItem(RADCE_KEY(k)) || 'null'); } catch (e) { return null; } };
-    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now() }, now);
+    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now(),
+      icon: Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), !!a.querySelector(ICON_BUILD)])) }, now);
   }
   const radceLabel = (a) => {
     if (!a) return '';
@@ -4324,9 +4498,19 @@
     const st = {};
     planetLinks().forEach((a) => {
       const id = planetIdOf(a);
-      if (id) st[id] = { id, a, coord: coordKey(a.textContent), label: planetLabel(a), items: [], need: zeroRes(), stock: null, age: 0, inc: zeroRes(), incAt: 0 };
+      if (id) st[id] = { id, a, coord: coordKey(a.textContent), label: planetLabel(a), items: [], done: [], need: zeroRes(), stock: null, age: 0, inc: zeroRes(), incAt: 0 };
     });
-    plan.items.forEach((x) => { const p = st[x.p]; if (p) { p.items.push(x); addRes(p.need, x.cost); } });
+    // hotové (nebo už zadané) stavby do potřeby nepočítat: suroviny za ně už jsou pryč
+    const lv = loadObj(LV_KEY);
+    plan.items.forEach((x) => {
+      const p = st[x.p];
+      if (!p) return;
+      const l = typeof x.to === 'number' && x.type ? (/^researches/.test(x.pg || '') ? lv._r : lv[x.p]) : null;
+      const has = l && typeof l[x.type] === 'number' ? l[x.type] : NaN;
+      if (has >= x.to) { p.done.push(x); return; }
+      p.items.push(has > x.from ? { ...x, has } : x);
+      addRes(p.need, x.cost);
+    });
     Object.values(st).forEach((p) => {
       const rec = planets[p.id];
       if (!okRec(rec)) return;
@@ -4339,7 +4523,7 @@
     const seen = new Set();
     document.querySelectorAll('#fleet-bar .fleet-row').forEach((r) => {
       const f = readFleetRow(r);
-      if (!f || f.back || f.atk || !(f.cargo > 0) || (f.id && seen.has(f.id))) return;
+      if (!f || f.back || f.atk || !(f.cargo > 0) || !(f.at > nowAbs()) || (f.id && seen.has(f.id))) return;
       if (f.id) seen.add(f.id);
       const p = Object.values(st).find((x) => x.coord === f.to);
       if (!p) return;
@@ -4426,9 +4610,29 @@
           if (n && h >= 0 && h < n) td.append(el('span', 'cgp-miss', ' máš ' + fmt(h)));
           return td;
         };
-        if (!p.items.length) {
+        const delBtn = (x) => {
+          const del = el('button', 'cgp-btn', '✕');
+          del.type = 'button';
+          del.title = 'Odebrat z plánu';
+          del.setAttribute('aria-label', 'Odebrat z plánu: ' + itemLabel(x));
+          del.addEventListener('click', () => {
+            const pl = loadPlan();
+            pl.items = pl.items.filter((y) => y.id !== x.id);
+            savePlan(pl);
+            draw();
+            redrawPlanIcons();
+            box.querySelector('.cgp-mx')?.focus();
+          });
+          return del;
+        };
+        if (p.done.length) {
+          const d = el('div', 'cgp-ok');
+          p.done.forEach((x) => { const r = el('div'); r.append('✓ ' + itemLabel(x) + ' už máš nebo se staví ', delBtn(x)); d.append(r); });
+          kids.push(d);
+        }
+        if (!p.items.length && !p.done.length) {
           kids.push(el('div', 'cgp-mut', 'Plán této planety je prázdný. Stavbu přidáš tlačítkem „➕ Do plánu“ v detailu budovy, výzkumu, lodi nebo obrany (na této planetě).'));
-        } else {
+        } else if (p.items.length) {
           // stavby v pořadí: zásoby a to, co letí, dostanou nejdřív první stavby
           const t = el('table');
           const hr = el('tr');
@@ -4438,7 +4642,9 @@
           const coming = { ...p.inc };
           p.items.forEach((x) => {
             const tr = el('tr');
-            tr.append(el('td', 'l', itemLabel(x)), ...RES.map((k) => el('td', '', x.cost[k] >= 1 ? short(x.cost[k]) : '—')));
+            const nm = el('td', 'l', itemLabel(x));
+            if (x.has) nm.append(el('span', 'cgp-soon', ' máš už ' + x.has + ', cena je starší: přidej znovu'));
+            tr.append(nm, ...RES.map((k) => el('td', '', x.cost[k] >= 1 ? short(x.cost[k]) : '—')));
             const act = el('td');
             let s;
             if (!have) s = el('td', 'cgp-mut', '?');
@@ -4459,19 +4665,7 @@
               have[k] -= own;
               coming[k] -= Math.min(coming[k], x.cost[k] - own);
             });
-            const del = el('button', 'cgp-btn', '✕');
-            del.type = 'button';
-            del.title = 'Odebrat z plánu';
-            del.setAttribute('aria-label', 'Odebrat z plánu: ' + itemLabel(x));
-            del.addEventListener('click', () => {
-              const pl = loadPlan();
-              pl.items = pl.items.filter((y) => y.id !== x.id);
-              savePlan(pl);
-              draw();
-              redrawPlanIcons();
-              box.querySelector('.cgp-mx')?.focus();
-            });
-            act.append(del);
+            act.append(delBtn(x));
             tr.append(s, act);
             t.append(tr);
           });
@@ -4530,6 +4724,7 @@
               const tr = el('tr');
               const n = el('td', 'l', q.label);
               if (s) n.append(el('span', 'cgp-tdl-tag', 'navrženo'));
+              if (q.age > STALE_MS) n.append(el('span', 'cgp-soon', ' odhad, data před ' + fmtDur(q.age / 3600000)));
               const a = el('a', 'cgp-btn tr', '🚚 Poslat');
               a.href = transportHref(q.id, p.coord, take, ship, shipN(take));
               a.title = 'Otevře Transport z ' + q.label + ' na ' + p.label + ': ' + resText(take) + (shipN(take) ? ', ' + vt(take) : '') + '. Odešleš sám.';
@@ -4558,7 +4753,7 @@
             go.title = 'Otevře Transport z ' + q.label + ': ' + resText(take) + (shipN(take) ? ', ' + vt(take) : '') + '. Odešleš sám.';
             const own = RES.some((k) => take[k] > q.avail[k]);
             const h = have(q.id);
-            info.textContent = resText(take) + ' · ' + vt(take) + (shipN(take) && h >= 0 && h < shipN(take) ? ' (máš ' + fmt(h) + ')' : '') + (own ? ' · sáhne i na suroviny pro plán ' + q.label : '');
+            info.textContent = (q.age > STALE_MS ? 'odhad, data před ' + fmtDur(q.age / 3600000) + ' · ' : '') + resText(take) + ' · ' + vt(take) + (shipN(take) && h >= 0 && h < shipN(take) ? ' (máš ' + fmt(h) + ')' : '') + (own ? ' · sáhne i na suroviny pro plán ' + q.label : '');
           };
           sel.addEventListener('change', upd);
           allBox.append(el('b', '', 'Poslat vše, co chybí, z'), sel, go, info);
@@ -4578,7 +4773,7 @@
   function openPlanOverview() {
     planModal('Plán planet', (box, close) => {
       const st = planState();
-      const list = Object.values(st).filter((p) => p.items.length);
+      const list = Object.values(st).filter((p) => p.items.length || p.done.length);
       const plan = loadPlan();
       const lost = plan.items.filter((x) => !st[x.p]).length;
       const kids = [modalHead('📋 Plán planet', close)];
@@ -4597,8 +4792,8 @@
           b.addEventListener('click', () => openPlanetPlan(p.id));
           name.append(b);
           tr.addEventListener('click', (e) => { if (e.target === tr || e.target.tagName === 'TD') openPlanetPlan(p.id); });
-          tr.append(name, el('td', '', String(p.items.length)), el('td', '', p.stock ? resText(p.miss) : '?'),
-            el('td', p.state === 'ok' ? 'cgp-ok' : p.state === 'wait' ? 'cgp-soon' : p.state === 'need' ? 'cgp-full' : 'cgp-mut', PLAN_STATE[p.state]));
+          tr.append(name, el('td', '', p.items.length + (p.done.length ? ' + ' + p.done.length + ' ✓' : '')), el('td', '', p.stock ? resText(p.miss) : '?'),
+            el('td', p.state === 'ok' ? 'cgp-ok' : p.state === 'wait' ? 'cgp-soon' : p.state === 'need' ? 'cgp-full' : 'cgp-mut', PLAN_STATE[p.state] || 'hotovo'));
           t.append(tr);
         });
         kids.push(t);
@@ -4668,10 +4863,9 @@
     });
     return t.innerHTML;
   };
-  // souhrn a očištěná kopie jedné zprávy ze stránky
-  const archRead = (it) => {
+  // údaje jedné zprávy ze stránky (bez kopie zprávy)
+  const archParts = (it) => {
     const cr = it.querySelector('.combat-report');
-    if (!cr) return null;
     const side = (s) => {
       const nm = s && s.querySelector('.text-sm.font-semibold');
       return { name: (nm ? nm.textContent : '').replace(/\[[\d:]+\]/, '').replace(/\s+/g, ' ').trim(), coords: coordKey(nm?.querySelector('a')?.textContent || ''),
@@ -4682,10 +4876,14 @@
       const box = [...cr.querySelectorAll('span')].find((s) => re.test(s.textContent.trim()))?.closest('.p-3');
       return ['metal', 'crystal', 'deuterium'].map((k) => parseNum(box?.querySelector('.resource-icon.' + k)?.nextElementSibling?.getAttribute('data-tooltip') || '') || 0);
     };
-    return archSummary({ id: it.getAttribute('data-id'), uni: UNI, title: (it.querySelector('.flex-1 span')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    return { id: it.getAttribute('data-id'), title: (it.querySelector('.flex-1 span')?.textContent || '').replace(/\s+/g, ' ').trim(),
       time: [...it.querySelectorAll('span.tabular-nums')].map((x) => x.textContent.trim()).find((x) => /^\d{4}-\d{2}-\d{2} /.test(x)) || '',
-      own: planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean), sides: [side(sides[0]), side(sides[1])],
-      kor: sec(/^Kořist/i), tro: sec(/^Trosky/i), saved: Date.now(), html: archSanitize(cr.outerHTML) });
+      sides: [side(sides[0]), side(sides[1])], kor: sec(/^Kořist/i), tro: sec(/^Trosky/i) };
+  };
+  // souhrn a očištěná kopie
+  const archRead = (it) => {
+    const cr = it.querySelector('.combat-report');
+    return cr && archSummary({ ...archParts(it), uni: UNI, own: planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean), saved: Date.now(), html: archSanitize(cr.outerHTML) });
   };
 
   const archIds = new Set(); // id zpráv v archivu pro tento vesmír
@@ -4876,7 +5074,7 @@
       } else {
         const spy = r.side === 's';
         tr.append(el('td', 'l', archWhen(r.time)), el('td', 'l', spy ? 'Špionáž' : r.side === 'a' ? 'Útok' : 'Obrana'), who,
-          el('td', '', short(lootT)), el('td', '', spy ? '—' : short(r.theirLoss)), el('td', '', spy ? '—' : short(r.myLoss)),
+          el('td', '', (spy && lootT ? '~' : '') + short(lootT)), el('td', '', spy ? '—' : short(r.theirLoss)), el('td', '', spy ? '—' : short(r.myLoss)),
           el('td', spy ? '' : net >= 0 ? 'pos' : 'neg', spy ? '—' : (net >= 0 ? '+' : '−') + short(Math.abs(net))), el('td'));
       }
       tr.lastChild.append(x);
@@ -4964,7 +5162,6 @@
         return archTx('readwrite', (s) => { put.forEach((r) => s.put(r)); }).then(() => put);
       })
         .then((put) => { if (!put) return; put.forEach((r) => { if (r.uni === UNI) archMark(r.id, true); }); archShow(false); archShow(true); })
-        .then(() => { items.forEach((r) => { if (r.uni === UNI) archMark(r.id, true); }); archShow(false); archShow(true); })
         .catch(() => alert('Archiv se nepodařilo nahrát. Úložiště prohlížeče je možná plné.'));
     };
     rd.readAsText(f);
@@ -5027,14 +5224,35 @@
 
   // Hra přepíná záložky Oznámení (Boj, Expedice, Sběr) a stránky bez nového načtení stránky (21. 11. 2026),
   // proto seznam zpráv hlídáme a nové zprávy dočteme. Jen čtení stránky, nic se neodesílá.
+  // Historie nájezdů pro widget Nejlepší piráti: každý můj útok ze zpráv Boj jednou (podle čísla zprávy). Vlastní seznam, statistika drží jen denní součty.
+  const HIST_KEY = 'cgplus:hist:' + UNI;
+  const loadHist = () => { const now = srvNow(); return histClean(loadObj(HIST_KEY), isNaN(now) ? Date.now() : now); };
+  function scanHist() {
+    const items = [...document.querySelectorAll('.notification-item[data-id]')].filter((it) => it.querySelector('.combat-report'));
+    const own = planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean);
+    if (!items.length || !own.length) return; // bez seznamu planet nevím, čí je útok: příště
+    const list = loadHist(), have = new Set(list.map((r) => r.id)), spy = loadObj(SPYDB_KEY), add = [];
+    items.forEach((it) => {
+      if (have.has(it.getAttribute('data-id'))) return;
+      const r = archSummary({ ...archParts(it), uni: UNI, own }), t = r ? srvMs(r.time) : NaN;
+      if (!r || r.side !== 'a' || !r.coords || isNaN(t) || t < Date.now() - 89 * 864e5) return; // starší by histClean hned zahodil
+      // zpráva z boje neříká, jestli je cíl pirát: hráče poznám jen podle mé špionáže, jinak ho beru jako piráta
+      add.push({ id: r.id, t, c: r.coords, who: r.opp, res: r.loot, loss: r.myLoss, deb: r.debris[0] + r.debris[1] + r.debris[2], player: !!spy[r.coords] && spy[r.coords].pir === false });
+    });
+    if (!add.length) return;
+    saveObj(HIST_KEY, histPack(histClean(histPack([...list, ...add]), isNaN(srvNow()) ? Date.now() : srvNow())));
+    redrawSide();
+  }
+
   function importStats() {
-    scanStats();
+    const scan = () => { if (isOn('stats')) run(scanStats); if (isOn('side')) run(scanHist); };
+    scan();
     let tm = 0;
     const hasItem = (n) => n.nodeType === 1 && !n.closest('.cgp-arch-panel') && (n.matches('.notification-item') || !!n.querySelector('.notification-item'));
     new MutationObserver((muts) => {
       if (!muts.some((m) => [...m.addedNodes].some(hasItem))) return;
       clearTimeout(tm);
-      tm = setTimeout(() => run(scanStats), 300);
+      tm = setTimeout(scan, 300);
     }).observe(document.body, { childList: true, subtree: true });
   }
   function scanStats() {
@@ -5058,6 +5276,7 @@
         kind = 'e';
         v = parseExpedition(it.querySelector('.flex-1 span')?.textContent, (it.querySelector('.whitespace-pre-line') || it).innerText);
       } else if (type === 'combat') {
+        if (!own.length) return; // seznam planet ještě není: nevím, čí je útok; spočítat příště
         const sides = it.querySelector('.combat-report .grid.grid-cols-2')?.children || [];
         const att = sides[0]?.textContent || '';
         if (!own.some((c) => att.includes('[' + c + ']'))) { st.ids[id] = day; n++; return; } // obrana nebo cizí boj: nepočítat
@@ -5423,6 +5642,7 @@
     const body = document.getElementById('galaxy-table-body');
     if (!body) return;
     if (isOn('pir')) pirateRows(body);
+    if (isOn('waves')) pirateGone(body);
     if (isOn('notes')) {
       const old = tagImport(loadTags(), loadNotes());
       if (old.moved && saveTags(old.store)) saveNotes(old.notes);
@@ -5433,7 +5653,11 @@
         tagBtn.textContent = '🏷 Moje štítky (' + store.tags.length + ')';
         listBtn.textContent = '📝 Moje poznámky (' + Object.keys(notes).length + ')';
         const sys = tableSys(body);
+        let moved = false;
+        const sure = !!body.querySelector('a[href*="galaxy="][href*="system="]'); // systém čteme z tabulky, ne z adresy stránky
         body.querySelectorAll('.galaxy-pos-row').forEach((row) => {
+          const tagged = sys && store.planet[sys + ':' + row.dataset.position];
+          if (sure && tagged && !row.querySelector('.planet-icon') && !tagged.x) moved = tagged.x = true; // prázdná pozice: widget to řekne
           const [, , , nameCell, whoCell, actCell] = row.children;
           if (!actCell || !row.querySelector('.planet-icon')) return; // prázdná pozice
           if (!row.cgpWho) { // jednou, než do buněk přidáme štítky
@@ -5454,6 +5678,7 @@
           const box = actCell.querySelector('.cgp-tags');
           if (!box) return; // řádek bez hráče i souřadnic štítky nemá
           const w = row.cgpWho, note = notes[w.id] && notes[w.id].text;
+          if (tagged && w.coord === sys + ':' + row.dataset.position && !!tagged.x !== (tagged.o !== w.owner)) { tagged.x = tagged.o !== w.owner; moved = true; } // jiný majitel
           const mine = w.coord ? tagsOf(store, tagPlanet(store, w.coord, w.owner)) : [], all = tagsOf(store, (store.player[w.id] || {}).t);
           const sig = JSON.stringify([mine, all, note]);
           if (row.cgpSig === sig) return;
@@ -5466,6 +5691,7 @@
           row.classList.toggle('cgp-trow', !!first);
           if (first) row.style.setProperty('--c', first.c);
         });
+        if (moved) { saveObj(TAG_KEY, store); redrawSide(); }
       };
       decorate();
       new MutationObserver(decorate).observe(body, { childList: true, subtree: true });
@@ -5825,15 +6051,22 @@
       const nArch = data.filter(inArch).length;
       if (!nArch) flt.showArch = false;
       data.forEach((r) => r.d.classList.toggle('cgp-arch-gone', inArch(r) && !flt.showArch));
+      spySeen(data.filter((r) => !inArch(r)));
       let list = data.filter((r) => (flt.showArch || !inArch(r)) && !(flt.noDef && !(r.fleet === 0 && r.def === 0)) && !(flt.fresh && !(ageMinutes(r) <= 60)));
       list = sortRows(list, SPY_KEYS[sst.k], sst.d);
-      const best = list.reduce((m, r) => (!inArch(r) && r.loot > (m ? m.loot : 0) ? r : m), null); // zelený řádek = největší kořist
-      const total = list.reduce((s, r) => s + (r.loot > 0 ? r.loot : 0), 0);
+      // součet a zelený řádek: z každého cíle jen nejnovější zpráva, bez archivu, bez pirátů, kteří už zmizeli, a bez cílů, kam už útok letí nebo dopadl
+      const newest = {};
+      data.forEach((r) => { const c = coordKey(r.coords); if (!newest[c] || r.ageDate > newest[c].ageDate) newest[c] = r; });
+      const taken = (c) => { const st = attackStatus(c), k = peekObj(SPYDB_KEY)[c]; return st.go + st.back > 0 || !!(k && k.t === newest[c].ageDate && k.hit && Object.keys(k.hit).length); };
+      const valid = list.filter((r) => newest[coordKey(r.coords)] === r && !inArch(r) && r.loot > 0 && !(W && (taken(coordKey(r.coords)) || (pirateInfo(coordKey(r.coords), spyRec(r)) || {}).gone)));
+      const best = valid.reduce((m, r) => (r.loot > (m ? m.loot : 0) ? r : m), null);
+      const total = valid.reduce((s, r) => s + r.loot, 0);
 
       const bar = el('div', 'cgp-spy-bar');
       const n = list.length;
       const sum = el('span', '', n + (n === 1 ? ' zpráva' : n >= 2 && n <= 4 ? ' zprávy' : ' zpráv') + ' · kořist celkem ');
       sum.append(el('b', 'cgp-soon', short(total)));
+      sum.title = 'Každý cíl jednou, podle nejnovější zprávy. Bez archivu, bez zmizelých pirátů a bez cílů, na které už útočíš.';
       const chips = el('span', 'cgp-spy-flt');
       const chip = (key, text) => {
         const c = el('button', 'cgp-chip' + (flt[key] ? ' on' : ''), text);
@@ -5885,6 +6118,7 @@
         td(r.age, 'l cgp-mut', czDateTime(r.ageDate));
         if (W) {
           const pi = pirateInfo(coordKey(r.coords), spyRec(r));
+          if (pi && pi.gone) tr.style.opacity = '.55';
           td(pi ? leftText(pi, sNow) : '—', (pi ? pirCls(pi, sNow) : 'cgp-mut') + ' cgp-wr', pi ? pirTip(pi, r.pa) : '');
         }
         const p = td(r.player, 'l cgp-wr');
@@ -5984,7 +6218,7 @@
       if (!data.some((r) => !r.d.isConnected)) return;
       busyTill = Math.max(busyTill, Date.now() + 400); // pod prst se posunula jiná zpráva
       for (let i = data.length - 1; i >= 0; i--) if (!data[i].d.isConnected) data.splice(i, 1);
-      if (data.length) draw(); else box.remove();
+      if (data.length) draw(); else { if (box.isConnected) spySeen([]); box.remove(); }
     }).observe(header.parentElement || document.body, { childList: true, subtree: true });
   }
 
@@ -6037,7 +6271,7 @@
     const s = parseClock(lab?.parentElement?.querySelector('.tabular-nums')?.textContent || '');
     return s >= 0 ? s / 60 : NaN;
   }
-  const spyRec = (r) => ({ pir: r.pir, pa: r.pa, pAt: r.pAt, king: r.king });
+  const spyRec = (r) => ({ t: r.ageDate, pir: r.pir, pa: r.pa, pAt: r.pAt, king: r.king });
 
   // Wiki → Piráti: tabulka „Životnost podle úrovně“
   function savePirateLife() {
@@ -6053,7 +6287,7 @@
   // Piráti: kdo je Drobný (t) – data-tiny u řádku
   function savePirateTiers() {
     const db = loadObj(PIRT_KEY);
-    const now = Date.now();
+    const now = srvNow() || Date.now();
     document.querySelectorAll('.pirate-row').forEach((r) => {
       const c = coordKey(r.querySelector('a[href*="galaxy?galaxy="]')?.textContent || '');
       if (c && (r.dataset.tiny === '1' || r.dataset.tiny === '0')) db[c] = { tiny: r.dataset.tiny === '1', t: now };
@@ -6061,11 +6295,16 @@
     Object.keys(db).forEach((k) => { if (!db[k] || !(now - db[k].t < 6 * 3600000)) delete db[k]; }); // pirát žije nejvýš pár hodin
     saveObj(PIRT_KEY, db);
   }
-  // Kdy pirát na `c` zmizí: { tiers, from, to, per } (ms ve stejném měřítku jako srvMs) nebo null
+  // Kdy pirát na `c` zmizí: { tiers, from, to, per } (ms ve stejném měřítku jako srvMs) nebo null. gone = pirát ze zprávy tam už není.
+  const PIR_GONE = { gone: true, tiers: [], from: 0, to: 0, per: [] };
+  const GONE_TXT = 'Pirát z této zprávy už na pozici není. Pošli novou sondu.';
   function pirateInfo(c, spy) {
+    const kept = spy && spy.pir ? peekObj(SPYDB_KEY)[c] : null;
+    if (spy && spy.pir && (spy.dead || (kept && kept.dead && kept.t === spy.t) || pirOld(srvMs(spy.t), spy.pAt, spy.pa))) return PIR_GONE;
     if (!spy || !spy.pir || typeof spy.pa !== 'number' || !(spy.pa >= 0) || typeof spy.pAt !== 'number' || isNaN(spy.pAt)) return null;
     const life = pirLife();
-    const pt = loadObj(PIRT_KEY)[c];
+    const pt0 = peekObj(PIRT_KEY)[c];
+    const pt = pt0 && pt0.t >= spy.pAt - spy.pa * 60000 - 300000 ? pt0 : null; // úroveň po předchozím pirátovi na stejné pozici neplatí
     const tiers = spy.king ? ['kral'] : pt && pt.tiny ? ['drobny'] : pt ? ['maly', 'stredni', 'tezky', 'legendarni'] : ['drobny', 'maly', 'stredni', 'tezky', 'legendarni'];
     const ends = tiers.map((k) => pirateEnd(spy.pAt, spy.pa, life[k]));
     return {
@@ -6077,14 +6316,15 @@
   }
   const pirLabel = (p) => (p.tiers.length === 1 ? TIER_CS[p.tiers[0]] : 'úroveň neznám');
   const leftText = (p, now) => {
+    if (p.gone) return 'už zmizel';
     if (isNaN(now)) return hms(p.from) + '–' + hms(p.to);
     const a = (p.from - now) / 3600000, b = (p.to - now) / 3600000;
     if (b <= 0) return 'asi už zmizel';
     return (a > 0 ? 'za ' + fmtDur(a) + '–' : 'teď až za ') + fmtDur(b);
   };
   const pirCls = (p, now) => (p.to <= now ? 'cgp-full' : p.from <= now + 15 * 60000 ? 'cgp-soon' : '');
-  const pirTip = (p, age) => 'Věk piráta při načtení stránky ' + fmtDur(age / 60) + '. ' + pirLabel(p) + '. Odlet (čas hry): ' + p.per.join(' · ') + '. Životnost úrovní: Wiki → Piráti.' +
-    (p.tiers.length > 1 && p.tiers[0] !== 'kral' ? ' Drobného (t) pozná doplněk, když otevřeš stránku Piráti.' : '');
+  const pirTip = (p, age) => (p.gone ? GONE_TXT : 'Věk piráta při načtení stránky ' + fmtDur(age / 60) + '. ' + pirLabel(p) + '. Odlet (čas hry): ' + p.per.join(' · ') + '. Životnost úrovní: Wiki → Piráti.' +
+    (p.tiers.length > 1 && p.tiers[0] !== 'kral' ? ' Drobného (t) pozná doplněk, když otevřeš stránku Piráti.' : ''));
 
   // Impérium: počty MT / VT / PF na každé planetě (řádky s ikonou lodi, 1. sloupec je součet)
   function saveShipsFromEmpire(rows, vals) {
@@ -6139,6 +6379,40 @@
     }
   }
 
+  // Zprávy → Špionáž: co na stránce není (smazané, v archivu), nemá být ani ve widgetu Nejlepší piráti
+  let spyPage = null;
+  function spySeen(rows) {
+    const q = new URLSearchParams(location.search), no = Number(q.get('page')) || 1;
+    if (!isOn('waves') || ![null, 'fleet.spy'].includes(q.get('category'))) return;
+    const at = (list) => {
+      const m = new Map();
+      list.forEach((r) => { const c = coordKey(r.coords); if (!m.has(c)) m.set(c, new Set()); m.get(c).add(r.ageDate); });
+      return m;
+    };
+    if (!spyPage) {
+      const ts = rows.map((r) => srvMs(r.ageDate)).filter((t) => !isNaN(t));
+      const more = [...document.querySelectorAll('a[href*="page="]')].some((a) => Number((/[?&]page=(\d+)/.exec(a.getAttribute('href')) || [])[1]) > no);
+      if (!ts.length && (more || no > 1 || !q.get('category'))) return;
+      spyPage = { all: at(rows), lo: more ? Math.min(...ts) : -Infinity, hi: no > 1 ? Math.max(...ts) : srvNow() || Infinity }; // novější zprávu mohla uložit jiná karta
+    }
+    const db = loadObj(SPYDB_KEY);
+    if (spyMarkDel(db, spyPage, at(rows), srvMs)) saveObj(SPYDB_KEY, db);
+  }
+  // Galaxie: prázdná pozice = vyšpehovaný pirát už tam není
+  function pirateGone(body) {
+    const look = () => {
+      const sys = tableSys(body), db = loadObj(SPYDB_KEY);
+      let ch = false;
+      if (sys) body.querySelectorAll('.galaxy-pos-row').forEach((row) => {
+        const r = db[sys + ':' + row.dataset.position];
+        if (r && r.pir && !r.dead && !row.querySelector('.planet-icon')) { r.dead = true; ch = true; }
+      });
+      if (ch) saveObj(SPYDB_KEY, db);
+    };
+    look();
+    new MutationObserver(look).observe(body, { childList: true });
+  }
+
   // Zprávy → Špionáž: poslední špionáž každého cíle (pro Flotilu)
   function saveSpy(list) {
     const db = loadObj(SPYDB_KEY);
@@ -6147,7 +6421,10 @@
       const t = srvMs(r.ageDate);
       if (!c || !(r.res >= 0) || !(r.rate > 0) || isNaN(t)) return;
       if (db[c] && srvMs(db[c].t) > t) return; // novější už máme (stejnou zprávu přepíšeme, ať má i nová pole)
-      db[c] = { t: r.ageDate, res: r.res, rate: r.rate, fleet: r.fleet, def: r.def, pir: r.pir, pa: r.pa >= 0 ? r.pa : null, pAt: r.pAt >= 0 ? r.pAt : null, king: r.king, deb: r.debris > 0 ? r.debris : 0 };
+      const old = db[c] && db[c].t === r.ageDate ? db[c] : {}; // stejná zpráva: nechat, co o ní víme navíc
+      const age = r.pa >= 0 && r.pAt >= 0 ? { pa: r.pa, pAt: r.pAt } : { pa: old.pa >= 0 && old.pa !== null ? old.pa : null, pAt: old.pAt || null };
+      if (pirOld(t, age.pAt, age.pa)) old.dead = true; // na pozici už stojí jiný pirát
+      db[c] = { t: r.ageDate, res: r.res, rate: r.rate, fleet: r.fleet, def: r.def, pir: r.pir || !!old.pir, ...age, king: r.king, deb: r.debris > 0 ? r.debris : 0, ...(old.dead ? { dead: true } : {}), ...(old.del ? { del: true } : {}), ...(old.hit ? { hit: old.hit } : {}) };
     });
     const keys = Object.keys(db).filter((k) => db[k] && typeof db[k].t === 'string' && !isNaN(srvMs(db[k].t)))
       .sort((a, b) => srvMs(db[b].t) - srvMs(db[a].t));
@@ -6174,7 +6451,7 @@
     const sw = c ? sentWaves(c, units, srvMs(r.ageDate)) : [];
     const waves = lootWaves(r.res, r.rate, { small_cargo: units.small_cargo, large_cargo: units.large_cargo, pathfinder: units.pathfinder }, 10, sw.map((w) => w.cap), SHIP_EXTRA);
     if (!waves.length || !c) {
-      box.append(el('span', 'cgp-soon', 'Ve zprávě chybí suroviny nebo míra kořisti.'));
+      box.append(el('span', 'cgp-soon', r.res === 0 ? 'Podle zprávy je cíl prázdný.' : 'Ve zprávě chybí suroviny nebo míra kořisti.'));
       return box;
     }
     const ships = loadObj(SHIPS_KEY);
@@ -6217,10 +6494,10 @@
       if (w.sent) {
         // vlna už letí: ukážeme její lodě a kolik unese; co neunese, zůstalo v dalších vlnách
         const s = sw[i];
-        const td = el('td', 'l cgp-mut cgp-wr', (s.back ? 'dopadla, veze ' : 'letí ' + shipsText(s.ships, s.names) + ', unese ') + capText(s));
+        const td = el('td', 'l cgp-mut cgp-wr', (s.home ? 'dopadla, už je doma, vzala nejvýš ' : s.back ? 'dopadla, veze ' : 'letí ' + shipsText(s.ships, s.names) + ', unese ') + capText(s));
         td.colSpan = 3;
         if (s.cap === null) td.title = 'Nosnost některé lodi neznám: otevři jednou stránku Flotila.';
-        if (w.over >= 1) td.append(el('span', 'cgp-soon', ' · neunese ' + short(w.over) + ' → zůstane dalším vlnám'));
+        if (w.over >= 1000) td.append(el('span', 'cgp-soon', ' · neunese ' + short(w.over) + ' → zůstane dalším vlnám'));
         tr.append(td);
         t.append(tr);
         return;
@@ -6249,7 +6526,8 @@
     t.append(tot);
     const pi = pirateInfo(c, spyRec(r));
     const sNow = srvNow();
-    if (pi) bar.append(el('span', pirCls(pi, sNow) || 'cgp-mut', 'Pirát ' + pirLabel(pi) + ': ' + leftText(pi, sNow) + ' (' + hms(pi.from) + '–' + hms(pi.to) + ')'));
+    if (pi && pi.gone) bar.append(el('span', 'cgp-full', GONE_TXT));
+    else if (pi) bar.append(el('span', pirCls(pi, sNow) || 'cgp-mut', 'Pirát ' + pirLabel(pi) + ': ' + leftText(pi, sNow) + ' (' + hms(pi.from) + '–' + hms(pi.to) + ')'));
     box.append(bar, t, el('div', 'cgp-mut cgp-wnote', 'Každá vlna vezme ' + pct(r.rate) + ' z toho, co na cíli zůstalo, nejvýš kolik unese. Vlny ✓ už letí: počítám s nosností jejich lodí. Platí pro cíl bez obrany a flotily. Produkci cíle mezi vlnami nepočítá.'));
     return box;
   }
@@ -6369,15 +6647,31 @@
   };
   // Dopad každého mého útoku, dokud letí tam ({ id: dopad }); vracející se řádek už dopad nemá (afterSpy). Den po dopadu pryč.
   const IMP_KEY = 'cgplus:fimp:' + UNI;
+  // Útok po špionáži si pamatuje i záznam cíle (hit): až se flotila vrátí domů, z lišty zmizí, ale kořist už je pryč.
+  let noted = null;
+  // { id: kdy poprvé } = útok, který má v liště jen zpáteční řádek, ač ještě nedopadl. Odvolaný je, až to potvrdí druhé čtení.
+  const backOnly = new Map();
   const noteImpacts = () => {
-    const o = loadObj(IMP_KEY);
-    let ch = false;
-    document.querySelectorAll('#fleet-bar .fleet-row').forEach((r) => {
-      const f = readFleetRow(r);
-      if (f && f.atk && !f.back && f.id && o[f.id] !== f.at) { o[f.id] = f.at; ch = true; }
+    const rows = fleetRows();
+    if (noted === rows) return; // stejné čtení lišty už je zapsané
+    noted = rows;
+    const o = loadObj(IMP_KEY), db = loadObj(SPYDB_KEY), units = loadObj(UNITS_KEY), now = nowAbs();
+    const go = new Set(rows.filter((f) => !f.back).map((f) => f.id));
+    let ch = false, hit = false;
+    rows.forEach((f) => {
+      if (!f.atk || !f.id || (f.back && go.has(f.id))) return; // zpáteční řádek flotily, která teprve letí tam
+      if (!f.back && o[f.id] !== f.at) { o[f.id] = f.at; ch = true; }
+      const rc = recalled(backOnly, f, o[f.id], now); // vrací se před dopadem = odvolaný útok
+      if (rc === 'yes') { o[f.id] = -o[f.id]; ch = true; } else if (rc === 'ask') setTimeout(() => run(noteImpacts), 2500);
+      const r = db[f.to], at = o[f.id], old = r && r.hit && r.hit[f.id];
+      if (at < 0 && old) { delete r.hit[f.id]; hit = true; }
+      if (!r || !(at > srvMs(r.t))) return;
+      const cap = f.back && f.cargo > 0 ? f.cargo : fleetCap(f.shipN, units);
+      if (!old || old[0] !== at || old[1] !== cap) { r.hit = { ...r.hit, [f.id]: [at, cap] }; hit = true; }
     });
-    Object.keys(o).forEach((k) => { if (!(o[k] > Date.now() - 86400000)) { delete o[k]; ch = true; } });
+    Object.keys(o).forEach((k) => { if (!(Math.abs(o[k]) > Date.now() - 86400000)) { delete o[k]; ch = true; } });
     if (ch) saveObj(IMP_KEY, o);
+    if (hit) saveObj(SPYDB_KEY, db);
   };
   // Každý útok je vlastní vlna (vlastní boj), i když dopadne 1 s po předchozím; spojí se jen opravdový svaz ACS (do 60 s).
   // Pozor: „ACS“ u každého útoku je jen tlačítko „Vytvořit svaz“ (hasAcs ho vynechá). Útoky 17:05:17, 17:05:22 a 17:06:03
@@ -6395,11 +6689,13 @@
   // cap = kolik vlna vezme nejvýš: u vracející se flotily skutečný náklad, jinak nosnost lodí (null = neznám).
   // spyT = čas špionáže (ms UTC): vracející se útok, který dopadl před ní, se nepočítá (afterSpy).
   const estImpact = () => { const sp = loadObj(SPEED_KEY); const k = fleetK(); const g = galN(); return (f) => backImpact(f, sp, k, g); };
-  const sentWaves = (c, units, spyT) => {
-    noteImpacts();
-    const imp = loadObj(IMP_KEY);
-    const all = fleetToTarget(c).filter((f) => afterSpy(f, imp, spyT, estImpact()));
-    const out = [];
+  // pre = { imp, est } připravené jednou pro víc cílů (widget Piráti); volající před tím zavolal noteImpacts
+  const sentWaves = (c, units, spyT, pre) => {
+    if (!pre) noteImpacts();
+    const { imp, est } = pre || { imp: loadObj(IMP_KEY), est: estImpact() }, bar = fleetToTarget(c);
+    const all = bar.filter((f) => afterSpy(f, imp, spyT, est));
+    const out = homeHits(peekObj(SPYDB_KEY)[c], spyT, new Set(bar.map((f) => f.id)), nowAbs())
+      .map(([id, [at, cap]]) => ({ back: true, home: true, at, cap: typeof cap === 'number' ? cap : null, ids: [id], ships: {}, names: {} }));
     const group = (list, back) => {
       let prev = null;
       list.sort((a, b) => a.at - b.at).forEach((f) => {
@@ -6413,6 +6709,8 @@
       });
     };
     group(all.filter((f) => f.back), true);
+    const hitAt = (w) => (w.home ? w.at : imp[w.ids[0]] || 0);
+    out.sort((a, b) => hitAt(a) - hitAt(b));
     group(all.filter((f) => !f.back), false);
     return out;
   };
@@ -6440,7 +6738,7 @@
       const rows = fleetRows().filter((f) => f && f.to === c);
       const out = rows.filter((f) => !f.back).sort((a, b) => a.at - b.at);
       const spy = loadObj(SPYDB_KEY)[c];
-      const spyOk = !!spy && spy.res >= 0 && spy.rate > 0 && !isNaN(srvMs(spy.t));
+      const spyOk = !!spy && spy.res > 0 && spy.rate > 0 && !isNaN(srvMs(spy.t)); // res 0 = prázdný cíl, vlny nejdou spočítat
       const imp = loadObj(IMP_KEY);
       const backAtk = fleetToTarget(c).filter((f) => f.back && afterSpy(f, imp, spyOk ? srvMs(spy.t) : NaN, estImpact())).length;
       const units = loadObj(UNITS_KEY);
@@ -6455,9 +6753,10 @@
       const sNow = srvNow();
       head.append(spyOk
         ? el('span', 'cgp-mut', 'špionáž ' + (isNaN(sNow) ? '' : 'před ' + fmtDur(Math.max(0, sNow - srvMs(spy.t)) / 3600000) + ' · ') + short(spy.res) + ' · kořist ' + pct(spy.rate))
-        : el('span', 'cgp-mut', 'Špionáž cíle neznám: pošli sondu a otevři Oznámení → Špionáž.'));
+        : el('span', 'cgp-mut', spy && spy.res === 0 ? 'Podle špionáže je cíl prázdný.' : 'Špionáž cíle neznám: pošli sondu a otevři Oznámení → Špionáž.'));
       const kids = [head];
-      if (pi) kids.push(el('div', pirCls(pi, sNow) || 'cgp-mut', 'Pirát ' + pirLabel(pi) + ': ' + leftText(pi, sNow) + ' (odlet ' + hms(pi.from) + '–' + hms(pi.to) + ', čas hry)'));
+      if (pi && pi.gone) kids.push(el('div', 'cgp-full', GONE_TXT));
+      else if (pi) kids.push(el('div', pirCls(pi, sNow) || 'cgp-mut', 'Pirát ' + pirLabel(pi) + ': ' + leftText(pi, sNow) + ' (odlet ' + hms(pi.from) + '–' + hms(pi.to) + ', čas hry)'));
 
       if (out.length) {
         const t = el('table', 'cgp-wt');
@@ -6473,7 +6772,7 @@
           const ct = el('td', '', cap === null ? '?' : short(cap));
           const pw = wi >= 0 ? plan[wi] : null;
           if (cap === null) ct.title = 'Nosnost některé lodi neznám: otevři jednou stránku Flotila.';
-          else if (pw && pw.over >= 1) {
+          else if (pw && pw.over >= 1000) {
             ct.className = 'cgp-soon';
             ct.title = 'Vlna ' + (wi + 1) + ' by vzala ' + short(pw.loot + pw.over) + ', lodě unesou jen ' + short(pw.loot) + '. Zbytek ' + short(pw.over) + ' zůstane dalším vlnám.';
           } else if (pw) ct.title = 'Vezme asi ' + short(pw.loot) + ' (nosnost stačí).';
@@ -6496,7 +6795,7 @@
           const w = lootWaves(spy.res, spy.rate, { large_cargo: units.large_cargo }, my, before.map((x) => x.cap), SHIP_EXTRA)[my - 1];
           me.append(', kořist ' + short(w.loot) + ' → potřebuješ ' + fmt(w.need.large_cargo) + ' VT.');
           const over = before.reduce((s, x, i) => s + (plan[i] ? plan[i].over : 0), 0);
-          if (over >= 1) me.append(el('div', 'cgp-mut', 'Dřívější vlny neunesou ' + short(over) + ': to zůstane tobě (už je v čísle).'));
+          if (over >= 1000) me.append(el('div', 'cgp-mut', 'Dřívější vlny neunesou ' + short(over) + ': to zůstane tobě (už je v čísle).'));
           const cap = typeof window.getCargoCapacity === 'function' ? Number(window.getCargoCapacity()) : NaN;
           const want = w.loot * (1 + SHIP_EXTRA / 100);
           if (cap > 0 && cap < want) me.append(el('div', 'cgp-miss', 'Vybrané lodě unesou ' + short(cap) + '. Chybí ' + fmt(Math.ceil((want - cap) / units.large_cargo)) + ' VT.'));
@@ -6504,10 +6803,10 @@
           const old = (arr - srvMs(spy.t)) / 60000;
           if (old > 30) me.append(el('div', 'cgp-soon', 'Špionáž bude při dopadu stará ' + fmtDur(old / 60) + '. Kořist se mohla změnit.'));
         } else if (!spyOk) {
-          me.append(el('div', 'cgp-mut', 'Bez špionáže nevím, kolik lodí poslat.'));
+          me.append(el('div', 'cgp-mut', spy && spy.res === 0 ? 'Cíl byl při špionáži prázdný: není co vzít.' : 'Bez špionáže nevím, kolik lodí poslat.'));
         }
-        if (pi && arr > pi.to) me.append(el('div', 'cgp-miss', 'Pirát zmizí před dopadem (nejpozději ' + hms(pi.to) + '). Útok nenajde cíl.'));
-        else if (pi && arr > pi.from) me.append(el('div', 'cgp-soon', 'Pirát může zmizet před dopadem (nejdřív ' + hms(pi.from) + ').'));
+        if (pi && !pi.gone && arr > pi.to) me.append(el('div', 'cgp-miss', 'Pirát zmizí před dopadem (nejpozději ' + hms(pi.to) + '). Útok nenajde cíl.'));
+        else if (pi && !pi.gone && arr > pi.from) me.append(el('div', 'cgp-soon', 'Pirát může zmizet před dopadem (nejdřív ' + hms(pi.from) + ').'));
         kids.push(me);
       }
       box.replaceChildren(...kids);
@@ -6589,7 +6888,7 @@
       const first = list[0];
       const last = list[list.length - 1];
       const spy = spyDb[c];
-      const spyOk = !!spy && spy.res >= 0 && spy.rate > 0;
+      const spyOk = !!spy && spy.res > 0 && spy.rate > 0;
       const planet = pid(first.from);
       const row = el('div', 'cgp-atk-r');
       const info = el('div', 'cgp-atk-i');
@@ -6618,8 +6917,8 @@
         const w = plan[wave - 1];
         need = w.need;
         sub.push('vlna ' + wave + ': kořist ' + short(w.loot));
-        plan.forEach((p, i) => { if (p.sent && p.over >= 1) sub.push('vlna ' + (i + 1) + ' unese ' + capText(swc[i]) + ', zbyde ' + short(p.over)); });
-      } else sub.push('špionáž neznám');
+        plan.forEach((p, i) => { if (p.sent && p.over >= 1000) sub.push('vlna ' + (i + 1) + ' unese ' + capText(swc[i]) + ', zbyde ' + short(p.over)); });
+      } else sub.push(spy && spy.res === 0 ? 'podle špionáže je cíl prázdný' : spyOk ? 'nosnost lodí neznám' : 'špionáž neznám');
       const pi = pirateInfo(c, spy);
       if (pi) sub.push('pirát ' + leftText(pi, sNow));
       // trosky: ty ze zprávy + odhad z flotily piráta × 65 % (Wiki → Piráti); u hráče jen trosky ze zprávy
@@ -6769,7 +7068,8 @@
       const c = parts.every((x) => /^\d+$/.test(x || '')) ? parts.join(':') : '';
       const ships = {};
       document.querySelectorAll('input[id^="ship-"]').forEach((i) => { const n = parseNum(i.value) || 0; if (n > 0) ships[i.id.slice(5)] = n; });
-      const fly = c && send.offsetParent !== null && /attack|acs|harvest/i.test(mission) && Object.keys(ships).length ? flightsTo(c) : [];
+      // offsetParent nutí prohlížeč přepočítat stránku, proto až nakonec (běží 5× za sekundu)
+      const fly = c && /attack|acs|harvest/i.test(mission) && Object.keys(ships).length && send.offsetParent !== null ? flightsTo(c) : [];
       let nowMs;
       try { nowMs = getServerNow().getTime(); } catch (e) { nowMs = Date.now(); } // eslint-disable-line no-undef
       const fsec = parseClock(document.getElementById('info-flight-time')?.textContent || '');
@@ -6884,7 +7184,7 @@
     const isOff = (side, t) => !!loadObj(OFF[side])[t];
     const accText = () => {
       const f = fit();
-      return 'Každá simulace výpočet zpřesní. ' + (f.n ? 'Teď: ' + f.n + (f.n < 5 ? ' simulace' : ' simulací') + ', odchylka asi ±' + f.err + ' %.' : 'Teď: zatím žádná simulace.');
+      return 'Každou tvou simulaci porovnám s výpočtem. ' + (f.n ? 'Teď: ' + f.n + (f.n < 5 ? ' simulace' : ' simulací') + (f.n < 5 ? '. Na odhad přesnosti je to málo.' : ', odchylka na nich asi ±' + f.err + ' %.') : 'Teď: zatím žádná simulace.');
     };
     const num = (x) => (x < 1e6 ? fmt(Math.round(x)) : short(x));
     const fleetText = (f) => Object.entries(f).filter(([, n]) => n > 0).map(([t, n]) => fmt(n) + '× ' + CG_U[t][8]).join(', ');
@@ -6905,18 +7205,24 @@
     const compute = (slot) => {
       const out = slot.querySelector('.cgp-sim-out');
       const want = slot.querySelector('.cgp-sim-sel').value;
-      const say = (html) => { out.replaceChildren(); const d = el('div', 'cgp-sim-ans'); d.innerHTML = html; out.append(d); };
+      let warn = ''; // odškrtnutý obránce zůstává odškrtnutý i pro další cíl: výsledek to musí říct
+      const say = (html) => { out.replaceChildren(); const d = el('div', 'cgp-sim-ans'); d.innerHTML = warn + html; out.append(d); };
       if (typeof window.collectInput !== 'function') return;
       const before = window.collectInput();
       if (before.attackers || before.defenders) { say('Výpočet zatím umí jen jednoho útočníka a jednoho obránce.'); return; }
       const def = { ...(before.defenderFleet || {}), ...(before.defenderDefense || {}) };
       if (!Object.keys(def).length) { say('Nejdřív vyplň obránce: vlož API klíč ze špionáže a klikni <b>Načíst</b>.'); return; }
-      Object.keys(def).forEach((t) => { if (isOff('d', t)) delete def[t]; });
+      const left = Object.keys(def).filter((t) => isOff('d', t));
+      left.forEach((t) => { delete def[t]; });
+      if (left.length) warn = '<b class="cgp-full">⚠ Bez těchto jednotek obránce (máš je odškrtnuté): ' + left.map((t) => (CG_U[t] ? CG_U[t][8] : 'neznámá jednotka')).join(', ') + '.</b><br>';
+      const alien = Object.keys(def).filter((t) => !CG_U[t]);
+      if (alien.length) warn += '<b class="cgp-full">⚠ Obránce má jednotky, které výpočet nezná. Výsledek ber jako odhad.</b><br>';
       if (!Object.keys(def).length) { say('U obránce máš odškrtnuté všechny jednotky.'); return; }
       window.loadFromPlanetForSlot(slot, 'attacker'); // dostupné lodě a výzkumy jako „Z planety“
       const avail = shipsOf(slot);
       SIM_COMBAT.forEach((t) => { if (isOff('a', t)) delete avail[t]; });
       const techA = window.collectInput().attackerTech || {};
+      if (techA.smart_targeting || (before.defenderTech || {}).smart_targeting) warn += '<b class="cgp-full">⚠ Chytré zaměřování výpočet neumí. Výsledek ověř tlačítkem Simulovat.</b><br>';
       const dist = distance();
       const fl = Number(loadObj(FUEL_KEY).f);
       const f = fl > 0.2 && fl < 1.5 ? fl : CG_FUEL_F; // hodnota i ze zálohy, mimo rozsah = výchozí
@@ -6935,6 +7241,9 @@
         return;
       }
       setFleet(slot, p.fleet);
+      // výpočet je průměr: u pár kusů rozhoduje náhoda (velké bitvy sedí na procento)
+      const cnt = (o) => Object.values(o).reduce((s, n) => s + Number(n), 0);
+      if (Math.min(cnt(p.fleet), cnt(def)) < 100) warn += '<span class="text-accent-yellow">Malá bitva: hodně dělá náhoda. Ověř ji tlačítkem Simulovat.</span><br>';
       // u mixu srovnání s nejlepší flotilou z jednoho typu lodi (stejný cíl)
       const single = want === 'mix' ? plans.find((x) => x.type !== 'all') : null;
       const cmp = single ? '<br><span class="text-dark-400">Nejlepší jeden typ (' + CG_U[single.type][8] + '): ztráty ~' + num(single.res.lossA.msu) + ' MSU · palivo ' + (dist ? '~' + num(fuelOf(single.fleet)) + ' deut.' : '?') + '</span>' : '';
@@ -7148,22 +7457,8 @@
     if (!ci || typeof window.setResourceValue !== 'function' || typeof window.getCargoCapacity !== 'function') return;
     const here = activePlanet().id;
     if (!here) return;
-    const q = loadObj(FSQ_KEY)[here] || {};
-    const keep = { metal: 0, crystal: 0, deuterium: 0 };
-    let n = 0;
-    let miss = 0;
-    const what = [];
-    const unknown = [];
-    for (const [k, tk, name, page] of [['building', 'tb', 'staveb', 'Budovy'], ['research', 'tr', 'výzkumů', 'Výzkum']]) {
-      const v = q[k];
-      if (!v || typeof v !== 'object') { unknown.push(page); continue; }
-      RES.forEach((r) => { keep[r] += Number(v[r]) || 0; });
-      n += Number(v.n) || 0;
-      miss += Number(v.miss) || 0;
-      if (v.n > 0) what.push(v.n + ' ' + name);
-    }
+    const { keep, n, miss, what, unknown, ages } = queueHold(loadObj(FSQ_KEY), here);
     if (!n && !miss && !unknown.length) return; // fronta prázdná: nic neukazovat
-    const ages = [q.tb, q.tr].filter((x) => x > 0);
     const age = ages.length ? Math.round((Date.now() - Math.min(...ages)) / 60000) : null;
     const row = el('div', 'bg-dark-900 rounded p-2 border border-accent-yellow/40 text-sm cgp-fsq');
     row.style.marginTop = '4px';
@@ -8001,7 +8296,7 @@
         snd.hidden = true;
         box.append(
           el('b', '', '⚠ Příchozí útok' + (r.open.length > 1 ? 'y: ' + r.open.length : '')),
-          ...r.open.slice(0, 5).map((f) => el('div', '', (names[f.to] ? names[f.to] + ' ' : '') + '[' + f.to + '] ← ' + atkFrom(f) + ' · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') + ' (za ' + Math.max(0, Math.round((f.at - now) / 60000)) + ' min)')),
+          ...r.open.slice(0, 5).map((f) => el('div', '', (names[f.to] ? names[f.to] + ' ' : '') + '[' + f.to + '] ← ' + atkFrom(f) + ' · dopad ' + new Date(f.at).toLocaleTimeString('cs-CZ') + MY_TIME + ' (za ' + Math.max(0, Math.round((f.at - now) / 60000)) + ' min)')),
           snd, x,
         );
         document.body.append(box);
@@ -8112,6 +8407,7 @@
   // ---------- Boční panely (1.31.0, nové ovládání 1.37.0): karty vedle hry, každá jde zmenšit na ikonu s živým číslem ----------
   const SIDE_KEY = 'cgplus:side';
   const EXPMAX_KEY = 'cgplus:expmax:' + UNI;
+  const ASTMAX_KEY = 'cgplus:astmax:' + UNI;
   const SIDE_T = { utok: 'Útoky na mě', radce: 'Rádce, co stavět', flotily: 'Moje flotily', exp: 'Expedice a sloty', fronty: 'Fronty planet', pirati: 'Nejlepší piráti', stitky: 'Moje štítky' };
   const SIDE_SHORT = { utok: 'Útoky', radce: 'Rádce', flotily: 'Flotily', exp: 'Expedice', fronty: 'Fronty', pirati: 'Piráti', stitky: 'Štítky' }; // úzký panel
   const SIDE_SVG = { // tahy do čtverce 18 × 18
@@ -8140,6 +8436,9 @@
     const ec = document.querySelector('main a[href$="/fleet"] i.bi-compass-fill')?.closest('a');
     const em = ec && /(\d+)\s*\/\s*(\d+)/.exec(ec.textContent);
     if (em) try { localStorage.setItem(EXPMAX_KEY, em[2]); } catch (e) { /* plné úložiště */ }
+    // stránka Asteroidy ukazuje „Těžební flotily 8 / 8“
+    const am = PAGE === 'asteroids' && [...document.querySelectorAll('.page-hud-value')].map((x) => /^\s*\d+\s*\/\s*(\d+)\s*$/.exec(x.textContent)).find(Boolean);
+    if (am) try { localStorage.setItem(ASTMAX_KEY, am[1]); } catch (e) { /* plné úložiště */ }
     let cfg = sideCfg(loadObj(SIDE_KEY));
     const L = el('div', 'cgp-side l'), R = el('div', 'cgp-side r');
     L.setAttribute('aria-label', 'Boční panel vlevo');
@@ -8165,6 +8464,8 @@
     const live = (at, pre) => { const s = el('span', 't'); s.dataset.at = String(at); s.dataset.pre = pre || ''; return s; };
     const note = (t) => el('p', 'cgp-sm', t);
     const clock = (at) => new Date(at).toLocaleTimeString('cs-CZ');
+    // hra ukazuje čas UTC; když jdou tvoje hodiny jinak, řekni obojí
+    const times = (text, at) => (new Date(at).getTimezoneOffset() ? [[text + ' (tvůj čas)', clock(at)], [text + ' (čas hry)', hms(at)]] : [[text, clock(at)]]);
     const opened = {}; // rozbalené řádky: pamatují se do obnovení stránky
     // Řádek: klik ukáže podrobnosti dl [[název, hodnota]] a odkazy [[text, adresa]]. Bez nich je to jen text.
     const row = (k, dot, name, mut, t, dl = [], links = [], on = false) => {
@@ -8205,18 +8506,61 @@
     const attacks = () => { const now = nowAbs(); return incomingAttacks(fleetRows(), mineOf()).filter((f) => f.at > now).sort((x, y) => x.at - y.at); };
     const FLEET = '/' + UNI + '/fleet', MOVES = ['Pohyby flotil', FLEET + '/movements'];
     const galHref = (c) => { const [g, s, p] = c.split(':'); return '/' + UNI + '/galaxy?galaxy=' + g + '&system=' + s + '&position=' + p; };
+    // Historie nájezdů (varianta B): sloupec = zisk dne, klik ukáže nájezdy toho dne. Jen ze zpráv Boj, které hráč otevřel.
+    const hist = { off: 0, day: null, all: false }; // pamatuje se do obnovení stránky
+    const DAYS = ['ne', 'po', 'út', 'st', 'čt', 'pá', 'so'];
+    const gain = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + short(Math.abs(n));
+    const money = (n) => el('span', 't ' + (n < 0 ? 'cgp-neg' : 'cgp-pos'), gain(n));
+    const hr = (r) => { r.classList.add('cgp-hr'); return r; }; // v úzkém panelu nechá vidět čas
+    const histRows = () => {
+      const raids = histRaids(loadHist()), shut = cfg.fold.includes('hist:pir'), today = dayNo(Date.now()), end = today - 7 * hist.off;
+      const net = (l) => l.reduce((a, r) => a + r.net, 0), week = raids.filter((r) => r.day > end - 7 && r.day <= end), of = (d) => week.filter((r) => r.day === d);
+      const dm = (d) => { const x = new Date(d * 864e5); return x.getUTCDate() + '. ' + (x.getUTCMonth() + 1) + '.'; };
+      const dayName = (d) => (d === today ? 'Dnes' : d === today - 1 ? 'Včera' : DAYS[(d + 4) % 7] + ' ' + dm(d));
+      const hd = btn('cgp-wgs', null, '', 'h:fold', () => { cfg.fold = shut ? cfg.fold.filter((x) => x !== 'hist:pir') : [...cfg.fold, 'hist:pir']; save(); draw(); });
+      hd.setAttribute('aria-expanded', String(!shut));
+      hd.append(sideSvg('arr'), 'Historie', el('small', '', week.length ? '7 dní ' + gain(net(week)) : ''));
+      if (shut) return [hd];
+      if (!raids.length) return [hd, note('Zatím prázdná. Otevři Oznámení → Boj a doplněk si tvoje útoky uloží sám.')];
+      const arrow = (cls, text, n, ok) => {
+        const b = btn('cgp-wgx ' + cls, null, text, 'h:' + cls, () => { if (!ok) return; hist.off += n; hist.day = null; hist.all = false; draw(); });
+        if (!ok) b.setAttribute('aria-disabled', 'true'); // ne disabled: klávesnice by na kraji ztratila fokus
+        b.append(sideSvg('arr'));
+        return b;
+      };
+      const nav = el('div', 'cgp-hn'), bars = el('div', 'cgp-hb'), days = [6, 5, 4, 3, 2, 1, 0].map((i) => end - i), max = Math.max(1, ...days.map((d) => Math.abs(net(of(d)))));
+      nav.append(arrow('prev', 'O 7 dní zpět', 1, raids.some((r) => r.day <= end - 7)), el('span', '', dm(days[0]) + ' až ' + dm(end)), arrow('next', 'O 7 dní dál', -1, hist.off > 0));
+      const sel = days.includes(hist.day) ? hist.day : week.length ? week[0].day : end; // nevybráno: poslední den s nájezdem
+      days.forEach((d) => {
+        const l = of(d), n = net(l), i = el('i', !l.length ? 'nic' : n < 0 ? 'neg' : '');
+        const b = btn('', null, dayName(d) + ': ' + (l.length ? 'zisk ' + gain(n) : 'žádný útok'), 'h:d' + (d % 7), () => { hist.day = d; hist.all = false; draw(); });
+        if (l.length) i.style.height = (n < 0 ? Math.max(3, Math.min(10, -n / max * 44)) : Math.max(3, n / max * 44)) + 'px';
+        b.setAttribute('aria-pressed', String(d === sel));
+        b.append(i, el('span', '', DAYS[(d + 4) % 7]));
+        bars.append(b);
+      });
+      const day = of(sel), shown = hist.all ? day : day.slice(0, 8);
+      return [hd, nav, bars,
+        row('', '', dayName(sel), day.length ? plural(day.length, 'útok', 'útoky', 'útoků') : 'žádný útok', day.length ? money(net(day)) : ''),
+        ...shown.map((r) => hr(row('h' + r.id, '', '[' + r.c + ']', clock(r.t).replace(/:\d+$/, '') + ', ' + (r.waves.length > 1 ? plural(r.waves.length, 'vlna', 'vlny', 'vln') + ', ' : '') + r.who, money(r.net), [
+          ['Pirát', r.who || '?'], ['Den', dayName(r.day)], ...times('Dopad', r.t), ['Kořist', short(r.loot)], ['Kov', short(r.res[0])], ['Krystal', short(r.res[1])], ['Deuterium', short(r.res[2])],
+          ['Moje ztráty', short(r.loss)], ['Trosky po boji', short(r.deb)],
+          ...(r.waves.length > 1 ? r.waves.map((x, i) => [i + 1 + '. vlna, ' + clock(x.t), short(x.loot)]) : []),
+        ], [['Galaxie', galHref(r.c)]]))),
+        ...(day.length > shown.length ? [btn('cgp-wge', 'Ukázat všech ' + day.length, '', 'h:all', () => { hist.all = true; draw(); byKey('r:h' + day[shown.length].id)?.focus({ preventScroll: true }); })] : []),
+        note('Zisk = kořist minus moje ztráty. Trosky v něm nejsou. Útok na hráče vynechá, jen když máš jeho špionáž.')];
+    };
     // Každý widget: num = číslo na ikoně, sum = údaj v hlavičce, cls = hot (útok) / warn, rows = obsah karty
     const W = {
       utok: () => {
         const list = attacks(), pl = planets();
-        const off = new Date().getTimezoneOffset() !== 0; // hra běží v UTC: tvoje hodiny se liší
         return {
           cls: list.length ? 'hot' : '',
           num: () => (list.length ? live(list[0].at) : 'klid'),
           sum: () => (list.length ? live(list[0].at, list.length > 1 ? list.length + '× · ' : '') : 'klid'),
           rows: () => (list.length ? [
             ...list.slice(0, 5).map((f) => row('a' + atkKey(f), '#f85149', pl[f.to].n, '[' + f.to + ']', live(f.at), [
-              ['Kdo', atkFrom(f)], ['Lodí', f.n > 0 ? fmt(f.n) : 'neznám'], ['Dopad' + (off ? ' (tvůj čas)' : ''), clock(f.at)], ...(off ? [['Dopad (čas hry)', hms(f.at)]] : []),
+              ['Kdo', atkFrom(f)], ['Lodí', f.n > 0 ? fmt(f.n) : 'neznám'], ...times('Dopad', f.at),
             ], [['Otevřít planetu', pl[f.to].href], MOVES], true)),
             ...(list.length > 5 ? [note('a další ' + (list.length - 5))] : []),
           ] : [note('Nikdo na tebe neútočí (podle načtené stránky). ' + (docked ? 'Při útoku ikona zčervená.' : 'Nový útok kartu otevře sám.'))]),
@@ -8252,7 +8596,7 @@
             const g = all.filter((x) => !cfg.f.fl || x.grp === cfg.f.fl).slice(0, 12);
             const rows = g.map((x) => row('f' + x.mission + x.leg, x.color || '#8b949e', x.mission + ', ' + x.leg + (x.n > 1 ? ' ×' + x.n : ''),
               x.tos.slice(0, 2).map((c) => '[' + c + ']').join(', ') + (x.tos.length > 2 ? ' +' + (x.tos.length - 2) : ''), live(x.at), [
-                [x.n > 1 ? 'První v' : 'Čas', clock(x.at)], ...(x.ships ? [['Lodí', fmt(x.ships)]] : []),
+                ...times(x.n > 1 ? 'První' : 'Kdy', x.at), ...(x.ships ? [['Lodí', fmt(x.ships)]] : []),
                 ...(x.tos.length > 2 ? [['Cíle', x.tos.slice(0, 8).map((c) => '[' + c + ']').join(' ') + (x.tos.length > 8 ? ' +' + (x.tos.length - 8) : '')]] : []),
               ], [MOVES]));
             const out = [chips('fl', [['', 'vše'], ['atk', 'útoky'], ['col', 'sběry'], ['exp', 'expedice']])];
@@ -8275,7 +8619,9 @@
         };
       },
       exp: () => {
-        const m = slots(), e = sideExp(fleetRows(), nowAbs()), max = Number(localStorage.getItem(EXPMAX_KEY)) || 0;
+        const top = (key, n) => { const x = Number(localStorage.getItem(key)) || 0; return x && Math.max(x, n); }; // letí víc = maximum mezitím stouplo
+        const m = slots(), e = sideExp(fleetRows(), nowAbs()), max = top(EXPMAX_KEY, e.n);
+        const a = sideExp(fleetRows(), nowAbs(), /asteroid/i), amax = top(ASTMAX_KEY, a.n);
         const bar = (text, n, of, col) => {
           const d = el('div', 'cgp-wgq'), i = el('i');
           i.style.width = (of ? Math.max(0, Math.min(100, n / of * 100)) : 0) + '%';
@@ -8291,14 +8637,16 @@
           sum: () => (m ? 'volno ' + (m[1] - m[0]) : ''),
           rows: () => [
             bar('Expedice', e.n, max, max && e.n >= max ? '#e3b341' : '#58a6ff'),
+            bar('Asteroidy', a.n, amax, amax && a.n >= amax ? '#e3b341' : '#58a6ff'),
             ...(m ? [bar('Flotily', m[0], m[1], '#58a6ff')] : []),
-            ...(e.first ? [row('e1', '', 'První expedice doma', '', live(e.first), [['Čas', clock(e.first)]], [['Otevřít Flotilu', FLEET]])] : []),
+            ...(e.first ? [row('e1', '', 'První expedice doma', '', live(e.first), times('Kdy', e.first), [['Otevřít Flotilu', FLEET]])] : []),
             ...(max ? [] : [note('Maximum expedic uvidím po otevření Přehledu.')]),
+            ...(amax ? [] : [note('Maximum asteroidů uvidím po otevření stránky Asteroidy.')]),
           ],
         };
       },
       fronty: () => {
-        const list = sideQueues(planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim() || coordKey(a.textContent), href: a.getAttribute('href') })).filter((p) => p.id), loadTimers(), nowAbs());
+        const list = sideQueues(planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim() || coordKey(a.textContent), href: a.getAttribute('href'), icon: !!a.querySelector(ICON_BUILD) })).filter((p) => p.id), loadTimers(), nowAbs());
         const stop = list.filter((p) => p.kind === 'stop').length;
         return {
           cls: stop ? 'warn' : '',
@@ -8307,9 +8655,9 @@
           rows: () => {
             const g = list.filter((p) => !cfg.f.q || p.kind === 'stop').slice(0, 7);
             return [chips('q', [['', 'všechny'], ['stop', 'jen stojící']]), ...(g.length ? [] : [note(list.length ? 'Žádná planeta nestojí.' : 'Planety nevidím.')]),
-              ...g.map((p) => row('q' + p.id, p.kind === 'stop' ? '#f85149' : p.kind === 'run' ? '#3fb950' : '#8b949e', p.name,
-                p.kind === 'stop' ? 'nic nestaví' : p.kind === 'old' ? 'stará data' : 'budovy', p.kind === 'run' ? live(p.at) : p.kind === 'stop' ? 'stojí' : '?',
-                [...(p.kind === 'run' ? [['Hotovo', clock(p.at)]] : []), ...(p.ship ? [['Loděnice do', clock(p.ship)]] : []), ...(p.kind === 'old' ? [['Co s tím', 'otevři Přehled planety']] : [])],
+              ...g.map((p) => row('q' + p.id, p.kind === 'stop' ? '#f85149' : '#3fb950', p.name,
+                p.kind === 'stop' ? 'nic nestaví' : 'staví', p.kind === 'stop' ? 'stojí' : p.at ? live(p.at) : '?',
+                [...(p.kind === 'run' ? (p.at ? times('Hotovo', p.at) : [['Konec neznám', 'otevři Impérium nebo Přehled planety']]) : []), ...(p.ship ? times('Loděnice', p.ship) : [])],
                 [['Otevřít planetu', p.href], ['Budovy', '/' + UNI + '/buildings?planet=' + p.id]]))];
           },
         };
@@ -8317,34 +8665,40 @@
       pirati: () => {
         const now = srvNow();
         if (isNaN(now)) return { num: () => '?', rows: () => [note('Čas hry neznám.')] };
-        const fly = new Set(fleetRows().filter((f) => f.atk && !f.back).map((f) => f.to));
-        const list = sidePirates(loadObj(SPYDB_KEY), now, fly, pirateInfo, srvMs);
+        noteImpacts();
+        const atk = fleetRows().filter((f) => f.atk), fly = new Set(atk.filter((f) => !f.back && f.at > nowAbs()).map((f) => f.to)), hit = new Set(atk.map((f) => f.to)), units = loadObj(UNITS_KEY), pre = { imp: loadObj(IMP_KEY), est: estImpact() };
+        // stejný výpočet jako ve Flotile: co po útocích, které letí nebo už dopadly, zbude na další vlnu
+        const next = (c, r) => {
+          const caps = r.hit || hit.has(c) ? sentWaves(c, units, srvMs(r.t), pre).map((w) => w.cap) : [], n = caps.length;
+          return n ? { n: n + 1, loot: lootWaves(r.res, r.rate, {}, n + 1, caps)[n].loot } : null;
+        };
+        const list = sidePirates(loadObj(SPYDB_KEY), now, fly, pirateInfo, srvMs, next), sure = list.filter((p) => !p.maybe).length;
         return {
-          num: () => String(list.length),
-          sum: () => (list.length ? 'živých ' + list.length : ''),
+          num: () => (sure || !list.length ? String(sure) : list.length + '?'),
+          sum: () => [sure ? 'živých ' + sure : '', list.length > sure ? 'nejistých ' + (list.length - sure) : ''].filter(Boolean).join(', '),
           rows: () => {
-            if (!list.length) return [note('Žádný živý pirát ze špionáže. Pošli sondy a otevři Zprávy → Špionáž.')];
+            if (!list.length) return [note('Žádný živý pirát ve zprávách. Pošli sondy a otevři Zprávy → Špionáž.'), ...histRows()];
             const by = cfg.f.ps, ft = flyNear(), all = list.map((p) => ({ ...p, sec: ft(p.c)?.sec }));
-            const val = (p) => (by === 'fly' ? p.sec : p.pi?.to) || Infinity; // co neznám, jde na konec
-            if (by) all.sort((a, b) => (val(a) === val(b) ? 0 : val(a) - val(b)));
-            return [chips('ps', [['', 'kořist'], ['fly', 'let'], ['end', 'zmizí']]), ...all.slice(0, 5).map((p) => {
-              const t = el('span', 't', by === 'fly' ? (p.sec ? fmtDur(p.sec / 3600) : '?') : by === 'end' ? (p.pi ? fmtDur((p.pi.to - now) / 3600000) : '?') : short(p.loot));
+            const val = (p) => (by === 'fly' ? p.sec : by === 'age' ? p.age : p.pi?.to) || Infinity; // co neznám, jde na konec
+            if (by) all.sort((a, b) => a.maybe - b.maybe || (val(a) === val(b) ? 0 : val(a) - val(b)));
+            return [chips('ps', [['', 'kořist'], ['fly', 'let'], ['end', 'zmizí'], ['age', 'stáří']]), ...all.slice(0, 5).map((p) => {
+              const t = el('span', 't', by === 'fly' ? (p.sec ? fmtDur(p.sec / 3600) : '?') : by === 'end' ? (p.pi ? fmtDur((p.pi.to - now) / 3600000) : '?') : by === 'age' ? fmtDur(p.age / 3600000) : short(p.loot));
               if (p.fly) t.append(' ', el('span', 'cgp-sp', 'letí'));
               const [g, s, q] = p.c.split(':');
-              return row('p' + p.c, '', '[' + p.c + ']', p.pi ? 'zmizí ' + leftText(p.pi, now) : 'pirát', t,
-                [['Kořist', short(p.loot)], ['Doba letu', p.sec ? fmtDur(p.sec / 3600) : 'otevři jednou Flotilu'], ['Zmizí', p.pi ? leftText(p.pi, now) : 'neznám']],
+              return row('p' + p.c, '', '[' + p.c + ']', (p.wave > 1 ? p.wave + '. vlna, ' : '') + (p.maybe ? 'možná už zmizel' : 'zmizí ' + leftText(p.pi, now)), t,
+                [[p.wave > 1 ? 'Kořist ' + p.wave + '. vlny' : 'Kořist', short(p.loot)], ['Stáří zprávy', fmtDur(p.age / 3600000)], ['Doba letu', p.sec ? fmtDur(p.sec / 3600) : 'otevři jednou Flotilu'], ['Zmizí', p.pi ? leftText(p.pi, now) : 'neznám']],
                 [['Útok ve Flotile', FLEET + '?galaxy=' + g + '&system=' + s + '&position=' + q + '&mission=attack'], ['Galaxie', galHref(p.c)]]);
-            })];
+            }), ...histRows()];
           },
         };
       },
       stitky: () => {
-        const groups = sideTags(loadTags()), all = groups.reduce((n, g) => n + g.rows.length, 0);
+        const groups = sideTags(loadTags()), all = groups.reduce((n, g) => n + g.rows.filter((x) => !x.gone).length, 0);
         return {
           num: () => String(all),
           sum: () => String(all),
           rows: () => {
-            const out = all ? [] : [note('Zatím nic. Označ planetu v Galaxii ikonou štítku vpravo v řádku.')];
+            const out = groups.length ? [] : [note('Zatím nic. Označ planetu v Galaxii ikonou štítku vpravo v řádku.')];
             let left = 12; // delší seznam ukáže okno Moje štítky
             groups.forEach((g) => {
               const shut = cfg.fold.includes(g.t.id);
@@ -8354,7 +8708,7 @@
               out.push(hd);
               if (shut) return;
               g.rows.slice(0, left).forEach((x) => out.push(x.c
-                ? row('s' + g.t.id + x.c, g.t.c, '[' + x.c + ']', [x.n, x.who].filter(Boolean).join(', '), '', [['Planeta', x.n || 'bez názvu'], ...(x.who ? [['Hráč', x.who]] : [])], [['Galaxie', galHref(x.c)]])
+                ? row('s' + g.t.id + x.c, g.t.c, '[' + x.c + ']', x.gone ? 'už tam není' : [x.n, x.who].filter(Boolean).join(', '), '', [['Planeta', x.n || 'bez názvu'], ...(x.who ? [['Hráč', x.who]] : [])], [['Galaxie', galHref(x.c)]])
                 : row('', g.t.c, x.n, 'všechny planety hráče')));
               left = Math.max(0, left - g.rows.length);
             });
@@ -8722,6 +9076,9 @@
   if (PAGE === 'empire') run(empire); // ukládá data planet vždy, řádky „plný za“ jen se zapnutým „empire“
   if (PAGE === 'empire' && isOn('mines')) run(bestMines);
   if (PAGE === 'buildings' && isOn('mines')) run(recordMines);
+  // fronta dřív než detail: Max ji odečítá
+  if (PAGE === 'buildings' && (isOn('fsq') || isOn('detail'))) run(() => scanQueue('building'));
+  if ((PAGE === 'researches' || PAGE === 'researches/ships') && (isOn('fsq') || isOn('detail'))) run(() => scanQueue('research'));
   if (PAGE === 'buildings' && isOn('detail')) run(buildings);
   if ((PAGE === 'researches' || PAGE === 'researches/ships') && isOn('detail')) run(researches);
   if (PAGE === 'shipyard' && isOn('detail')) run(() => units(() => shipsData, 'selectShip', 'ship-detail')); // eslint-disable-line no-undef
@@ -8739,9 +9096,9 @@
   if (inGame && isOn('cargo')) run(cargoBack);
   if (inGame && isOn('plan')) run(planIcons);
   try { localStorage.removeItem('cgplus:attacks:' + UNI); localStorage.removeItem('cgplus:attackscan:' + UNI); } catch (e) { /* nevadí */ } // limit 6 útoků už neplatí (1.3.0)
-  if (PAGE === 'notifications' && isOn('waves')) run(() => saveSpy([...document.querySelectorAll('details.spy-row')].map(readSpyRow)));
+  if (PAGE === 'notifications' && isOn('waves')) run(() => { const l = [...document.querySelectorAll('details.spy-row')].map(readSpyRow); saveSpy(l); spySeen(l); });
   if (PAGE === 'notifications' && isOn('spy')) run(spyTable);
-  if (PAGE === 'notifications' && isOn('stats')) run(importStats);
+  if (PAGE === 'notifications' && (isOn('stats') || isOn('side'))) run(importStats);
   if (PAGE === 'notifications' && isOn('arch')) run(archive);
   if (PAGE === 'fleet' && isOn('stats')) run(recordFuel);
   if (inGame && isOn('stats')) run(statsCard); // až po importStats, ať karta ukazuje čerstvá data
@@ -8772,6 +9129,4 @@
     if (inGame) run(radceUi); // po watch() (kapsle .cgp-tb) a po sběru dat
   }
   if (inGame && isOn('side')) run(sidePanels); // až po sběru dat (Přehled, Impérium, špionáž)
-  if (PAGE === 'buildings' && isOn('fsq')) run(() => scanQueue('building'));
-  if ((PAGE === 'researches' || PAGE === 'researches/ships') && isOn('fsq')) run(() => scanQueue('research'));
 })();

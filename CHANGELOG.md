@@ -1,5 +1,49 @@
 # Changelog – CozmoGame Plus
 
+## 1.45.0 – 2026-12-17
+- **Historie ve widgetu Nejlepší piráti:** pod živými piráty vidíš zisk za každý den jako sloupec. Klik na den ukáže, kdy jsi na koho letěl a kolik jsi získal. Vlny na jednoho piráta jsou v jednom řádku, po kliknutí uvidíš kov, krystal, deuterium, ztráty, trosky a každou vlnu. Šipkami jdeš o 7 dní zpět.
+- **Odkud data jsou:** doplněk si tvoje útoky uloží, když otevřeš Oznámení → Boj. Drží 90 dní, i když zprávu smažeš. Historie je i v záloze dat.
+
+## 1.44.0 – 2026-12-17
+- **Max počítá i s frontou (Budovy, Výzkum):** co na planetě čeká ve frontě, to Max odečte. Hra za to totiž vezme suroviny až při startu. Číslo Max tak říká, co si můžeš opravdu přidat. V Budovách nenabídne víc úrovní, než kolik je volných míst ve frontě.
+- **Nový údaj 📋 pod cenou:** kolik položek ve frontě čeká. Po najetí myší uvidíš, kolik si vezmou surovin. Čas „suroviny za“ s nimi počítá taky.
+
+## 1.43.0 – 2026-12-17
+- **Asteroidy ve widgetu Expedice a sloty:** nový řádek Asteroidy ukazuje počet letících těžebních flotil / maximum. Maximum si doplněk vezme, když jednou otevřeš stránku Asteroidy.
+
+## 1.42.0 – 2026-12-17
+Dodělané zbylé body z kontroly.
+- **Odvolaný útok:** doplněk ho označí, až ho v liště flotil uvidí dvakrát po sobě. Jedno neúplné načtení lišty už nepokazí počet vln ani kořist.
+- **Obchodní kurz:** poškozený nebo příliš velký uložený kurz doplněk nevezme a použije platný.
+- **Widget Nejlepší piráti:** méně práce při překreslení, když máš hodně útoků.
+
+## 1.41.0 – 2026-12-17
+Bojový simulátor: výpočet 🧮 je zkontrolovaný proti 40 skutečným bitvám ze zpráv. Vítěz i počet kol sedí ve všech, ztráty každé lodi do 1,5 % (nebo do 3 kusů).
+- **Štítové kupole:** slabé lodě (stíhačky, nákladní) se přes štít stojící velké kupole na obranu nedostanou. Výpočet to teď ví. Dřív mohl doporučit stíhačky tam, kde nic nezmůžou.
+- **Lepší mix:** 🧩 Nejefektivnější mix zkouší víc kombinací, i vynechat celý typ lodi. Ztráty vyjdou stejné nebo menší.
+- **Přesnost se nerozhodí:** jedna divná simulace už výpočet neposune.
+- **Varování:** výsledek napíše, když jde o malou bitvu (hodně dělá náhoda), když někdo používá Chytré zaměřování nebo když má obránce jednotku, kterou výpočet nezná.
+
+## 1.40.0 – 2026-12-17
+Kontrola celého doplňku: čísla, která byla stará nebo neseděla, jsou opravená.
+- **Piráti po útoku:** doplněk si pamatuje útoky, které dopadly po špionáži, i když už je flotila doma. Widget i plán vln pak ukazují kořist další vlny, ne celou ze zprávy. Odvolaný útok se nepočítá.
+- **Jiný pirát na stejném místě:** když pirát zmizí a přijde nový, stará zpráva už se k němu nepřiřadí. Uvidíš „už zmizel“.
+- **Widget Nejlepší piráti:** v čísle jsou jen jistí piráti, nejisté píše zvlášť.
+- **Fronty planet:** jestli planeta staví, bere z ikonky hry. Už neříká „stojí“ u planety, která staví, ani naopak.
+- **Plán surovin:** hotové stavby a výzkumy už nepočítá do potřeby a označí je ✓. U starých dat napíše, jak jsou staré.
+- **Prázdný cíl:** špionáž s nulou surovin už neschová Letící útoky ve Flotile.
+- **Simulátor:** když máš u obránce něco odškrtnuté, výsledek to červeně napíše. Přesnost ukazuje až od 5 simulací.
+- **Časy:** u widgetů vidíš svůj čas i čas hry.
+- **Špionáž:** součet kořisti počítá každý cíl jednou, bez archivu a bez zmizelých pirátů.
+- **Nejlepší doly, Domů přivezou, Expedice, štítky:** vypadly už postavené doly a cizí planety, přistálé flotily se nepočítají, maximum expedic není menší než počet letících a u štítku planety bez původního majitele je „už tam není“.
+- **Záloha:** obnovení už nepřepíše čerstvá data ze hry starými.
+- **Rychlost:** stránka Flotila má při čekání asi poloviční zátěž od doplňku. Ostatní stránky jsou o trochu rychlejší.
+
+## 1.39.0 – 2026-12-17
+- **Šipky u úrovně (Budovy, Výzkum):** vlevo od čísla úrovně je šipka níž, vpravo šipka výš. Cena, čas a součet se hned přepočítají. Níž než na další úroveň to nejde. Tlačítko Max zůstává vedle. Vylepšit klikáš ty.
+- **Oprava widgetu Nejlepší piráti:** ukazoval i piráty, kteří už zmizeli. Teď ukáže jen ty, jejichž zprávu máš v Oznámení → Špionáž. Smazaná nebo archivovaná zpráva z widgetu zmizí (stačí mít stránku Špionáž otevřenou). Zmizí i pirát, jehož pozici uvidíš v Galaxii prázdnou.
+- **Piráti podle stáří:** kdo už podle svého věku mohl zmizet, je dole a má napsáno „možná už zmizel“. Nové řazení „stáří“ dá nahoru nejčerstvější špionáž.
+
 ## 1.38.0 – 2026-12-16
 - **Doplněk na telefonu:** widgety jsou v liště dole. U každé ikony vidíš živé číslo. Klepnutím na ikonu vyjede karta zdola, tahem do strany přejdeš na další widget a tahem hlavičky dolů kartu zavřeš. Při útoku ikona zčervená a ukazuje odpočet. Widgety přidáš nebo schováš tlačítkem ⋯ na konci lišty.
 - **Špionáž na telefonu:** každá zpráva je karta s velkými tlačítky Kořist, Simulovat, Sondy, archiv a koš. Nahoře je pruh řazení. Nic není za okrajem.

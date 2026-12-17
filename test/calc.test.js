@@ -123,6 +123,7 @@ assert.strictEqual(parseClock('7:12:00'), 25920);
 assert.strictEqual(parseClock('1:02:03:04'), 93784);
 assert.strictEqual(parseClock('1d 2h 3m 4s'), 93784);
 assert.strictEqual(parseClock('10m 26s'), 626);
+assert.strictEqual(parseClock('1d 02:03:04'), 93784);
 assert.ok(Number.isNaN(parseClock('—')));
 
 // fmtLeft + parseCountdowns (časovače planet)
@@ -188,6 +189,31 @@ assert.strictEqual(msu({ metal: 1000, crystal: 1000, deuterium: 1000 }), 5500);
   assert.strictEqual(afterSpy({ id: 'x', back: true }, imp, spyT, () => 2500), true, 'odhad dopadu po špionáži');
   assert.strictEqual(afterSpy({ id: 'x', back: true }, imp, spyT, () => 1500), false, 'odhad dopadu před špionáží');
   assert.strictEqual(afterSpy({ id: 'old', back: true }, imp, spyT, () => 9999), false, 'zapamatovaný dopad má přednost');
+  assert.strictEqual(afterSpy({ id: 'r', back: true }, { r: -3000 }, spyT, () => 9999), false, 'odvolaný útok nic nevzal');
+  assert.strictEqual(afterSpy({ id: 'r', back: true }, { r: -3000 }, NaN), false, 'odvolaný útok ani bez špionáže');
+  // odvolaný útok až po druhém čtení; jedno neúplné čtení lišty ho neoznačí
+  const { recalled, ratioOk } = require('../cozmo-plus.user.js');
+  const seen = new Map(), bk = { id: 'r', back: true }, go = { id: 'r', back: false };
+  assert.strictEqual(recalled(seen, bk, 100000, 1000), 'ask');
+  assert.strictEqual(recalled(seen, bk, 100000, 2000), '', 'moc brzy');
+  assert.strictEqual(recalled(seen, go, 100000, 2500), '', 'letí tam: zapomenout');
+  assert.strictEqual(recalled(seen, bk, 100000, 4000), 'ask', 'počítá se znovu');
+  assert.strictEqual(recalled(seen, bk, 100000, 6500), 'yes');
+  assert.strictEqual(recalled(new Map(), bk, 4000, 6500), '', 'už dopadl, normální návrat');
+  assert.strictEqual(recalled(new Map(), bk, undefined, 6500), '', 'dopad neznám');
+  assert.ok(ratioOk({ metal: 3, crystal: 2, deuterium: 1 }));
+  assert.ok(!ratioOk({ metal: 300, crystal: 2, deuterium: 1 }) && !ratioOk({ metal: '3', crystal: 2, deuterium: 1 }) && !ratioOk(null), 'kurz mimo rozsah');
+  // 1.40.0: útok, který už je doma, z lišty zmizel, ale kořist vzal
+  const { homeHits, pirOld } = require('../cozmo-plus.user.js');
+  const rec = { hit: { b: [3000, 50], a: [2500, null], early: [1500, 9], bar: [2600, 9], fly: [9000, 9], x: 'rozbité' } };
+  assert.deepStrictEqual(homeHits(rec, 2000, new Set(['bar']), 4000).map((x) => x[0]), ['a', 'b'], 'jen dopadlé po špionáži, mimo lištu, podle času');
+  assert.deepStrictEqual(homeHits(undefined, 2000, new Set(), 4000), []);
+  // pirát starý 10 min v 12:00 se usadil v 11:50: zpráva z 11:00 je o jiném, z 11:55 o něm
+  const h = 3600000, m = 60000;
+  assert.strictEqual(pirOld(11 * h, 12 * h, 10), true);
+  assert.strictEqual(pirOld(11 * h + 55 * m, 12 * h, 10), false);
+  assert.strictEqual(pirOld(11 * h + 49 * m, 12 * h, 10), false, 'zaokrouhlené minuty nevadí');
+  assert.strictEqual(pirOld(11 * h, null, null), false, 'věk neznám');
   // backImpact: [1:333:16] → [1:333:10] = 1000 + 5·6 = 1030; nejpomalejší loď určí dobu letu (k = 5, 100 %)
   const { backImpact, flightSec } = require('../cozmo-plus.user.js');
   const f0 = { back: true, at: 10000000, from: '1:333:16', to: '1:333:10', shipN: { small_cargo: 5, large_cargo: 2 } };
@@ -354,7 +380,32 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   const noDome = cgBattle({ cruiser: 200 }, { rocket_launcher: 500 }, {}, {});
   const dome = cgBattle({ cruiser: 200 }, { rocket_launcher: 500, small_shield_dome: 1 }, {}, {});
   assert.ok(dome.def.rocket_launcher.lost <= noDome.def.rocket_launcher.lost);
-  // samoučení: z „her“ vytvořených s k = 9 najde k blízko 9; bez záznamů výchozí 14
+  // kupole zastaví střely slabší než 1 % svého štítu: stíhačky (50) pod velkou kupolí (160) obranu neohrozí, křižníky (400) ano
+  const big = { rocket_launcher: 500, large_shield_dome: 1 };
+  const weak = cgBattle({ light_fighter: 1e6 }, big, {}, {}, 10);
+  assert.strictEqual(weak.def.rocket_launcher.lost, 0);
+  assert.strictEqual(weak.winner, 'draw');
+  assert.strictEqual(cgBattle({ cruiser: 1e4 }, big, {}, {}, 10).winner, 'A');
+  assert.ok(!cgBest({ light_fighter: 1e6, cruiser: 1e4 }, big, {}, {}).some((p) => p.type === 'light_fighter'), 'stíhačky pod kupolí nedoporučit');
+  // lodě na planetě kupole nekryjí
+  assert.strictEqual(cgBattle({ light_fighter: 1e6 }, { small_cargo: 1000, large_shield_dome: 1 }, {}, {}, 10).def.small_cargo.left, 0);
+  // 40 skutečných bitev po kolech (jen u autora: obsahují jeho flotilu a obranu, na GitHub nejdou)
+  const bojeF = require('path').join(__dirname, '../navrhy/boje-skutecne.json');
+  if (require('fs').existsSync(bojeF)) {
+    const boje = JSON.parse(require('fs').readFileSync(bojeF, 'utf8'));
+    for (const [i, b] of boje.entries()) {
+      const n0 = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v[0]]));
+      const [at, de] = b.P[0];
+      const r = cgBattle(n0(at), n0(de), b.ta, b.td, 10);
+      const live = (o) => Object.values(o).some((v) => v[1] > 0);
+      assert.strictEqual(r.winner, live(de) ? (live(at) ? 'draw' : 'D') : 'A', 'vítěz bitvy ' + i);
+      assert.strictEqual(r.rounds, Math.max(1, b.P.length - 1), 'počet kol bitvy ' + i);
+      [[at, r.att], [de, r.def]].forEach(([g, m]) => Object.entries(g).forEach(([k, [x, y]]) => {
+        if (k in m && !/dome/.test(k)) assert.ok(Math.abs(m[k].lost - (x - y)) <= 3 + 0.015 * (x - y), 'bitva ' + i + ' ' + k + ': hra ' + (x - y) + ', výpočet ' + m[k].lost);
+      }));
+    }
+  }
+  // k = 10 (40 skutečných bitev); změní se, jen když aspoň 5 záznamů ukáže, že nesedí
   const { cgFitK } = require('../cozmo-plus.user.js');
   assert.strictEqual(cgFitK([]).k, 10);
   // 10 simulací ze hry (22. 11. 2026): lodě, obrana, kupole, rychlopalba, malá bitva, mix s malými skupinami
@@ -369,9 +420,12 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   const fitHra = cgFitK(hra);
   assert.ok(fitHra.k >= 9 && fitHra.k <= 11 && fitHra.err <= 5, 'učení: ' + JSON.stringify(fitHra));
   const mkRec = (a, df) => { const r = cgBattle(a, df, tech, {}, 9); return { a, df, ta: tech, td: {}, gl: r.lossA.total, gd: r.lossD.total }; };
-  const fit = cgFitK([mkRec({ battleship: 3000 }, { light_fighter: 200000, rocket_launcher: 5000 }), mkRec({ cruiser: 20000 }, { heavy_fighter: 30000, heavy_laser: 2000 })]);
+  const r9 = [mkRec({ battleship: 3000 }, { light_fighter: 200000, rocket_launcher: 5000 }), mkRec({ cruiser: 20000 }, { heavy_fighter: 30000, heavy_laser: 2000 })];
+  assert.strictEqual(cgFitK(r9).k, 10, 'pár záznamů k neposune');
+  assert.strictEqual(cgFitK([...hra, { ...r9[0], gl: r9[0].gl * 40 }]).k, 10, 'jedna divná simulace k neposune');
+  const fit = cgFitK([...r9, ...r9, ...r9]);
   assert.ok(Math.abs(fit.k - 9) <= 1, 'k ' + fit.k);
-  assert.strictEqual(fit.n, 2);
+  assert.strictEqual(fit.n, 6);
   // hledání: plán pro každý typ, který vyhraje, seřazený podle ztrát + paliva; nákladní lodě ne
   const avail = { battleship: 5000, light_fighter: 100000, reaper: 2000, small_cargo: 9000 };
   const target = { rocket_launcher: 2000, heavy_laser: 300, gauss_cannon: 50 };
@@ -1819,9 +1873,30 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(maxLevel('metal_mine', 0, c, { ...three, metal: three.metal - 1 }), 2, 'o 1 kov méně = o úroveň níž');
   assert.strictEqual(maxLevel('metal_mine', 0, c, { metal: 59, crystal: 1e9 }), 0, 'nestačí ani na další');
   assert.strictEqual(maxLevel('metal_mine', 0, c, {}), 0, 'suroviny neznám');
+  // Max odečítá čekající frontu planety: stavby i výzkum zahájený odtud, cizí planety ne
+  const { queueHold, afterHold } = require('../cozmo-plus.user.js');
+  const fq = { 7: { building: { metal: three.metal, crystal: 0, deuterium: 0, n: 1, miss: 0 }, tb: 5, research: { metal: 1, crystal: 2, deuterium: 3, n: 2, miss: 1 }, tr: 9 }, 8: { building: { metal: 1e9, n: 4 }, tb: 1 } };
+  const h7 = queueHold(fq, 7);
+  assert.deepStrictEqual([h7.keep, h7.n, h7.miss, h7.unknown, h7.ages], [{ metal: three.metal + 1, crystal: 2, deuterium: 3 }, 3, 1, [], [5, 9]]);
+  assert.strictEqual(maxLevel('metal_mine', 0, c, afterHold({ metal: 2 * three.metal + 1, crystal: 1e9, deuterium: 0 }, h7.keep)), 3, 'zbytek stačí přesně na 3 úrovně');
+  assert.strictEqual(maxLevel('metal_mine', 0, c, afterHold({ metal: 10, crystal: 10 }, h7.keep)), 0, 'fronta si vezme všechno');
+  assert.deepStrictEqual(queueHold(fq, 8).unknown, [], 'výzkum je jeden pro účet: planeta v něm nic nemá');
+  assert.deepStrictEqual(queueHold(fq, 9).unknown, ['Budovy']);
+  assert.deepStrictEqual(queueHold({}, '').unknown, ['Budovy', 'Výzkum']);
   assert.strictEqual(maxLevel('jump_gate', 2, { metal: 1, crystal: 1, deuterium: 1 }, { metal: 1e15, crystal: 1e15, deuterium: 1e15 }, 4), 4, 'strop budovy');
   assert.strictEqual(maxLevel('neznama_budova', 5, { metal: 10, crystal: 0, deuterium: 0 }, { metal: 1e9 }), 6, 'neznámý vzorec: jen další úroveň');
   assert.strictEqual(maxLevel('metal_mine', 0, { metal: 0, crystal: 0, deuterium: 0 }, {}), 99, 'nulová cena se nezacyklí');
+}
+
+// Šipky u pole Úroveň (1.39.0)
+{
+  const { levelStep } = require('../cozmo-plus.user.js');
+  assert.strictEqual(levelStep('41', 1, 40, 0), 42, 'výš');
+  assert.strictEqual(levelStep('42', -1, 40, 0), 41, 'níž');
+  assert.strictEqual(levelStep('41', -1, 40, 0), 41, 'níž než další úroveň nejde');
+  assert.strictEqual(levelStep('4', 1, 3, 4), 4, 'strop budovy');
+  assert.strictEqual(levelStep('', 1, 40, 0), 42, 'prázdné pole = další úroveň');
+  assert.strictEqual(levelStep('500', 1, 40, 0), 140, 'nejvýš 100 úrovní, víc detail nepočítá');
 }
 
 // Boční panely (1.31.0)
@@ -1884,9 +1959,12 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(sideFleets([{ id: '1', from: '4:83:6', to: '4:93:10', at: 9, back: false, mission: 'Sběr trosek' }, { id: '2', from: '4:83:6', to: '4:85:16', at: 5, back: false, mission: 'Těžba asteroidů' }, { id: '3', from: '4:83:6', to: '4:93:10', at: 7, back: true, mission: 'Sběr trosek' }], mine, 1).map((x) => x.mission + ' ' + x.leg), ['Sběr trosek dopad', 'Sběr trosek návrat', 'Těžba asteroidů tam']);
   assert.deepStrictEqual(sideExp(rows, 100), { n: 2, first: 300 });
   assert.deepStrictEqual(sideExp([], 0), { n: 0, first: 0 });
-  const q = sideQueues([{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }],
-    { a: { t: 1000, building: 5000 }, b: { t: 1000, building: 0 }, c: { t: 1000, building: 3000 }, d: { t: 1000 - 3600001 - 1, building: 0 } }, 2000);
-  assert.deepStrictEqual(q.map((p) => p.id + p.kind), ['bstop', 'crun', 'arun', 'dold', 'eold'], 'stojí, pak podle konce, pak stará data');
+  // asteroidy: jedna flotila má v liště řádek tam i zpět = 1; expedice se nepočítá
+  assert.deepStrictEqual(sideExp([{ id: 'a', at: 200, mission: 'Těžba asteroidů' }, { id: 'a', at: 400, back: true, mission: 'Těžba asteroidů' }, { id: 'b', at: 500, mission: 'Expedice' }], 100, /asteroid/i), { n: 1, first: 400 });
+  const q = sideQueues([{ id: 'a', icon: true }, { id: 'b', icon: false }, { id: 'c', icon: true }, { id: 'd', icon: true }, { id: 'e', icon: false }],
+    { a: { building: 5000 }, b: { building: 9000, ship: 4000 }, c: { building: 3000 }, d: { building: 1500 } }, 2000);
+  assert.deepStrictEqual(q.map((p) => p.id + p.kind + p.at), ['bstop0', 'estop0', 'crun3000', 'arun5000', 'drun0'], 'ikonka hry rozhoduje; zrušená stavba stojí, uplynulý konec = neznám');
+  assert.deepStrictEqual([q[0].ship, 'icon' in q[0]], [4000, false]);
   const db = {
     '1:1:1': { t: 'a', res: 1e6, rate: 0.5, pir: true },
     '1:1:2': { t: 'a', res: 4e6, rate: 0.5, pir: true },
@@ -1898,6 +1976,57 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const ms = (t) => (t === 'a' ? 500 : 1000 - 7 * 3600000);
   const p = sidePirates(db, 1000, new Set(['1:1:1']), info, ms);
   assert.deepStrictEqual(p.map((x) => [x.c, x.loot, x.fly]), [['1:1:2', 2e6, false], ['1:1:1', 5e5, true]], 'hráč ne, zmizelý ne, stará špionáž bez odletu ne');
+  assert.deepStrictEqual(sidePirates(db, 1000, new Set(), info, ms, (c) => (c === '1:1:2' ? { n: 3, loot: 1e5 } : null)).map((x) => [x.c, x.loot, x.wave]), [['1:1:1', 5e5, 1], ['1:1:2', 1e5, 3]], 'po útoku kořist další vlny');
+  // 1.39.0: jen piráti, kteří mají zprávu a v Galaxii ještě jsou; kdo už mohl zmizet, jde za jisté
+  {
+    const { spyMarkDel } = require('../cozmo-plus.user.js');
+    const d = { a: 10, b: 20, c: 30, d: 40, e: 50 };
+    const mk = () => Object.fromEntries(Object.entries(d).map(([c, t]) => [c, { t, res: 100 - t, rate: 1, pir: true }]));
+    const id = (t) => t, dels = (db) => Object.keys(db).filter((c) => db[c].del).join('');
+    const M = (s) => new Map([...s].map((c) => [c, new Set([d[c]])]));
+    const page = { all: M('bce'), lo: 20, hi: Infinity };
+    const x = mk();
+    assert.strictEqual(spyMarkDel(x, page, M('bce'), id), true);
+    assert.strictEqual(dels(x), 'd', 'chybí mezi zprávami; starší než stránka (a) nevím');
+    spyMarkDel(x, page, M('ce'), id);
+    assert.strictEqual(dels(x), 'bd', 'nejstarší na stránce smazaná nebo v archivu');
+    spyMarkDel(x, page, M('bce'), id);
+    assert.strictEqual(dels(x), 'd', 'vrácená z archivu je zpět');
+    const y = mk();
+    spyMarkDel(y, { all: M('ab'), lo: -Infinity, hi: 20 }, M('b'), id);
+    assert.strictEqual(dels(y), 'a', 'strana 2 nesahá na novější zprávy');
+    const w = mk();
+    spyMarkDel(w, page, new Map([['b', new Set([5])], ['c', new Set([30])], ['e', new Set([50])]]), id);
+    assert.strictEqual(dels(w), 'bd', 'na pozici zbyla jen jiná (starší) zpráva');
+    const n = mk(); n.e.t = 60;
+    spyMarkDel(n, { ...page, hi: 55 }, M('bc'), id);
+    assert.strictEqual(dels(n), 'd', 'novější zprávu z jiné karty stránka nezná');
+    const z = mk(); z.a.del = true; z.b.dead = true;
+    const inf = (c) => ({ c: { from: 50, to: 900 }, d: { from: 500, to: 900 }, e: { from: 500, to: 900 } }[c] || { from: 500, to: 900 });
+    assert.deepStrictEqual(sidePirates(z, 100, new Set(), inf, id).map((p) => p.c + p.maybe), ['dfalse', 'efalse', 'ctrue'], 'smazaný a prázdná pozice ne, nejistý poslední');
+  }
+}
+
+// Historie nájezdů (1.45.0)
+{
+  const { histClean, histPack, histRaids, dayNo } = require('../cozmo-plus.user.js');
+  const T = new Date(2026, 11, 16, 23, 22, 34).getTime(), now = T + 36e5;
+  const mk = (id, t, c, who, loot, loss = 0, player = false) => ({ id: String(id), t, c, who, res: [loot, 0, 0], loss, deb: 5, player });
+  const list = [mk(4, T + 70000, '4:71:12', 'Cursed Outlaw', 300), mk(1, T, '4:71:12', 'Cursed Outlaw', 1500, 125), mk(2, T + 29000, '4:98:9', 'Cursed Enforcer', 1200),
+    mk(5, T - 2 * 36e5, '4:71:12', 'Cursed Outlaw', 10, 50), mk(6, T, '4:1:1', 'Hráč', 999, 0, true)];
+  assert.deepStrictEqual(histClean(JSON.parse(JSON.stringify(histPack(list))), now).map((r) => r.id).sort(), ['1', '2', '4', '5', '6'], 'uložení a načtení');
+  assert.deepStrictEqual(histClean(histPack(list), now).find((r) => r.id === '1'), list[1]);
+  const g = histRaids(histClean(histPack(list), now));
+  assert.deepStrictEqual(g.map((r) => [r.c, r.waves.length, r.loot, r.net, r.deb]), [['4:98:9', 1, 1200, 1200, 5], ['4:71:12', 2, 1800, 1675, 10], ['4:71:12', 1, 10, -40, 5]], 'vlny do hodiny = jeden nájezd, propletené cíle zvlášť, hráč ne');
+  assert.strictEqual(histRaids([mk(1, T, '1:1:1', 'A', 1), mk(2, T + 1000, '1:1:1', 'B', 1)]).length, 2, 'jiný pirát na stejném místě');
+  const mid = new Date(2026, 11, 16, 23, 59, 50).getTime();
+  assert.deepStrictEqual(histRaids([mk(1, mid, '1:1:1', 'A', 1), mk(2, mid + 20000, '1:1:1', 'A', 1)]).map((r) => [r.day, r.waves.length]), [[dayNo(mid), 2]], 'přes půlnoc patří ke dni první vlny');
+  assert.strictEqual(dayNo(new Date(2026, 9, 26, 12).getTime()) - dayNo(new Date(2026, 9, 24, 12).getTime()), 2, 'změna času');
+  // cizí vstup
+  const bad = { x: [T, '1:1:1', 'A', 1], 7: 'a', 8: [T, '<b>', 'A'], 9: ['1', '1:1:1', 'A'], 10: [T, '1:1:1', 5], 11: [NaN, '1:1:1', 'A'], 12: [T - 91 * 864e5, '1:1:1', 'A'], 13: [T, '1:1:1', 'A', -5, 'x', null, Infinity] };
+  assert.deepStrictEqual(histClean(bad, now), [{ id: '13', t: T, c: '1:1:1', who: 'A', res: [0, 0, 0], loss: 0, deb: 0, player: false }]);
+  [null, undefined, 'a', [], 5].forEach((v) => assert.deepStrictEqual(histClean(v, now), []));
+  assert.strictEqual(histClean(Object.fromEntries(Array.from({ length: 2100 }, (_, i) => [i + 1, [T - i * 1000, '1:1:1', 'A', 1, 1, 1, 0, 0]])), now).length, 2000, 'strop 2000, nejnovější zůstanou');
 }
 
 // Sken falangy (1.32.0)

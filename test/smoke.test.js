@@ -53,7 +53,7 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy', 'Bwait']) for (const pag
     console: { warn: (...a) => warnings.push(a.map(String).join(' ')), log() {} },
     setInterval: () => 0, setTimeout: () => 0, addEventListener() {}, fetch: () => new Promise(() => {}), alert() {}, confirm: () => false, prompt() {},
     MutationObserver: function () { return { observe() {} }; },
-    navigator: {}, Blob: function () {}, URL: { createObjectURL: () => '', revokeObjectURL() {} }, FileReader: function () {},
+    navigator: {}, performance, URLSearchParams, Blob: function () {}, URL: { createObjectURL: () => '', revokeObjectURL() {} }, FileReader: function () {},
   };
   win.window = win;
   vm.createContext(win);
