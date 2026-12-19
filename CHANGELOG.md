@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.53.0 – 2026-12-19
+- **Simulátor umí společný útok (ACS):** 🧮 Spočítat funguje i s více útočníky a obránci. Každý hráč má svoje technologie. Doplněk spočítá tvoji flotilu k flotilám spojenců a ukáže ztráty zvlášť.
+- **Ověřeno na 101 skutečných bitvách:** vítěz i počet kol sedí, ztráty se většinou liší jen o pár kusů. Sedí i jeden společný útok Hvězdami smrti.
+- **Kalendář u Postavit zničené:** v Loděnici je vlevo od tlačítka 📅. Vybereš den a vidíš lodě, které jsi ten den ztratil. Klik na loď vyplní počet. Výchozí je dnešek, ne posledních 24 hodin.
+- **Samo se odečítá:** když dáš Postavit, počet se odečte od zničených lodí vybraného dne. Platí to i pro počet, který napíšeš ručně.
+
 ## 1.50.0 – 2026-12-19
 - **Rozdělit přímo ze zprávy z boje:** v Oznámení → Boj má každá zpráva odkaz „Rozdělit“. Otevře Rozdělení po boji s tímto útokem, kód nekopíruješ. U útoku ACS je odkaz fialový.
 - **Přidat hráče do Rozdělení po boji:** pod tabulkou hráčů je tlačítko „+ Přidat hráče“. Nový hráč má nulové ztráty a dostane podíl ze zisku. Nejdřív rovný díl, procenta můžeš přepsat. Nároky a převody se hned přepočítají.

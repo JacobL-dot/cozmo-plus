@@ -405,6 +405,25 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
       }));
     }
   }
+  // svaz ACS: rozdělená flotila se stejnými technologiemi = jedna flotila; slabší technologie = větší ztráty jen u toho hráče
+  {
+    const ta = { weapons: 15, shield: 15, armour: 15, plasma: 10, commanders: {}, ship_research: {} }, td2 = { weapons: 18, shield: 18, armour: 18 }, en = { battleship: 4000, reaper: 3000 };
+    const solo = cgBattle({ destroyer: 20000 }, en, ta, td2, 10), duo = cgBattle([{ fleet: { destroyer: 15000 }, tech: ta }, { fleet: { destroyer: 5000 }, tech: ta }], en, null, td2, 10);
+    assert.strictEqual(duo.winner, 'A');
+    assert.ok(Math.abs(solo.att.destroyer.lost - duo.att.destroyer.lost) <= 2 && duo.att.destroyer.n0 === 20000 && solo.att.destroyer.lost > 20);
+    assert.ok(Math.abs(duo.perA[0].total / duo.perA[1].total - 3) < 0.1 && duo.perA[0].total + duo.perA[1].total === duo.lossA.total);
+    const weakAlly = cgBattle([{ fleet: { destroyer: 15000 }, tech: ta }, { fleet: { destroyer: 5000 }, tech: { ...ta, shield: 5, armour: 5 } }], [{ fleet: en, tech: td2 }], null, null, 10);
+    assert.ok(weakAlly.perA[1].total > 1.2 * duo.perA[1].total && weakAlly.perA[0].total < 1.1 * duo.perA[0].total);
+    const ally = [{ fleet: { destroyer: 5000 }, tech: ta }], alone = cgBest({ destroyer: 20000 }, en, ta, td2, 10, () => 0, 'few', true)[0], helped = cgBest({ destroyer: 20000 }, en, ta, td2, 10, () => 0, 'few', true, ally)[0];
+    assert.ok(helped.fleet.destroyer < alone.fleet.destroyer, 'se spojencem stačí míň mých lodí');
+    assert.strictEqual(helped.res.perA.length, 2);
+  }
+  const acsF = require('path').join(__dirname, '../navrhy/boj-acs.json'); // skutečný svaz, jen u autora
+  if (require('fs').existsSync(acsF)) {
+    const c = JSON.parse(require('fs').readFileSync(acsF, 'utf8')), r = cgBattle(c.att, c.def, null, c.td, 10);
+    assert.deepStrictEqual([r.winner, r.rounds], ['A', c.rounds]);
+    c.lost.forEach((n, i) => assert.ok(Math.abs(r.perA[i].total / n - 1) < 0.01, 'svaz, hráč ' + i + ': ' + r.perA[i].total));
+  }
   // k = 10 (40 skutečných bitev); změní se, jen když aspoň 5 záznamů ukáže, že nesedí
   const { cgFitK } = require('../cozmo-plus.user.js');
   assert.strictEqual(cgFitK([]).k, 10);
@@ -2061,16 +2080,14 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const { rebuildTake, lostList } = require('../cozmo-plus.user.js');
   const Y = { ...A, id: '4', t: T - D, ships: { destroyer: 100, reaper: 2 } }, all = [B, A, old, Y], open = rebuildLeft(all, {});
   assert.deepStrictEqual(open.map((r) => [r.id, r.left]), [['1', { destroyer: 247 }], ['4', { destroyer: 100, reaper: 2 }]], 'jen boje se ztrátou');
-  const one = rebuildTake({}, all, 'destroyer', 150, T + 9e4 - 4e6);
-  assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'od nejstaršího boje');
-  assert.deepStrictEqual(rebuildTake({}, all, 'destroyer', 150, now), { 1: { destroyer: 150 } }, 'starší než 24 hodin ne');
-  assert.deepStrictEqual(rebuildTake({}, all, 'destroyer', 150, now, dayNo(Y.t)), { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'vybraný den i starší než 24 hodin');
+  const one = rebuildTake(rebuildTake({}, all, 'destroyer', 150, dayNo(Y.t)), all, 'destroyer', 50, dayNo(T));
+  assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'jen vybraný den, zbytek objednávky jiný den neodškrtne');
   assert.deepStrictEqual(lostList(rebuildLeft(all, one)), [['destroyer', 347, 197], ['reaper', 2, 2]]);
-  const full = rebuildTake(one, all, 'destroyer', 9999, now);
+  const full = rebuildTake(one, all, 'destroyer', 9999, dayNo(T));
   assert.deepStrictEqual(full, { 4: { destroyer: 100 }, 1: { destroyer: 247 } }, 'víc kusů než ztrát nepřeteče');
   assert.deepStrictEqual(lostList(rebuildLeft(all, full)), [['destroyer', 347, 0], ['reaper', 2, 2]]);
   assert.deepStrictEqual(rebuildLeft([...all, { ...A, id: '5', ships: { destroyer: 3 } }], full).pop().left, { destroyer: 3 }, 'zpráva přečtená později');
-  assert.deepStrictEqual(rebuildTake({ 99: { reaper: 1 }, destroyer: [T, 3] }, all, 'reaper', 2, now), {}, 'cizí a staré klíče pryč');
+  assert.deepStrictEqual(rebuildTake({ 99: { reaper: 1 }, destroyer: [T, 3] }, all, 'reaper', 2, dayNo(T)), {}, 'cizí a staré klíče pryč');
   [null, undefined, 'x', { 1: 'x' }].forEach((bad) => assert.deepStrictEqual(rebuildLeft([A], bad)[0].left, { destroyer: 247 }));
   // hodnota lodí jako ve zprávě (19. 12.: 859 recyklátorů + 1 Hvězda smrti), obrana a neznámé klíče nic
   const { shipsCost, dayTotal, fixDay } = require('../cozmo-plus.user.js');
