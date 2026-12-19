@@ -1,5 +1,18 @@
 # Changelog – CozmoGame Plus
 
+## 1.50.0 – 2026-12-19
+- **Rozdělit přímo ze zprávy z boje:** v Oznámení → Boj má každá zpráva odkaz „Rozdělit“. Otevře Rozdělení po boji s tímto útokem, kód nekopíruješ. U útoku ACS je odkaz fialový.
+- **Přidat hráče do Rozdělení po boji:** pod tabulkou hráčů je tlačítko „+ Přidat hráče“. Nový hráč má nulové ztráty a dostane podíl ze zisku. Nejdřív rovný díl, procenta můžeš přepsat. Nároky a převody se hned přepočítají.
+- **Bez kopírování kódu:** v Historii (widget Nejlepší piráti) má útok ACS odkaz „Rozdělit po boji“. Stejný odkaz je ve Statistikách. Otevře stránku hry s vyplněným bojem, trosky bojujících si hra najde sama.
+- **Historie a Statistiky** berou tvůj podíl podle toho, co na té stránce nastavíš (přidaný hráč, rovným dílem, odškrtnutý hráč).
+- **Míň převodů:** když trosky sbíralo víc hráčů a ty někoho přidáš, doplněk najde co nejmíň převodů. Každý převod je jeden let.
+
+## 1.49.0 – 2026-12-19
+- **Společný útok (ACS) v Historii a Statistikách:** doplněk počítá jen tvoje ztráty a tvůj podíl. Dělí stejně jako „Rozdělení po boji“ ve hře: nejdřív se každému vrátí ztráty, zbytek se dělí podle hodnoty flotily.
+- **Zničené lodě z ACS** jsou v seznamu Zničené lodě a v tlačítku Postavit zničené. Verze 1.48.0 je vynechala.
+- **Kolik patří spojencům:** v detailu útoku uvidíš svůj podíl v % a kolik kovu, krystalu a deuteria patří spojencům. Ve Statistikách je nový řádek Spojencům (ACS).
+- Počítám jen trosky, které jsi sebral ty. Když je sebral spojenec, použij Rozdělení po boji ve hře.
+
 ## 1.48.0 – 2026-12-19
 - **Přesnější zisk v Historii (widget Nejlepší piráti):** zisk = kořist + sebrané trosky − moje ztráty − palivo. Trosky se přičtou k útoku, po kterém je recyklátory sebraly. Doplněk je vezme, když otevřeš Oznámení → Sběr.
 - **Přesné palivo:** když pošleš flotilu ze stránky Flotila, doplněk si uloží palivo i rychlost, které jsi zvolil (třeba 80 %). Až přijde zpráva, přiřadí je k útoku nebo sběru. Starší lety a lety z jiného prohlížeče mají u paliva „odhad“ pro 100 % rychlosti.

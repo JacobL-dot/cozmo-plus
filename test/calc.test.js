@@ -2075,8 +2075,48 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   // hodnota lodí jako ve zprávě (19. 12.: 859 recyklátorů + 1 Hvězda smrti), obrana a neznámé klíče nic
   const { shipsCost, dayTotal, fixDay } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual([shipsCost({ recycler: 859, death_star: 1, xss: 5 }), shipsCost(null)], [25462000, 0]);
-  const dt = [dayTotal(fixDay(undefined)), dayTotal(fixDay(undefined), 500)];
+  const dt = [dayTotal(fixDay(undefined)), dayTotal(fixDay(undefined), { loss: 500 })];
   assert.deepStrictEqual([dt[0].loss, dt[1].loss, dt[0].msu - dt[1].msu], [0, 500, 500], 'ztráta v obraně snižuje Celkem');
+  // svaz ACS: vymyšlený boj podle pravidel „Rozdělení po boji“ ve hře (já 20 000 a spojenec 5 000 Hvězd smrti, všechny trosky jsem sebral já)
+  const { acsAlly } = require('../cozmo-plus.user.js');
+  const pool = [50e9, 40e9, 10e9], want = [39.8e9, 31.84e9, 7.96e9];
+  const acsR = { ...A, id: '9', c: '4:60:16', who: 'Mimozemšťané', res: [0, 0, 0], loss: 1000e7, deb: 1, ships: { death_star: 1000 }, fuel: 0, acs: [20000, 25000, { death_star: 300 }, 'A-123456-ABCDEF0123'] };
+  const acsK = histClean(JSON.parse(JSON.stringify(histPack([acsR]))), now);
+  assert.deepStrictEqual(acsK, [acsR]);
+  const solo = { ...A, id: '10', c: '4:60:16', who: 'Mimozemšťané', t: T + 6e4, res: [10, 0, 0], loss: 0, deb: 0, ships: {}, fuel: 0 };
+  const [g2, g1] = histRaids([...acsK, solo], [{ id: '1', t: T + 12e4, c: '4:60:16', n: 1, res: pool, fuel: 5 }]);
+  assert.deepStrictEqual([g1.ally, g1.net], [pool.map((p, i) => p - want[i]), want[0] + want[1] + want[2] - 1000e7 - 5], 'nárok přesně jako hra');
+  assert.deepStrictEqual([g2.net, g2.ally], [10, [0, 0, 0]], 'vlastní vlna se nedělí a sběr patří boji s troskami');
+  assert.deepStrictEqual(acsAlly([50, 0, 10], [60, 5, 0], [40, 5, 0], 1, 2), [20, 0, 5], 'málo surovin: ztráty poměrně');
+  assert.strictEqual(histClean({ 1: [T, '1:1:1', 'A', 0, 0, 0, 0, 0, 0, {}, 0, '', 0, [5, 2, 'x']] }, now)[0].acs, undefined);
+  // Rozdělení po boji s přidaným hráčem
+  const { splitPlan, splitClean } = require('../cozmo-plus.user.js');
+  const P = [{ name: 'B', loss: [1500e6, 1200e6, 300e6], hold: [0, 0, 0], due: pool.map((p, i) => p - want[i] - (p - want[i] + want[i] === p ? 0 : 1)) }, { name: 'Já', loss: [5e9, 4e9, 1e9], hold: pool, due: want }];
+  const s0 = splitPlan(P, []);
+  assert(s0.due.every((d, n) => d.every((x, i) => Math.abs(x - P[n].due[i]) <= 1)), 'bez přidaných stejně jako hra');
+  assert.deepStrictEqual(s0.moves.map((m) => [m.from, m.to]), [[1, 0]]);
+  const s1 = splitPlan(P, [['C', null]]), profit = pool.map((p, i) => p - P[0].loss[i] - P[1].loss[i]);
+  assert.deepStrictEqual(s1.share.map((x) => Math.round(x * 1e4)), [1333, 5333, 3333], 'rovný díl = třetina zisku');
+  assert(s1.due[2].every((x, i) => Math.abs(x - profit[i] / 3) <= 1) && s1.due.every((d, n) => n > 1 || d.every((x, i) => x >= P[n].loss[i])), 'ztráty se vrátí celé');
+  [0, 1, 2].forEach((i) => assert(Math.abs(s1.due.reduce((a, d) => a + d[i], 0) - pool[i]) <= 3, 'nic se neztratí'));
+  assert.deepStrictEqual(s1.moves.map((m) => [m.from, m.to]), [[1, 2], [1, 0]]);
+  s1.moves.forEach((m) => assert.deepStrictEqual(m.res, s1.due[m.to], 'spojenec dostane přesně svůj nárok'));
+  assert.deepStrictEqual(splitPlan(P, [['C', 10]]).share.map((x) => Math.round(x * 1e3)), [180, 720, 100]);
+  assert.deepStrictEqual(splitPlan(P, [['C', 100], ['D', 100]]).share, [0, 0, 0.5, 0.5], 'přes 100 % se zmenší');
+  const poor = splitPlan([{ loss: [100, 0, 0], hold: [30, 0, 0], due: [10, 0, 0] }, { loss: [200, 0, 0], hold: [0, 0, 0], due: [20, 0, 0] }], [['C', null]]);
+  assert.deepStrictEqual(poor.due, [[10, 0, 0], [20, 0, 0], [0, 0, 0]], 'bez zisku není co dát');
+  // víc sběračů (vymyšlený boj): každý skončí na svém nároku a převodů je co nejmíň (každý je let)
+  const M = [['A', [3e9, 2e9, 5e8], [30e9, 24e9, 6e9], [26e9, 20.5e9, 5.15e9]], ['B', [1e9, 1e9, 2e8], [0, 0, 0], [14.8e9, 12.1e9, 2.99e9]], ['C', [0, 0, 0], [20e9, 16e9, 4e9], [9.2e9, 7.4e9, 1.86e9]]].map(([name, loss, hold, due]) => ({ name, loss, hold, due }));
+  const mm = splitPlan(M, [['D', null]]);
+  assert.deepStrictEqual(mm.moves.map((m) => [m.from, m.to]), [[2, 3], [0, 1], [2, 1]]);
+  mm.due.forEach((d, n) => d.forEach((x, i) => {
+    const end = (M[n] ? M[n].hold[i] : 0) + mm.moves.reduce((a, m) => a + (m.to === n ? m.res[i] : 0) - (m.from === n ? m.res[i] : 0), 0);
+    assert(Math.abs(end - x) <= 4, 'po převodech má každý svůj nárok');
+  }));
+  const kk = 'A-123456-ABCDEF0123', cl = splitClean({ [kk]: { p: [['C', 10], ['D', 'x'], 5], s: 0.5, t: 1 }, 'xss"': { p: [] }, '': {} });
+  assert.deepStrictEqual(cl, { [kk]: { p: [['C', 10], ['D', null]], s: 0.5, t: 1 } });
+  const half = histRaids([acsR], [{ id: '1', t: T + 12e4, c: '4:60:16', n: 1, res: pool, fuel: 0 }], () => 0, cl)[0];
+  assert(Math.abs(half.net - (profit[0] + profit[1] + profit[2]) / 2) <= 3 && half.part === 0.5, 'Historie bere podíl ze stránky');
   // útok na mě: ztracené lodě ano, zisk z nájezdů ne
   const def = { ...A, id: '8', c: '4:20:6', who: 'Mimozemšťané', res: [0, 0, 0], deb: 0, player: false, def: true, ships: { recycler: 859 }, fuel: 0, from: '', pct: 0 };
   const kept = histClean(JSON.parse(JSON.stringify(histPack([def]))), now);

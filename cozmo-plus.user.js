@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.48.0
+// @version      1.50.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -845,12 +845,12 @@
     return out;
   };
   // Součet dne: suroviny (deuterium po spotřebě), ztráty a MSU = suroviny − ztráty (hodnota ztracených lodí jako MSU).
-  // defLoss = hodnota lodí ztracených při útocích na mě (z historie bojů; denní záznam má jen moje útoky).
-  const dayTotal = (d, defLoss = 0) => {
+  // loss = hodnota lodí ztracených při útocích na mě, ally = co z útoků ACS patří spojencům (obojí z historie bojů; denní záznam to nemá).
+  const dayTotal = (d, { loss = 0, ally = [0, 0, 0] } = {}) => {
     const res = {};
-    RES.forEach((k) => { res[k] = d.e[k] + d.r[k] + d.h[k] + d.a[k]; });
+    RES.forEach((k, i) => { res[k] = d.e[k] + d.r[k] + d.h[k] + d.a[k] - ally[i]; });
     res.deuterium -= d.f.deuterium;
-    return { ...res, dm: d.e.dm, n: d.e.n + d.r.n + d.h.n + d.a.n, loss: d.r.loss + defLoss, msu: msu(res) - d.r.loss - defLoss };
+    return { ...res, dm: d.e.dm, n: d.e.n + d.r.n + d.h.n + d.a.n, loss: d.r.loss + loss, msu: msu(res) - d.r.loss - loss };
   };
   const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
@@ -1849,19 +1849,82 @@
   const shipsClean = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, n]) => Object.hasOwn(CG_U, k) && Number.isInteger(n) && n > 0 && n < 1e12));
   const shipsAdd = (list) => list.reduce((a, x) => { Object.entries(x || {}).forEach(([k, n]) => { a[k] = (a[k] || 0) + n; }); return a; }, {});
   // Hodnota lodí jako ve zprávě z boje: kov + krystal + deuterium
-  const shipsCost = (o) => Object.entries(shipsClean(o)).reduce((a, [k, n]) => a + n * (CG_U[k][4] + CG_U[k][5] + CG_U[k][6]), 0);
+  const shipsRes = (o) => Object.entries(shipsClean(o)).reduce((a, [k, n]) => a.map((x, i) => x + n * CG_U[k][4 + i]), [0, 0, 0]);
+  const shipsCost = (o) => shipsRes(o).reduce((a, x) => a + x, 0);
+  // Svaz ACS (1.49.0): co z pool = [kov, krystal, deut] patří spojencům. Stejně jako „Rozdělení po boji“ ve hře: každá surovina zvlášť,
+  // nejdřív se všem vrátí ztráty (když nestačí, tak poměrně), zbytek se dělí podle hodnoty vyslaných flotil (val moje z all).
+  const acsAlly = (pool, mine, ally, val, all) => pool.map((p, i) => {
+    const lost = mine[i] + ally[i], back = lost > 0 ? Math.min(1, p / lost) : 0;
+    return p - Math.floor(mine[i] * back) - (all > 0 ? Math.floor(Math.max(0, p - lost) * (val / all)) : 0);
+  });
+  // Co nejmíň převodů: bal = komu kolik chybí (+) nebo přebývá (−) po [kov, krystal, deut]. Každý převod je let, proto zkusí
+  // všechna pořadí surovin a dva způsoby (největší největšímu / malou potřebu pokryje jeden plátce) a vezme nejkratší seznam.
+  const fewMoves = (bal) => {
+    let best = null;
+    [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].forEach((order) => [false, true].forEach((whole) => {
+      const moves = [];
+      order.forEach((i) => {
+        const b = bal.map((x) => x[i]), all = b.map((_, n) => n), has = (g, to) => moves.find((x) => x.from === g && x.to === to);
+        const move = (g, to) => {
+          const n = Math.floor(Math.min(-b[g], b[to]));
+          if (n < 1) return;
+          let m = has(g, to);
+          if (!m) { m = { from: g, to, res: [0, 0, 0] }; moves.push(m); }
+          m.res[i] += n;
+          b[g] += n;
+          b[to] -= n;
+        };
+        if (whole) {
+          all.filter((n) => b[n] >= 1).sort((x, y) => b[x] - b[y]).forEach((to) => {
+            const can = all.filter((g) => -b[g] >= b[to]).sort((x, y) => b[x] - b[y]), g = can.find((x) => has(x, to)) ?? can[0];
+            if (g !== undefined) move(g, to);
+          });
+        }
+        moves.slice().forEach((m) => move(m.from, m.to));
+        for (;;) {
+          const g = all.reduce((x, n) => (b[n] < b[x] ? n : x), 0), to = all.reduce((x, n) => (b[n] > b[x] ? n : x), 0);
+          if (b[g] > -1 || b[to] < 1) break;
+          move(g, to);
+        }
+      });
+      if (!best || moves.length < best.length) best = moves;
+    }));
+    return best;
+  };
+  // Rozdělení po boji s přidanými hráči (1.50.0). players = řádky ze hry { name, loss, hold, due } po [kov, krystal, deut],
+  // extras = [[jméno, % zisku; null = rovný díl]]: ztráty nemají, berou jen ze zisku a ostatním se podíl poměrně zmenší.
+  // Vrátí podíly, nároky a převody. Pořadí: hráči ze hry, pak přidaní.
+  const splitPlan = (players, extras) => {
+    const R = [0, 1, 2], sum = (k) => R.map((i) => players.reduce((a, p) => a + p[k][i], 0));
+    const pool = sum('hold'), lost = sum('loss');
+    const back = players.map((p) => R.map((i) => Math.floor(p.loss[i] * (lost[i] > 0 ? Math.min(1, pool[i] / lost[i]) : 0))));
+    const rest = R.map((i) => Math.max(0, pool[i] - back.reduce((a, b) => a + b[i], 0))), m = rest.indexOf(Math.max(...rest));
+    const raw = players.map((p, n) => (rest[m] > 0 ? Math.max(0, (p.due[m] - back[n][m]) / rest[m]) : 0)), all = raw.reduce((a, x) => a + x, 0); // podíl ve hře je zaokrouhlený, přesný je v nároku
+    const even = 1 / (raw.filter((x) => x > 1e-9).length + extras.length), want = extras.map((x) => (x[1] == null ? even : x[1] / 100)), over = Math.max(1, want.reduce((a, x) => a + x, 0));
+    const add = want.map((x) => x / over), keep = 1 - add.reduce((a, x) => a + x, 0), share = [...raw.map((x) => (all > 0 ? x / all * keep : 0)), ...add];
+    const due = share.map((s, n) => R.map((i) => (back[n] ? back[n][i] : 0) + Math.floor(rest[i] * s)));
+    const bal = due.map((d, n) => R.map((i) => d[i] - (players[n] ? players[n].hold[i] : 0)));
+    return { share, due, moves: fewMoves(bal) };
+  };
+  // Uložené rozdělení { kódy bojů: { p: přidaní hráči, s: můj podíl ze zisku (null = podle flotily), t: kdy } }, nejvýš 30. Záloha je cizí vstup.
+  const splitKey = (codes) => codes.map(String).filter((c) => /^[A-Z]-\d{1,12}-[A-Z0-9]{4,20}$/.test(c)).sort().join(',');
+  const splitClean = (o) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, v]) => k && splitKey(k.split(',')) === k && v && typeof v === 'object').map(([k, v]) => [k, {
+    p: (Array.isArray(v.p) ? v.p : []).filter(Array.isArray).slice(0, 20).map(([n, x]) => [String(n || '').slice(0, 30), typeof x === 'number' && x >= 0 && x <= 100 ? x : null]),
+    s: typeof v.s === 'number' && v.s >= 0 && v.s <= 1 ? v.s : null, t: Number(v.t) || 0 }]).sort((a, b) => b[1].t - a[1].t).slice(0, 30));
   // Historie nájezdů (1.45.0): uložené zprávy z boje { id: [čas, cíl, jméno, kov, krystal, deut, moje ztráty, trosky, 1 = hráč,
   // zničené lodě, palivo, odkud, rychlost %] }. Místo 1 je 2 = bránil jsem se (kam = moje planeta, kdo = útočník).
-  // Poslední čtyři od 1.48.0; starší záznam je nemá = nevím. Rychlost 0 = palivo je odhad.
+  // Za rychlostí může být svaz ACS [hodnota mé flotily, hodnota všech, lodě ztracené spojenci, kód boje]; kořist a trosky jsou pak celého svazu.
+  // Lodě, palivo, odkud a rychlost od 1.48.0; starší záznam je nemá = nevím. Rychlost 0 = palivo je odhad.
   // Úložiště i záloha jsou cizí vstup: projde jen známý tvar. Drží 90 dní a nejvýš 2000 zpráv.
   const histClean = (o, now) => Object.entries(o && typeof o === 'object' ? o : {}).map(([id, r]) => {
     if (!/^\d{1,20}$/.test(id) || !Array.isArray(r)) return null;
     const [t, c, who] = r, n = r.slice(3, 8).map((x) => (typeof x === 'number' && x >= 0 && x < 1e18 ? x : 0));
     if (typeof t !== 'number' || !(t > now - 90 * 864e5 && t < now + 864e5) || typeof c !== 'string' || !/^\d+:\d+:\d+$/.test(c) || typeof who !== 'string') return null;
     return { id, t, c, who: who.slice(0, 60), res: [0, 1, 2].map((i) => n[i] || 0), loss: n[3] || 0, deb: n[4] || 0, player: r[8] === 1, ...(r[8] === 2 ? { def: true } : {}),
-      ...(r[9] && typeof r[9] === 'object' ? { ships: shipsClean(r[9]), fuel: r[10] > 0 && r[10] < 1e15 ? Number(r[10]) : 0, from: /^\d+:\d+:\d+$/.test(r[11]) ? String(r[11]) : '', pct: r[12] > 0 && r[12] <= 100 ? Number(r[12]) : 0 } : {}) };
+      ...(r[9] && typeof r[9] === 'object' ? { ships: shipsClean(r[9]), fuel: r[10] > 0 && r[10] < 1e15 ? Number(r[10]) : 0, from: /^\d+:\d+:\d+$/.test(r[11]) ? String(r[11]) : '', pct: r[12] > 0 && r[12] <= 100 ? Number(r[12]) : 0,
+        ...(Array.isArray(r[13]) && r[13][0] > 0 && r[13][1] >= r[13][0] && r[13][1] < 1e18 ? { acs: [Number(r[13][0]), Number(r[13][1]), shipsClean(r[13][2]), typeof r[13][3] === 'string' ? splitKey([r[13][3]]) : ''] } : {}) } : {}) };
   }).filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 2000);
-  const histPack = (list) => Object.fromEntries(list.map((r) => [r.id, [r.t, r.c, r.who, ...r.res, r.loss, r.deb, ...(r.ships ? [r.player ? 1 : r.def ? 2 : 0, r.ships, r.fuel, r.from, r.pct] : r.player ? [1] : [])]]));
+  const histPack = (list) => Object.fromEntries(list.map((r) => [r.id, [r.t, r.c, r.who, ...r.res, r.loss, r.deb, ...(r.ships ? [r.player ? 1 : r.def ? 2 : 0, r.ships, r.fuel, r.from, r.pct, ...(r.acs ? [r.acs] : [])] : r.player ? [1] : [])]]));
   // Sběry trosek pro historii (1.48.0): { id: [čas, kde, recyklátorů, kov, krystal, deut, přesné palivo; 0 = neznám] }
   const harvClean = (o, now) => Object.entries(o && typeof o === 'object' ? o : {}).map(([id, r]) => {
     if (!/^\d{1,20}$/.test(id) || !Array.isArray(r) || typeof r[0] !== 'number' || !(r[0] > now - 90 * 864e5 && r[0] < now + 864e5) || typeof r[1] !== 'string' || !/^\d+:\d+:\d+$/.test(r[1])) return null;
@@ -1902,10 +1965,11 @@
   const dayNo = (ms) => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5; };
   // Vlny na stejného piráta do hodiny po sobě = jeden nájezd. Patří ke dni první vlny. Nejnovější nájezd první.
   // Sběr trosek patří k poslednímu nájezdu na stejné místo, nejvýš 24 hodin po něm. recFuel(odkud, kam, kusů) = palivo recyklátorů.
-  const histRaids = (list, harv = [], recFuel = () => 0) => {
+  // split = uložené rozdělení po boji (splitClean): můj podíl, když ho hráč na stránce hry změnil
+  const histRaids = (list, harv = [], recFuel = () => 0, split = {}) => {
     const last = {}, out = [], at = {};
     list.filter((r) => !r.player && !r.def).sort((a, b) => a.t - b.t).forEach((r) => {
-      const k = r.c + '|' + r.who, loot = r.res[0] + r.res[1] + r.res[2];
+      const k = r.c + '|' + r.who + (r.acs ? '|acs' : ''), loot = r.res[0] + r.res[1] + r.res[2];
       let g = last[k];
       if (!g || r.t - g.end > 36e5) { g = last[k] = { id: r.id, c: r.c, who: r.who, t: r.t, day: dayNo(r.t), res: [0, 0, 0], loss: 0, deb: 0, got: [0, 0, 0], fuel: 0, est: false, old: 0, ships: {}, waves: [] }; out.push(g); (at[r.c] = at[r.c] || []).push(g); }
       g.end = r.t;
@@ -1913,17 +1977,22 @@
       g.loss += r.loss;
       g.deb += r.deb;
       if (r.ships) { g.est = g.est || !r.pct; g.fuel += r.fuel; g.from = r.from; g.ships = shipsAdd([g.ships, r.ships]); } else g.old++;
+      if (r.acs) g.acs = g.acs ? [g.acs[0] + r.acs[0], g.acs[1] + r.acs[1], shipsAdd([g.acs[2], r.acs[2]]), splitKey([...g.acs[3].split(','), r.acs[3]])] : r.acs;
       g.waves.push({ t: r.t, loot, pct: r.pct || 0 });
     });
     harv.forEach((h) => {
-      const g = (at[h.c] || []).filter((x) => x.t <= h.t && h.t - x.end < 864e5).pop();
+      const near = (at[h.c] || []).filter((x) => x.t <= h.t && h.t - x.end < 864e5), g = near.filter((x) => x.deb > 0).pop() || near.pop(); // sběrná vlna bez trosek sběr nevezme
       if (!g) return;
       g.got = g.got.map((x, i) => x + h.res[i]);
       if (h.fuel) g.fuel += h.fuel;
       else if (g.from) { g.est = true; g.fuel += recFuel(g.from, h.c, h.n); }
     });
     const sum = (a) => a[0] + a[1] + a[2];
-    return out.map((g) => ({ ...g, loot: sum(g.res), reap: sum(g.got), net: sum(g.res) + sum(g.got) - g.loss - g.fuel })).reverse();
+    return out.map((g) => {
+      const part = g.acs ? split[g.acs[3]]?.s ?? g.acs[0] / g.acs[1] : 1;
+      const ally = g.acs ? acsAlly(g.res.map((x, i) => x + g.got[i]), shipsRes(g.ships), shipsRes(g.acs[2]), part, 1) : [0, 0, 0];
+      return { ...g, ally, part, loot: sum(g.res), reap: sum(g.got), net: sum(g.res) + sum(g.got) - sum(ally) - g.loss - g.fuel };
+    }).reverse();
   };
   // Řazení tabulek klikem na záhlaví: dir 1 = od nejmenšího (A–Z), -1 = od největšího (Z–A).
   // Neznámá hodnota (NaN, prázdný text) je vždy dole. Stejné hodnoty drží původní pořadí.
@@ -2022,7 +2091,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { archDelId, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2806,6 +2875,11 @@
     .cgp-st-leg{display:grid;grid-template-columns:auto 1fr auto auto;gap:3px 8px;font-size:12px;align-items:center}
     .cgp-st-sw{width:9px;height:9px;border-radius:2px}
     .cgp-tdl tr.cgp-st-tot td{font-weight:700;border-top:1px solid var(--c-dark-500,#30363d)}
+    .cgp-st-acs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.cgp-st-acs a{text-decoration:none}
+    .cgp-spl-l{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border:1px solid transparent;border-radius:5px;color:#8b949e;font-size:.7rem;white-space:nowrap;flex-shrink:0;text-decoration:none}.cgp-spl-l:hover,.cgp-spl-l.acs{color:#d2a8ff;border-color:rgba(163,113,247,.45)}.cgp-spl-l.acs{background:rgba(163,113,247,.15)}.cgp-spl-l:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
+    @media(max-width:640px){.cgp-spl-l{min-height:32px}.cgp-spl-l span{display:none}}
+    .cgp-spl-n{display:flex;gap:6px;align-items:center}.cgp-spl-n .cs-input{height:2rem;min-width:0}.cgp-spl-n button{min-width:32px;height:32px;color:#8b949e;font-size:16px}.cgp-spl-n button:hover{color:#f85149}
+    .cgp-spl-p .cs-input{height:2rem;padding:0 4px;text-align:right;min-width:56px}.cgp-spl-a{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:8px}
     .cgp-st-ships{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px;margin-top:4px}
     .cgp-st-ships>span{background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:3px 6px;font-size:11px;display:flex;justify-content:space-between;gap:6px}
     /* okno Statistiky: širší a větší (1.13.0) */
@@ -2865,7 +2939,7 @@
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
   // Momentky hry (suroviny, odpočty, špionáž, lodě, úrovně) v záloze nejsou: po obnově by přepsaly čerstvá data starými. Znovu se přečtou samy.
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|sent:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|sent:|split:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -2915,6 +2989,7 @@
         ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
         ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
         ['sim', 'Simulátor', '🧮 Spočítat a výběr lodi dole pod loďmi útočníka: nejlepší flotila podle ztrát a paliva. Simuluješ ty.'],
+        ['split', 'Rozdělení po boji', 'Simulátory → Rozdělení po boji: tlačítko „+ Přidat hráče“ pro člověka, který nebojoval, ale má dostat podíl ze zisku. Ve zprávách z boje odkaz „Rozdělit“.', 'ACS svaz aliance spojenec'],
         ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.']]],
       ['Sledování flotil', [
         ['atkbar', 'Lišta útoků', 'Nad Pohyby flotil: sledované útoky (📌 v řádku útoku) na ose času – kdy poslat ♻ a kdy dopad. ♻ otevře Flotilu, odešleš ty.'],
@@ -5035,9 +5110,14 @@
     return t.innerHTML;
   };
   // údaje jedné zprávy ze stránky (bez kopie zprávy)
-  const archParts = (it) => {
+  // own = moje planety: ve svazu ACS (víc jmen na jedné straně) je strana moje flotila, jinak všichni dohromady
+  const archParts = (it, own = []) => {
     const cr = it.querySelector('.combat-report');
     const side = (s) => {
+      const mem = [...(s?.querySelectorAll('.whitespace-nowrap') || [])].map((m) => ({ name: (m.querySelector('.font-semibold')?.textContent || '').trim(), coords: coordKey(m.querySelector('a')?.textContent || ''),
+        loss: parseNum(m.querySelector('[data-tooltip]')?.getAttribute('data-tooltip') || '') || 0 })).filter((m) => m.name && m.coords);
+      const me = mem.filter((m) => own.includes(m.coords)), all = me.length ? me : mem;
+      if (all.length) return { name: [...new Set(all.map((m) => m.name))].join(' + '), coords: all[0].coords, loss: all.reduce((a, m) => a + m.loss, 0) };
       const nm = s && s.querySelector('.text-sm.font-semibold');
       return { name: (nm ? nm.textContent : '').replace(/\[[\d:]+\]/, '').replace(/\s+/g, ' ').trim(), coords: coordKey(nm?.querySelector('a')?.textContent || ''),
         loss: parseNum(s?.querySelector('.text-lg[data-tooltip]')?.getAttribute('data-tooltip') || '') || 0 };
@@ -5054,7 +5134,8 @@
   // souhrn a očištěná kopie
   const archRead = (it) => {
     const cr = it.querySelector('.combat-report');
-    return cr && archSummary({ ...archParts(it), uni: UNI, own: planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean), saved: Date.now(), html: archSanitize(cr.outerHTML) });
+    const own = planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean);
+    return cr && archSummary({ ...archParts(it, own), uni: UNI, own, saved: Date.now(), html: archSanitize(cr.outerHTML) });
   };
 
   const archIds = new Set(); // id zpráv v archivu pro tento vesmír
@@ -5438,24 +5519,39 @@
   const SENT_KEY = 'cgplus:sent:' + UNI;
   const histNow = () => { const now = srvNow(); return isNaN(now) ? Date.now() : now; };
   const loadHist = () => histClean(loadObj(HIST_KEY), histNow());
-  // { den serveru: hodnota lodí ztracených při útocích na mě }
-  const defLosses = () => loadHist().reduce((o, r) => { const d = srvStr(r.t).slice(0, 10); if (r.def) o[d] = (o[d] || 0) + r.loss; return o; }, {});
+  const SPLIT_KEY = 'cgplus:split:' + UNI;
+  const loadSplit = () => splitClean(loadObj(SPLIT_KEY));
+  // Stránka hry „Rozdělení po boji“ s vyplněným kódem: trosky bojujících si najde sama
+  const splitHref = (codes) => '/' + UNI + '/combat-splitter?c=' + codes;
+  // { den serveru: { loss, ally, acs: nájezdy svazu } } pro dayTotal a Statistiky
+  const dayExtra = () => {
+    const o = {}, list = loadHist(), at = (t) => { const d = srvStr(t).slice(0, 10); return o[d] = o[d] || { loss: 0, ally: [0, 0, 0], acs: [] }; };
+    list.forEach((r) => { if (r.def) at(r.t).loss += r.loss; });
+    if (list.some((r) => r.acs)) histRaids(list, loadHarv(), () => 0, loadSplit()).forEach((g) => { if (g.acs) { const x = at(g.t); x.acs.push(g); x.ally = x.ally.map((n, i) => n + g.ally[i]); } });
+    return o;
+  };
   const loadHarv = () => harvClean(loadObj(HARV_KEY), histNow());
   // Odhad paliva při 100 % rychlosti pro lety, které neodešly z tohoto prohlížeče. Zpráva rychlost neříká: pomalejší let stál méně.
   const histFuel = (fleet, from, to, f = fuelF(), speeds = loadObj(SPEED_KEY)) => (from && to ? cgFuel(fleet, cgDist(from.split(':').map(Number), to.split(':').map(Number), galN()), f, 100, speeds) : 0);
   // Moje flotila z tabulky „Konečné“ ve zprávě z boje: { start, lost } po typech. null = tabulku neznám.
   const archFleet = (it, own) => {
     const cr = it.querySelector('.combat-report'), p = cr.querySelector('[data-cr-panel="final"]') || cr, start = {}, lost = {};
-    const mine = [...p.querySelectorAll('.cr-details')].filter((d) => own.includes(coordKey(d.closest('.p-3')?.querySelector('a')?.textContent || '')));
+    const isMine = (d) => own.includes(coordKey(d.closest('.p-3')?.querySelector('a')?.textContent || '')), all = [...p.querySelectorAll('.cr-details')], mine = all.filter(isMine);
     if (!mine.length) return null;
-    mine.forEach((d) => d.querySelectorAll('.ship-icon').forEach((i) => {
+    const read = (list, start, lost) => list.forEach((d) => d.querySelectorAll('.ship-icon').forEach((i) => {
       const k = [...i.classList].find((c) => Object.hasOwn(CG_U, c)), td = i.closest('.grid')?.children;
       if (!k || !td || td.length < 4) return;
       const a = parseNum(td[1].textContent) || 0, z = parseNum(td[3].textContent) || 0;
       start[k] = (start[k] || 0) + a;
       if (a > z) lost[k] = (lost[k] || 0) + a - z;
     }));
-    return Object.keys(start).length ? { start, lost } : null;
+    read(mine, start, lost);
+    if (!Object.keys(start).length) return null;
+    // svaz ACS: ostatní útočníci vedle mé flotily
+    const isAtt = (d) => /^\s*(Útočník|Attacker)/i.test(d.closest('.p-3')?.textContent || ''), allies = isAtt(mine[0]) ? all.filter((d) => !isMine(d) && isAtt(d)) : [], s2 = {}, l2 = {};
+    read(allies, s2, l2);
+    const val = shipsCost(start);
+    return { start, lost, ...(Object.keys(s2).length ? { acs: [val, val + shipsCost(s2), l2, splitKey([it.querySelector('.combat-splitter-code-btn')?.getAttribute('data-code') || ''])] } : {}) };
   };
   // Ztracené lodě červeně: „−788“, po objednání „0 (−788)“
   const lostNode = (n, left) => {
@@ -5477,18 +5573,19 @@
     if (!add.length) return;
     saveObj(HARV_KEY, harvPack(harvClean(harvPack([...list, ...add]), histNow())));
     redrawSide();
+    document.dispatchEvent(new CustomEvent('cgp-stats')); // denní karta: podíl spojenců na troskách
   }
   function scanHist() {
     const items = [...document.querySelectorAll('.notification-item[data-id]')].filter((it) => it.querySelector('.combat-report'));
     const own = planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean);
     if (!items.length || !own.length) return; // bez seznamu planet nevím, čí je útok: příště
     // zprávu bez lodí (uložila ji verze před 1.48.0) přečti znovu
-    const list = loadHist(), have = new Map(list.map((r) => [r.id, !!r.ships])), spy = loadObj(SPYDB_KEY), sent = loadObj(SENT_KEY).list, add = [];
+    const list = loadHist(), have = new Map(list.map((r) => [r.id, !!r.ships && !(r.acs && !r.acs[3])])), spy = loadObj(SPYDB_KEY), sent = loadObj(SENT_KEY).list, add = [];
     items.forEach((it) => {
       if (have.get(it.getAttribute('data-id'))) return;
       const f = archFleet(it, own);
       if (!f && have.has(it.getAttribute('data-id'))) return;
-      const p = archParts(it), r = archSummary({ ...p, uni: UNI, own }), t = r ? srvMs(r.time) : NaN, from = p.sides[0].coords; // v mém útoku jsem strana 0
+      const p = archParts(it, own), r = archSummary({ ...p, uni: UNI, own }), t = r ? srvMs(r.time) : NaN, from = p.sides[0].coords; // v mém útoku jsem strana 0
       if (!r || isNaN(t) || t < Date.now() - 89 * 864e5) return; // starší by histClean hned zahodil
       if (r.side === 'd') { // někdo (třeba mimozemšťané) útočil na mě: jen lodě (zničenou obranu hra po boji obnoví), do zisku z nájezdů nepatří
         const home = p.sides[1].coords;
@@ -5499,7 +5596,7 @@
       const fl = f && sentFind(sent, r.coords, t, f.start); // přesné palivo, když jsi let poslal z tohoto prohlížeče
       // zpráva z boje neříká, jestli je cíl pirát: hráče poznám jen podle mé špionáže, jinak ho beru jako piráta
       add.push({ id: r.id, t, c: r.coords, who: r.opp, res: r.loot, loss: r.myLoss, deb: r.debris[0] + r.debris[1] + r.debris[2], player: !!spy[r.coords] && spy[r.coords].pir === false,
-        ...(f ? { ships: f.lost, fuel: fl ? fl[3] : histFuel(f.start, from, r.coords), from, pct: fl ? fl[4] : 0 } : {}) });
+        ...(f ? { ships: f.lost, fuel: fl ? fl[3] : histFuel(f.start, from, r.coords), from, pct: fl ? fl[4] : 0, ...(f.acs ? { acs: f.acs } : {}) } : {}) });
     });
     if (!add.length) return;
     saveObj(HIST_KEY, histPack(histClean(histPack([...list, ...add]), histNow())));
@@ -5546,7 +5643,7 @@
         const loot = [...it.querySelectorAll('.combat-report span')].find((s) => /^Kořist/i.test(s.textContent.trim()))?.closest('.p-3');
         const val = (k) => parseNum(loot?.querySelector('.resource-icon.' + k)?.nextElementSibling?.getAttribute('data-tooltip') || '') || 0;
         kind = 'r';
-        v = { metal: val('metal'), crystal: val('crystal'), deuterium: val('deuterium'), loss: parseNum(sides[0]?.querySelector('.text-lg[data-tooltip]')?.getAttribute('data-tooltip') || '') || 0 };
+        v = { metal: val('metal'), crystal: val('crystal'), deuterium: val('deuterium'), loss: archParts(it, own).sides[0].loss };
       } else if (type === 'harvest') {
         v = parseHarvest(it.innerText);
         if (v) kind = 'h';
@@ -5562,6 +5659,125 @@
     });
     for (const [id, d] of Object.entries(st.ids)) if (!(d >= minDay)) delete st.ids[id];
     if (n) { saveStats(st); document.dispatchEvent(new CustomEvent('cgp-stats')); } // karta v menu se hned překreslí
+  }
+
+  // Oznámení → Boj: vedle kopírování kódu (hra) odkaz, který otevře rozdělení toho útoku (1.50.0)
+  function splitLinks() {
+    const own = planetLinks().map((a) => coordKey(a.textContent)).filter(Boolean);
+    const go = () => document.querySelectorAll('.notification-item .combat-splitter-code-btn[data-code]').forEach((b) => {
+      const code = splitKey([b.dataset.code]);
+      if (!code || b.nextElementSibling?.classList.contains('cgp-spl-l')) return;
+      const it = b.closest('.notification-item'), acs = !!it.querySelector('.combat-report') && !!archFleet(it, own)?.acs, a = el('a', 'cgp-spl-l' + (acs ? ' acs' : ''));
+      a.href = splitHref(code);
+      a.title = 'Otevřít Rozdělení po boji pro tento útok';
+      a.setAttribute('aria-label', a.title);
+      a.append(el('i', 'bi bi-box-arrow-up-right'), el('span', '', acs ? 'Rozdělit ACS' : 'Rozdělit'));
+      b.after(a);
+    });
+    go();
+    new MutationObserver((muts) => { if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1 && (n.matches('.notification-item') || n.querySelector('.combat-splitter-code-btn'))))) go(); })
+      .observe(document.querySelector('main') || document.body, { childList: true, subtree: true }); // další zprávy hra donačítá
+  }
+
+  // ---------- Rozdělení po boji (1.50.0): přidaný hráč bez flotily ----------
+  // Hra po každé změně nakreslí #cs-players a #cs-transfers znovu. Přečteme její čísla a s přidanými hráči přepíšeme podíly, nároky a převody.
+  function splitter() {
+    const box = document.getElementById('cs-players'), trans = document.getElementById('cs-transfers');
+    if (!box || !trans) return;
+    const me = /\bME = (\d+)/.exec([...document.scripts].map((s) => (/cs-players/.test(s.textContent) ? s.textContent : '')).join(''))?.[1] || '';
+    const nums = (c) => { const m = (c?.querySelector('[data-tooltip]')?.getAttribute('data-tooltip') || '').split('\n').map((x) => parseNum(x.replace(/^.*:/, '')) || 0); return [0, 1, 2].map((i) => m[i] || 0); };
+    const tip = (r) => ['Kov', 'Krystal', 'Deuterium'].map((n, i) => n + ': ' + fmt(r[i])).join('\n'), tot = (r) => r[0] + r[1] + r[2];
+    const pct = (s) => (s * 100).toLocaleString('cs-CZ', { maximumFractionDigits: 1 });
+    let key = '', base = [], orig = [], cols = 0, rec = { p: [], s: null }, rows = [], first = true;
+    const save = () => { const o = loadSplit(); if (rec.p.length || rec.s != null) o[key] = { ...rec, t: Date.now() }; else delete o[key]; saveObj(SPLIT_KEY, splitClean(o)); };
+    const plan = () => splitPlan(base, rec.p);
+    const num = (r) => { const s = el('span', '', short(tot(r))); s.setAttribute('data-tooltip', tip(r)); return s; };
+    const draw = () => {
+      const table = box.querySelector('.cs-table'), r = plan(), n = base.length, names = [...base.map((b) => b.name), ...rec.p.map((x) => x[0].trim() || 'Přidaný hráč')];
+      if (!table || !n) return;
+      base.forEach((b, i) => {
+        const on = rec.p.length > 0;
+        b.row.children[1].textContent = on ? pct(r.share[i]) + '%' : b.pct;
+        b.row.lastElementChild.replaceChildren(on ? num(r.due[i]) : b.node);
+      });
+      rows.forEach((x, i) => {
+        if (x.row.parentElement !== table) table.append(x.row);
+        x.pct.placeholder = pct(r.share[n + i]) + ' %';
+        x.due.replaceChildren(num(r.due[n + i]));
+      });
+      if (!rec.p.length) { trans.replaceChildren(...orig); return; }
+      trans.replaceChildren(...r.moves.map((m) => {
+        const mine = m.from < n && base[m.from].id === me, l = el('div', 'cs-line' + (mine ? ' has-send' : '')), who = el('span', 'cs-who'), am = el('span', 'cs-amounts');
+        who.append(el('b', '', names[m.from]), el('i', 'bi bi-arrow-right cs-arrow'), el('b', '', names[m.to]));
+        RES.forEach((k, i) => {
+          if (!m.res[i]) return;
+          const b = el('button', 'cs-res cs-res-' + k + ' cs-copy'); // kopírování obslouží hra podle data-cs-copy
+          b.type = 'button';
+          b.dataset.csCopy = String(m.res[i]);
+          b.dataset.csRes = k;
+          b.setAttribute('data-tooltip', tip(m.res).split('\n')[i]);
+          b.append(el('span', 'resource-icon ' + k + ' w-4 h-4'), short(m.res[i]));
+          am.append(b);
+        });
+        l.append(who, am);
+        if (mine) {
+          const a = el('a', 'cs-send');
+          a.href = '/' + UNI + '/fleet?' + RES.map((k, i) => (m.res[i] ? k + '=' + m.res[i] : '')).filter(Boolean).join('&');
+          a.append(el('i', 'bi bi-truck'), 'Odeslat');
+          l.append(a);
+        }
+        return l;
+      }));
+    };
+    // můj podíl pro Historii a Statistiky: jen když hráč něco změnil (první vykreslení stránky je výchozí stav)
+    const keep = () => {
+      const i = base.findIndex((b) => b.id === me);
+      if (i < 0 || !key) return;
+      const s = plan().share[i], mode = document.querySelector('[data-cs-method].is-active')?.dataset.csMethod;
+      rec.s = !rec.p.length && mode === 'fleet' && !box.querySelector('[data-cs-player]:not(:checked)') ? null : s;
+      save();
+    };
+    const build = () => {
+      rows.forEach((x) => x.row.remove());
+      rows = rec.p.map((x) => {
+        const row = el('div', 'cs-trow'), n = el('div', 'cs-cell cs-cell-name cgp-spl-n'), p = el('div', 'cs-cell cs-cell-share cgp-spl-p'), due = el('div', 'cs-cell');
+        const name = el('input', 'cs-input'), part = el('input', 'cs-input'), del = el('button', '', '×');
+        Object.assign(name, { type: 'text', maxLength: 30, placeholder: 'Jméno hráče', value: x[0] });
+        name.setAttribute('aria-label', 'Jméno přidaného hráče');
+        name.addEventListener('input', () => { x[0] = name.value; save(); draw(); });
+        Object.assign(part, { type: 'number', min: '0', max: '100', step: 'any', value: x[1] == null ? '' : String(x[1]), title: 'Kolik % zisku dostane. Prázdné = rovný díl.' });
+        part.setAttribute('aria-label', 'Podíl ze zisku v procentech, prázdné = rovný díl');
+        part.addEventListener('input', () => { const v = Number(part.value); x[1] = part.value !== '' && v >= 0 && v <= 100 ? v : null; keep(); draw(); });
+        del.type = 'button';
+        del.title = 'Odebrat hráče';
+        del.setAttribute('aria-label', 'Odebrat hráče');
+        del.addEventListener('click', () => { rec.p = rec.p.filter((y) => y !== x); build(); keep(); draw(); add.focus(); });
+        n.append(del, name);
+        p.append(part);
+        row.append(n, p, ...Array.from({ length: cols - 3 }, () => el('div', 'cs-cell', '0')), due);
+        [...row.children].forEach((c, i) => { const l = base[0].row.children[i].getAttribute('data-label'); if (l) c.setAttribute('data-label', l); }); // popisky na telefonu
+        return { row, name, pct: part, due };
+      });
+    };
+    const bar = el('div', 'cgp-spl-a'), add = el('button', 'cs-btn', '+ Přidat hráče');
+    add.type = 'button';
+    add.addEventListener('click', () => { rec.p.push(['', null]); build(); keep(); draw(); rows[rows.length - 1].name.focus(); });
+    bar.append(add, el('span', 'cs-hint', 'Pro hráče, který nebojoval. Nejdřív se všem vrátí ztráty, podíl v % je až ze zbytku. Procenta můžeš přepsat, prázdné = rovný díl. Přidaného hráče vidíš jen ty, odkaz pro ostatní ho neobsahuje.'));
+    const read = () => {
+      const list = [...box.querySelectorAll('.cs-trow:not(.cs-thead)')].filter((r) => r.querySelector('[data-cs-player]'));
+      if (!list.length) { bar.remove(); return; }
+      cols = list[0].children.length;
+      base = list.map((r) => { const c = r.children, e = c[cols - 1]; return { row: r, id: r.querySelector('[data-cs-player]').dataset.csPlayer, name: c[0].textContent.trim(), pct: c[1].textContent, loss: nums(c[2]), hold: nums(c[cols - 2]), due: nums(e), node: e.firstElementChild }; });
+      orig = [...trans.childNodes];
+      const k = splitKey((new URLSearchParams(location.search).get('c') || '').split(','));
+      if (k !== key) { key = k; rec = loadSplit()[k] || { p: [], s: null }; build(); first = true; }
+      if (!bar.isConnected) box.after(bar);
+      draw();
+      if (!first) keep();
+      first = false;
+    };
+    new MutationObserver(read).observe(box, { childList: true }); // vlastní řádky přidáváme až do tabulky uvnitř, takže se nespustí sám
+    read();
   }
 
   // Flotila: po úspěšném odeslání (hra ukáže #send-success a pak obnoví stránku) zapíše spotřebu deuteria
@@ -5615,7 +5831,7 @@
     };
     const draw = () => {
       const today = statToday();
-      const t = dayTotal(fixDay(loadStats().days[today]), defLosses()[today]);
+      const t = dayTotal(fixDay(loadStats().days[today]), dayExtra()[today]);
       const cell = (v, lab, cls) => { const s = el('span', cls || '', v); s.append(el('small', '', lab)); return s; };
       const g = el('div', 'cgp-stc-g');
       const cells = [[t.metal, short, 'kov', 'cgp-st-m'], [t.crystal, short, 'krystal', 'cgp-st-c'], [t.deuterium, short, 'deut.', 'cgp-st-d'],
@@ -5654,7 +5870,7 @@
         const list = mode === 'd' ? [sel] : mode === 'w' ? Array.from({ length: 7 }, (_, i) => shiftDay(sel, i - 6)) : mode === 'm' ? mDays : known;
         const inSet = new Set(list);
         const sum = sumDays(list.map((d) => fixDay(st.days[d])));
-        const dl = defLosses(), tot = dayTotal(sum, list.reduce((a, d) => a + (dl[d] || 0), 0));
+        const dl = dayExtra(), ext = list.reduce((a, d) => (dl[d] ? { loss: a.loss + dl[d].loss, ally: a.ally.map((n, i) => n + dl[d].ally[i]) } : a), { loss: 0, ally: [0, 0, 0] }), tot = dayTotal(sum, ext);
         const kids = [modalHead('📊 Statistiky · ' + MES_NOM[mo - 1] + ' ' + y, close)];
         // období a měsíc
         const bar = el('div', 'cgp-st-bar');
@@ -5737,9 +5953,17 @@
           row('Sběr trosek', String(sum.h.n), part(sum.h), msu(part(sum.h)));
           row('Těžba asteroidů', String(sum.a.n), part(sum.a), msu(part(sum.a)));
           row('Spotřeba', sum.f.n ? sum.f.n + '×' : '—', { metal: 0, crystal: 0, deuterium: -sum.f.deuterium }, -msu({ deuterium: sum.f.deuterium }));
+          if (ext.ally.some((n) => n > 0)) { const a = Object.fromEntries(RES.map((k, i) => [k, -ext.ally[i]])); row('Spojencům (ACS)', '—', a, msu(a)); }
           row('Ztráty lodí', '—', { metal: 0, crystal: 0, deuterium: 0 }, -tot.loss);
           row('Celkem', String(tot.n), tot, tot.msu, 'cgp-st-tot');
           right.append(t);
+          const acs = list.flatMap((d) => (dl[d] ? dl[d].acs : [])).filter((g) => g.acs[3]).sort((a, b) => b.t - a.t);
+          if (acs.length) {
+            right.append(el('div', 'cgp-tdl-lab', 'Rozdělit po boji (ACS)'));
+            const g = el('div', 'cgp-st-acs');
+            acs.forEach((r) => { const a = el('a', 'cgp-chip', '[' + r.c + '] ' + srvStr(r.t).slice(8, 10) + '. ' + Number(srvStr(r.t).slice(5, 7)) + '. ' + srvStr(r.t).slice(11, 16)); a.href = splitHref(r.acs[3]); g.append(a); });
+            right.append(g);
+          }
           const gone = lostList(rebuildLeft(loadHist(), loadObj(REB_KEY)).filter((r) => inSet.has(srvStr(r.t).slice(0, 10))));
           if (gone.length) {
             right.append(el('div', 'cgp-tdl-lab', 'Ztracené lodě'));
@@ -8739,7 +8963,7 @@
     const money = (n) => el('span', 't ' + (n < 0 ? 'cgp-neg' : 'cgp-pos'), gain(n));
     const hr = (r) => { r.classList.add('cgp-hr'); return r; }; // v úzkém panelu nechá vidět čas
     const histRows = () => {
-      const list = loadHist(), f = fuelF(), raids = histRaids(list, loadHarv(), (a, b, n) => histFuel({ recycler: n }, a, b, f, null)), shut = cfg.fold.includes('hist:pir'), today = dayNo(Date.now()), end = today - 7 * hist.off;
+      const list = loadHist(), f = fuelF(), raids = histRaids(list, loadHarv(), (a, b, n) => histFuel({ recycler: n }, a, b, f, null), loadSplit()), shut = cfg.fold.includes('hist:pir'), today = dayNo(Date.now()), end = today - 7 * hist.off;
       const net = (l) => l.reduce((a, r) => a + r.net, 0), week = raids.filter((r) => r.day > end - 7 && r.day <= end), of = (d) => week.filter((r) => r.day === d);
       const dm = (d) => { const x = new Date(d * 864e5); return x.getUTCDate() + '. ' + (x.getUTCMonth() + 1) + '.'; };
       const dayName = (d) => (d === today ? 'Dnes' : d === today - 1 ? 'Včera' : DAYS[(d + 4) % 7] + ' ' + dm(d));
@@ -8771,15 +8995,16 @@
         row('', '', dayName(sel), day.length ? plural(day.length, 'útok', 'útoky', 'útoků') : 'žádný útok', day.length ? money(net(day)) : ''),
         ...(gone.length ? [row('z' + sel, '', 'Zničené lodě', '', lostNode(gone.reduce((a, x) => a + x[1], 0), gone.reduce((a, x) => a + x[2], 0)), [],
           gone.map(([k, n, left]) => [CG_U[k][8], '/' + UNI + '/shipyard#cgp-lod=' + k + ':' + left + ':' + sel, lostNode(n, left)]), true)] : []),
-        ...shown.map((r) => hr(row('h' + r.id, '', '[' + r.c + ']', clock(r.t).replace(/:\d+$/, '') + ', ' + (r.waves.length > 1 ? plural(r.waves.length, 'vlna', 'vlny', 'vln') + ', ' : '') + r.who, money(r.net), [
+        ...shown.map((r) => hr(row('h' + r.id, '', '[' + r.c + ']', clock(r.t).replace(/:\d+$/, '') + ', ' + (r.waves.length > 1 ? plural(r.waves.length, 'vlna', 'vlny', 'vln') + ', ' : '') + (r.acs ? 'ACS, ' : '') + r.who, money(r.net), [
           ['Pirát', r.who || '?'], ['Den', dayName(r.day)], ...times('Dopad', r.t), ['Kořist', short(r.loot)], ['Kov', short(r.res[0])], ['Krystal', short(r.res[1])], ['Deuterium', short(r.res[2])],
-          ['Sebrané trosky', r.reap ? '+' + short(r.reap) : r.deb ? '0 z ' + short(r.deb) : '0'], ['Moje ztráty', '−' + short(r.loss)], [r.est ? 'Palivo (odhad)' : 'Palivo', r.old ? 'neznám' : '−' + short(r.fuel)],
+          ['Sebrané trosky', r.reap ? '+' + short(r.reap) : r.deb ? '0 z ' + short(r.deb) : '0'], ...(r.acs ? [['Můj podíl (ACS)', (r.part * 100).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' %'], ['Patří spojencům', '−' + short(r.ally[0] + r.ally[1] + r.ally[2])], ...['kov', 'krystal', 'deuterium'].map((n, i) => ['Spojencům ' + n, short(r.ally[i])])] : []),
+          ['Moje ztráty', '−' + short(r.loss)], [r.est ? 'Palivo (odhad)' : 'Palivo', r.old ? 'neznám' : '−' + short(r.fuel)],
           ...many(r.ships).map(([k, n]) => ['Zničeno: ' + CG_U[k][8], fmt(n)]),
           ...(r.waves.length > 1 ? r.waves.map((x, i) => [i + 1 + '. vlna, ' + clock(x.t) + (x.pct ? ', ' + x.pct + ' %' : ''), short(x.loot)]) : r.waves[0].pct ? [['Rychlost', r.waves[0].pct + ' %']] : []),
-        ], [['Galaxie', galHref(r.c)]]))),
+        ], [...(r.acs && r.acs[3] ? [['Rozdělit po boji', splitHref(r.acs[3])]] : []), ['Galaxie', galHref(r.c)]]))),
         ...(day.length > shown.length ? [btn('cgp-wge', 'Ukázat všech ' + day.length, '', 'h:all', () => { hist.all = true; draw(); byKey('r:h' + day[shown.length].id)?.focus({ preventScroll: true }); })] : []),
         ...(old ? [note('U starších zpráv (' + old + ') neznám palivo a lodě. Otevři Oznámení → Boj a doplním je.')] : []),
-        note('Zisk = kořist + sebrané trosky − moje ztráty − palivo. Trosky přičtu, až otevřeš Oznámení → Sběr. Klik na zničenou loď otevře Loděnici a vyplní počet.')];
+        note('Zisk = kořist + sebrané trosky − moje ztráty − palivo. U útoku ACS odečtu i to, co patří spojencům (stejně jako Rozdělení po boji ve hře). Trosky přičtu, až otevřeš Oznámení → Sběr. Klik na zničenou loď otevře Loděnici a vyplní počet.')];
     };
     // Každý widget: num = číslo na ikoně, sum = údaj v hlavičce, cls = hot (útok) / warn, rows = obsah karty
     const W = {
@@ -9349,6 +9574,8 @@
   if (PAGE === 'fleet' && isOn('waves')) run(fleetAttacks);
   if (PAGE === 'fleet' && isOn('guard')) run(fleetGuard);
   if (PAGE === 'fleet' && isOn('fsq')) run(fsGuard);
+  if (PAGE === 'combat-splitter' && isOn('split')) run(splitter);
+  if (PAGE === 'notifications' && isOn('split')) run(splitLinks);
   if (PAGE === 'fleet' && isOn('layout')) run(fleetLayout); // až po ostatních CG+ prvcích Flotily
   // Rádce růstu: sběr dat jen se zapnutým rádcem
   if (RADCE_ON) {
