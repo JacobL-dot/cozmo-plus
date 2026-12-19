@@ -1,5 +1,14 @@
 # Changelog – CozmoGame Plus
 
+## 1.54.0 – 2026-12-19
+- **Rádce: ⟳ Načíst stavy planet.** Jeden klik otevře Impérium, doplněk přečte stavy všech planet a rádce se sám znovu otevře s čerstvými daty. Tlačítko je nahoře v okně rádce a ve widgetu Rádce.
+- **Rádce: doly drží rozestup 2 úrovně.** Když máš kov 38, rádce chce krystal 36 a deuterium 34. Radí vždy důl, který je nejvíc pozadu.
+- **Rádce: všechny budovy.** Nově radí i Továrnu nanitů, Robotickou továrnu, Loděnici, Laboratoř, Falangu, Rušič a Skokovou bránu. Jen když jsou proti dalšímu dolu levné a planeta na ně má suroviny. Z levných vybere tu s nejvíc body. Sklad radí i tehdy, když se do něj nevejde cena dalšího dolu.
+- **Rádce: „Teď“ je krok s nejvíc body** ze všech, které můžeš zadat hned.
+- **Rádce: všechny fronty výzkumu.** Za každých 200 úrovní laboratoří na všech planetách máš jednu frontu navíc. Rádce teď počítá s každou z nich, poradí do volné a neporadí výzkum, který už běží. Hlavní planeta pak ukáže dva kroky: stavbu a výzkum. Okno s osou ukazuje každou frontu zvlášť.
+- **Rádce: všechny výzkumy a styl hry.** Do volné fronty teď radí i ostatní výzkumy, také výzkum lodí. V okně rádce vybereš, jak hraješ: Všechno, Stavím, Útočím, Expedice. Můžeš zapnout i víc voleb najednou. Rádce podle toho dá přednost vhodným výzkumům, ostatní přijdou na řadu po nich. Drahý výzkum počká, aby nezdržel další důl. Maják mimozemšťanů neradí, protože přitahuje invaze.
+- **Rádce: oprava ceny výzkumu ve frontě.** Když výzkum čekal ve frontě, rádce počítal další úroveň dvakrát dražší.
+
 ## 1.53.0 – 2026-12-19
 - **Simulátor umí společný útok (ACS):** 🧮 Spočítat funguje i s více útočníky a obránci. Každý hráč má svoje technologie. Doplněk spočítá tvoji flotilu k flotilám spojenců a ukáže ztráty zvlášť.
 - **Ověřeno na 101 skutečných bitvách:** vítěz i počet kol sedí, ztráty se většinou liší jen o pár kusů. Sedí i jeden společný útok Hvězdami smrti.

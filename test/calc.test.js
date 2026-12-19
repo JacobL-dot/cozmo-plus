@@ -833,11 +833,11 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 // Rádce růstu: zapnutí jen výslovnou značkou true, vzhled jen A nebo B
 {
   const { radceCfg } = require('../cozmo-plus.user.js');
-  assert.deepStrictEqual(radceCfg({}), { on: false, view: 'A' });
-  assert.deepStrictEqual(radceCfg({ radce: { on: true, view: 'B' } }), { on: true, view: 'B' });
-  assert.deepStrictEqual(radceCfg({ radce: { on: 'ano', view: 'X' } }), { on: false, view: 'A' });
+  assert.deepStrictEqual(radceCfg({}), { on: false, view: 'A', style: [] });
+  assert.deepStrictEqual(radceCfg({ radce: { on: true, view: 'B', style: ['expedice', 'utocim', 'x'] } }), { on: true, view: 'B', style: ['utocim', 'expedice'] });
+  assert.deepStrictEqual(radceCfg({ radce: { on: 'ano', view: 'X', style: 'constructor' } }), { on: false, view: 'A', style: [] });
   assert.strictEqual(radceCfg({ radce: [] }).on, false);
-  assert.deepStrictEqual(radceCfg(null), { on: false, view: 'A' });
+  assert.deepStrictEqual(radceCfg(null), { on: false, view: 'A', style: [] });
 }
 
 // Rádce růstu: vzorce úrovní (poměry a hodnoty z hry, MainVersum 6. 12.) a čtení záznamu planety
@@ -948,7 +948,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const { radceActions, radcePlanet, radceProd, radceSolar, levelCost, msu } = require('../cozmo-plus.user.js');
   const sum = (...cs) => cs.reduce((a, c) => ({ metal: a.metal + c.metal, crystal: a.crystal + c.crystal, deuterium: a.deuterium + c.deuterium }), { metal: 0, crystal: 0, deuterium: 0 });
   const close = (a, b) => Math.abs(a - b) < 1e-6 * Math.max(1, Math.abs(b));
-  const LV = { metal_mine: 23, crystal_mine: 20, deuterium_synthesizer: 15, solar_plant: 25, research_lab: 8, metal_storage: 10, crystal_storage: 10, deuterium_tank: 10 };
+  const LV = { metal_mine: 23, crystal_mine: 22, deuterium_synthesizer: 20, solar_plant: 25, research_lab: 8, metal_storage: 10, crystal_storage: 10, deuterium_tank: 10 };
   const FILL = { metal: { rate: 1000, cap: 1e9 }, crystal: { rate: 600, cap: 1e9 }, deuterium: { rate: 300, cap: 1e9 } };
   const pl = (o) => radcePlanet(Object.assign({ id: 'A', pn: 'Atlas', lv: LV, energy: 5000, fill: FILL, stock: {} }, o));
   const R = (o) => Object.assign({
@@ -1055,7 +1055,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(st.L, 11);
   assert.ok(!find(a0, 'b', 'metal_storage'));
   // sklad dojde až po stavbě, která běží 10 h
-  const ps2 = pl({ busy: 36e6, fill: Object.assign({}, FILL, { metal: { rate: 200, cap: 10000 } }), stock: { metal: 8500 } });
+  const ps2 = pl({ busy: 36e6, fill: Object.assign({}, FILL, { metal: { rate: 2e5, cap: 1e7 } }), stock: { metal: 8.5e6 } });
   assert.ok(!find(acts(ps2), 'b', 'metal_storage'));
   assert.ok(find(acts(ps2, { now: 1 }), 'b', 'metal_storage'));
 
@@ -1081,6 +1081,49 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   // čerstvá kolonie bez řádků: žádné NaN
   const fresh = acts(radcePlanet({ id: 'N', lv: {} }));
   for (const a of fresh) for (const k of ['gain', 'pts', 'sec']) assert.ok(Number.isFinite(a[k]), a.type + ' ' + k);
+}
+// Rádce: rozestup dolů 38 / 36 / 34 a ostatní budovy
+{
+  const { radceActions, radcePlanet, levelCost, msu } = require('../cozmo-plus.user.js');
+  const BIG = { metal: 1e12, crystal: 1e12, deuterium: 1e12 }, F = { rate: 1e6, cap: 1e13 };
+  const MINES = ['metal_mine', 'crystal_mine', 'deuterium_synthesizer'];
+  const pl = (lv, o) => radcePlanet(Object.assign({ id: 'A', lv: Object.assign({ solar_plant: 40, metal_storage: 15, crystal_storage: 15, deuterium_tank: 15 }, lv), energy: 1e9, fill: { metal: F, crystal: F, deuterium: F }, stock: BIG }, o));
+  const acts = (p, acc) => radceActions(p, Object.assign({ research: {} }, acc)).filter((a) => a.kind === 'b');
+  const mine = (m, c, d) => { const x = acts(pl({ metal_mine: m, crystal_mine: c, deuterium_synthesizer: d })).filter((a) => MINES.includes(a.type)); assert.strictEqual(x.length, 1); return x[0].type + ' ' + x[0].L; };
+  assert.strictEqual(mine(38, 35, 34), 'crystal_mine 36');
+  assert.strictEqual(mine(38, 36, 33), 'deuterium_synthesizer 34');
+  assert.strictEqual(mine(38, 36, 34), 'metal_mine 39', 'rozestup sedí: první jde kov');
+  assert.strictEqual(mine(39, 36, 34), 'crystal_mine 37');
+  assert.strictEqual(mine(39, 37, 34), 'deuterium_synthesizer 35');
+  assert.strictEqual(mine(40, 38, 20), 'deuterium_synthesizer 21', 'nejvíc pozadu');
+
+  const M = { metal_mine: 39, crystal_mine: 37, deuterium_synthesizer: 35 }; // další důl = kov 40
+  const FULL = { nanite_factory: 30, robotics_factory: 30, shipyard: 30, research_lab: 30, sensor_phalanx: 30, sensor_disruptor: 5, jump_gate: 4 };
+  const extra = (lv, o, acc) => acts(pl(Object.assign({}, M, FULL, lv), o), acc).find((a) => !MINES.includes(a.type));
+  const mineRoi = acts(pl(Object.assign({}, M, FULL)))[0].roiH;
+  assert.ok(!extra({}), 'drahé budovy a budovy na maximu se neradí');
+  for (const [t, L] of [['nanite_factory', 7], ['robotics_factory', 12], ['shipyard', 10], ['research_lab', 14], ['sensor_phalanx', 3], ['sensor_disruptor', 1], ['jump_gate', 1]]) {
+    const a = extra({ [t]: L });
+    assert.ok(a && a.type === t && a.L === L + 1, t);
+    assert.ok(a.roiH < mineRoi && a.roiH > mineRoi * 0.99, 'levná budova jde těsně před důl');
+    assert.strictEqual(a.gain, 0, 'nic netěží, zisk neslibuje');
+    assert.ok(msu(a.cost) <= msu(levelCost('metal_mine', 40)));
+  }
+  // z levných ta s nejvíc body; bez surovin na planetě se na ni nečeká
+  assert.strictEqual(extra({ nanite_factory: 7, sensor_phalanx: 3, research_lab: 14 }).type, 'nanite_factory');
+  assert.ok(!extra({ nanite_factory: 7 }, { stock: { metal: 1e12, crystal: 1e12, deuterium: 0 } }));
+  // první nanity až po robotice 10 a počítačové technologii 10
+  const R = (L) => ({ research: { computer_technology: { level: L, cost: levelCost('computer_technology', L + 1) } } });
+  assert.ok(!extra({ nanite_factory: 0 }, {}, R(9)));
+  assert.strictEqual(extra({ nanite_factory: 0 }, {}, R(10)).type, 'nanite_factory');
+  assert.ok(!extra({ nanite_factory: 0, robotics_factory: 9, sensor_phalanx: 30 }, {}, R(10)).type.includes('nanite'));
+  // laboratoř jiné planety nepřeroste domov výzkumu
+  const home = pl(Object.assign({}, M, FULL, { research_lab: 15 }), { id: 'H' }), col = (L) => pl(Object.assign({}, M, FULL, { research_lab: L }));
+  assert.ok(!acts(col(14), { all: [home, col(14)] }).some((a) => a.type === 'research_lab'));
+  assert.ok(acts(col(13), { all: [home, col(13)] }).some((a) => a.type === 'research_lab' && a.L === 14));
+  // sklad menší než cena dalšího dolu
+  const st = acts(pl(Object.assign({}, M, FULL), { stock: {}, fill: { metal: { rate: 1, cap: 1e8 }, crystal: F, deuterium: F } })).find((a) => a.type === 'metal_storage');
+  assert.ok(st && /nevejde/.test(st.why));
 }
 // Rádce růstu, úkol 5: simulace 7 dní
 {
@@ -1188,9 +1231,9 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const rk0 = sim({ planets: [pl({ fill: ZERO }), radcePlanet({ id: 'N', lv: {}, stock: RICH })] });
   assert.strictEqual(first(rk0, 'N').act.sec, 3600, 'bez řádků nikde -> 3600 s');
 
-  // sklad brzdí jen těžbu: kov 10 000/h do stropu 1000 nestačí na nic; náklad nad strop zůstane a planeta staví
+  // sklad brzdí jen těžbu: kov 10 000/h do stropu 1000 stačí jen na stavby do 1000; náklad nad strop zůstane a planeta staví
   const capM = { metal: { rate: 10000, cap: 1000 }, crystal: { rate: 0, cap: 1e8 }, deuterium: { rate: 0, cap: 1e8 } };
-  assert.strictEqual(sim({ planets: [pl({ fill: capM, stock: { crystal: 1e7, deuterium: 1e7 } })] }).steps.length, 0, 'těžba přeplnila sklad');
+  assert.ok(sim({ planets: [pl({ fill: capM, stock: { crystal: 1e7, deuterium: 1e7 } })] }).steps.every((s) => s.act.cost.metal <= 1000), 'těžba přeplnila sklad');
   const rc = sim({ planets: [pl({ fill: Object.assign({}, capM, { metal: { rate: 0, cap: 1000 } }) })], cargo: [{ pid: 'A', at: NOW, res: RICH }] });
   assert.ok(rc.steps.length > 0 && rc.steps[0].t === NOW, 'náklad nad strop skladu propadl');
   // nová kolonie dostane medián násobku ostatních planet (tady jediné), ne 1
@@ -1310,7 +1353,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const isR = (it) => it.act && (it.act.kind === 'r' || it.act.kind === 'col');
   const rh = radceNow(st({ planets: [pl({ lv: weak }), low('B', { lv: Object.assign({}, weak, { research_lab: 1 }) })], acc: accF() }));
   assert.ok(isR(rh.items[0]), 'domov dostane výzkum: ' + (rh.items[0].act && rh.items[0].act.kind));
-  assert.ok(!isR(rh.items[1]), 'nedomovská planeta výzkum nedostane');
+  assert.ok(rh.items.filter((it) => it.pid === 'B').every((it) => !isR(it)), 'nedomovská planeta výzkum nedostane');
 
   // stale domov: odměna mise zůstane první, pid = domov, výzkum nikde
   const sh = radceNow(st({ planets: [low('B', { lv: Object.assign({}, weak, { research_lab: 1 }) }), pl({ lv: weak, t: NOW - 30 * HR })], acc: accF({ claim: { n: 4, text: 'Odměna' }, next: [] }) }));
@@ -1349,7 +1392,8 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 
   // (2) zaneprázdněná nedomovská planeta výzkum nedostane, i když je fronta volná
   const nb = radceNow(st({ planets: [pl({ lv: weak }), low('B', { lv: Object.assign({}, weak, { research_lab: 1 }), busy: NOW + HR, busyType: 'metal_mine' })], acc: accF() }));
-  assert.ok(nb.items[1].busy && !nb.items[1].act, 'busy nedomov bez akce');
+  const nbB = nb.items.filter((it) => it.pid === 'B');
+  assert.ok(nbB.length === 1 && nbB[0].busy && !nbB[0].act, 'busy nedomov bez akce');
 
   // (3) zaneprázdněný domov nikdy nedostane budovu, i když by měla nejlepší návratnost
   const accB = { research: { astrophysics: { level: 2, cost: levelCost('astrophysics', 3), req: {}, sec: 4800, busy: 0 } }, planets: 4, maxPlanets: 9, mission: { claim: null, next: [] }, academy: { free: 0 } };
@@ -1634,7 +1678,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
     const p = radcePlanet(rec(1, { id: '1', rows: { metal_mine: rowsFor().metal_mine, solar_plant: rowsFor().solar_plant } }));
     const types = (q) => radceActions(q, { now: NOW }).filter((a) => a.kind === 'b').map((a) => a.type);
     assert.deepStrictEqual(types(p), ['metal_mine']);
-    assert.deepStrictEqual(types(Object.assign({}, p, { rows: {} })), ['metal_mine', 'crystal_mine', 'deuterium_synthesizer']);
+    assert.deepStrictEqual(types(Object.assign({}, p, { rows: {} })), ['deuterium_synthesizer', 'research_lab']);
   }
 
   // I5: bez uložené nosnosti nic nehádat; desetinná kořist (hra počítá z celé) a nižší „oprava“ uloženou nosnost nepřepíšou
@@ -1677,6 +1721,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const it = (pid, kind, roiH, o) => Object.assign({ pid, act: { kind, roiH } }, o);
   assert.strictEqual(radcePick([it('1', 'b', 50), it('2', 'b', 10), it('3', 'r', 30)]).pid, '2');
   assert.strictEqual(radcePick([it('1', 'b', 50), it('2', 'b', 10), it('5', 'claim', 0)]).pid, '5');
+  assert.strictEqual(radcePick([{ pid: '1', act: { kind: 'b', roiH: 50, pts: 900 } }, { pid: '2', act: { kind: 'b', roiH: 10, pts: 3 } }]).pid, '1', 'nejvíc bodů');
   assert.strictEqual(radcePick([it('1', 'b', 50), it('2', 'b', 1, { waitMin: 30 })]).pid, '1', 'čekající nepředběhne hotový');
   assert.strictEqual(radcePick([it('1', 'b', 5, { waitMin: 90 }), it('2', 'b', 9, { waitMin: 20 }), it('3', 'b', 1, { waitMin: Infinity })]).pid, '2');
   assert.strictEqual(radcePick([{ pid: '1', act: { kind: 'claim', roiH: 0, warn: 'x' } }, { pid: '2', stale: true }]), null);
@@ -1703,10 +1748,10 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(ax.nextMin, 4, 'další krok za 4 min');
   assert.strictEqual(ax.rows.find((r) => r.kind === 'busy').min, 125);
   assert.strictEqual(ax.rows.find((r) => r.pid === 'N').why, 'Suroviny nestačí ani do 7 dnů');
-  assert.deepStrictEqual(ax.research, { kind: 'run', type: 'astrophysics', L: 19, end: NOW + 90 * 6e4, min: 90 });
+  assert.deepStrictEqual(ax.research, [{ kind: 'run', type: 'astrophysics', L: 19, end: NOW + 90 * 6e4, min: 90 }]);
   for (const r of ax.rows) assert.ok(Number.isFinite(r.min) && r.min >= 0, r.pid + ' min');
   const e = radceAxis(null, null);
-  assert.deepStrictEqual([e.rows, e.ready, e.nextMin, e.research], [[], 0, null, { kind: 'free' }], 'bez dat nic nevyhodí');
+  assert.deepStrictEqual([e.rows, e.ready, e.nextMin, e.research], [[], 0, null, [{ kind: 'free' }]], 'bez dat nic nevyhodí');
   assert.strictEqual(radceAxisX(0), 0);
   assert.strictEqual(radceAxisX(-5), 0);
   assert.strictEqual(radceAxisX(NaN), 0);
@@ -2265,6 +2310,92 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(sysOf(undefined, '?galaxy=2&system=385&position=10', pole), '2:385', 'systém bez odkazů');
   assert.strictEqual(sysOf(undefined, '', pole), '1:2');
   assert.strictEqual(sysOf(undefined, '?galaxy=2', '?galaxy=undefined&system=undefined'), '');
+}
+
+// Rádce: víc front výzkumu (další fronta za každých 200 úrovní laboratoří)
+{
+  const { radceNow, radceSim, radceAxis, radceStateOf, radceResearchFromEmpire, radcePlanet, levelCost } = require('../cozmo-plus.user.js');
+  const NOW = 1.7e12, HR = 3.6e6, M = { metal: 1e12, crystal: 1e12, deuterium: 1e12 }, F = { rate: 1e6, cap: 1e13 };
+  // labs = součet laboratoří; doly a sklady bez cen řádků, výzkum jen astrofyzika a energie
+  const ps = (labs) => Array.from({ length: 20 }, (_, i) => radcePlanet({ id: 'p' + i, pn: 'P' + i, t: NOW, energy: 1e6, stock: M, fill: { metal: F, crystal: F, deuterium: F },
+    lv: { metal_mine: 45, crystal_mine: 43, deuterium_synthesizer: 41, solar_plant: 45, research_lab: labs / 20 + (i ? 0 : 1) } }));
+  const iro = (o) => Object.assign({ level: 3, cost: levelCost('interplanetary_resource_optimization', 4), req: { lab_level: 1 }, sec: 3600, busy: 0, name: 'Optimalizace' }, o);
+  const ast = (o) => Object.assign({ level: 18, cost: levelCost('astrophysics', 19), req: {}, sec: 3600, busy: 0, name: 'Astrofyzika' }, o);
+  const st = (labs, research, acc) => ({ now: NOW, planets: ps(labs), missing: [], cargo: [], acc: Object.assign({ research, planets: 20, maxPlanets: 30, mission: { claim: null, next: [] }, academy: { free: 0 } }, acc) });
+  const isR = (a) => !!a && (a.kind === 'r' || a.kind === 'col');
+  const now0 = (labs, acc) => radceNow(st(labs, { astrophysics: ast({ busy: NOW + 5 * HR, to: 19 }), interplanetary_resource_optimization: iro() }, acc)).items[0].act;
+  assert.ok(!isR(now0(180)), '1 fronta a běží: výzkum neradit');
+  assert.strictEqual(now0(280).type, 'interplanetary_resource_optimization', '2 fronty, běží 1: radí do druhé, ne výzkum, který už běží');
+  assert.ok(!isR(now0(280, { lanes: [NOW + HR, NOW + 2 * HR] })), '2 fronty, běží 2');
+  assert.ok(isR(now0(480, { lanes: [NOW + HR, NOW + 2 * HR] })), '3 fronty, běží 2');
+  assert.ok(isR(now0(180, { q: 2 })), 'počet front ze stránky Výzkum platí, i když laboratoře neznáme všechny');
+  // domov: vedle stavby i výzkum do volné fronty; obsazené fronty = jen stavba; suroviny na oba nestačí = jen jeden krok
+  const home2 = (acc, stock) => { const s = st(280, { astrophysics: ast(), interplanetary_resource_optimization: iro() }, acc); if (stock) s.planets[0].stock = stock; return radceNow(s).items.filter((it) => it.pid === 'p0').map((it) => (isR(it.act) ? 'r' : 'b')).sort().join(''); };
+  assert.strictEqual(home2({}), 'br');
+  const free2 = (acc) => radceNow(st(280, { astrophysics: ast({ busy: NOW + HR }) }, acc)).todo.some((t) => /volnou frontu výzkumu/.test(t));
+  assert.deepStrictEqual([free2({}), free2({ lanes: [NOW + HR, NOW + HR] })], [true, false], 'připomene volnou frontu, i když není co radit');
+  assert.strictEqual(home2({ lanes: [NOW + HR, NOW + HR] }), 'b');
+  assert.strictEqual(home2({}, levelCost('interplanetary_resource_optimization', 4)).length, 1, 'suroviny přesně na výzkum');
+  // osa: jeden řádek na frontu
+  const ax = (labs, acc) => radceAxis(st(labs, { astrophysics: ast({ busy: NOW + 5 * HR, to: 20 }), interplanetary_resource_optimization: iro({ busy: NOW + 2 * HR }) }, acc), []).research.map((r) => r.kind + (r.type ? ':' + r.type.slice(0, 5) + r.L + ':' + r.min : ''));
+  assert.deepStrictEqual(ax(480), ['run:inter4:120', 'run:astro20:300', 'free']);
+  assert.deepStrictEqual(ax(180, { lanes: [NOW + 5 * HR] }), ['run:astro20:300']);
+  // simulace: nikdy víc výzkumů naráz než front, nikdy stejný výzkum dvakrát naráz
+  const peak = (labs, hours) => {
+    const s = radceSim(st(labs, { astrophysics: ast(), interplanetary_resource_optimization: iro(), energy_technology: { level: 5, cost: levelCost('energy_technology', 6), req: {}, sec: 3600, busy: 0 } }), { hours }).steps.filter((x) => isR(x.act));
+    let max = 0;
+    for (const a of s) {
+      const on = s.filter((b) => b.t <= a.t && b.t + b.act.sec * 1000 > a.t);
+      assert.strictEqual(new Set(on.map((b) => b.act.type)).size, on.length, 'stejný výzkum běží dvakrát naráz');
+      max = Math.max(max, on.length);
+    }
+    return max;
+  };
+  assert.deepStrictEqual([peak(100, 4), peak(100, 48), peak(280, 4)], [1, 2, 2], 'souběžné výzkumy; za 48 h laboratoře přerostou 200 a přibude fronta');
+  // Impérium: fronty drží ze stránky Výzkum, dokud sedí s položkami
+  const T = NOW, o = { t: 1, q: 2, lanes: [T + 9 * HR, T + 4 * HR], list: { astrophysics: ast(), interplanetary_resource_optimization: iro() } };
+  const emp = (ends) => radceResearchFromEmpire(o, { lv: { astrophysics: 18, interplanetary_resource_optimization: 3 }, busy: { astrophysics: T + 4 * HR, interplanetary_resource_optimization: T + 9 * HR }, to: { interplanetary_resource_optimization: 5 }, ends }, T);
+  const e1 = emp([T + 2 * HR, T + 4 * HR, T + 6 * HR, T + 9 * HR]);
+  assert.deepStrictEqual([e1.lanes, e1.q, e1.list.interplanetary_resource_optimization.to], [o.lanes, 2, 5]);
+  assert.deepStrictEqual(emp([T + 6 * HR, T + 9 * HR]).lanes, [T + 9 * HR], 'kratší fronta doběhla');
+  assert.deepStrictEqual(emp([T + 6 * HR, T + 12 * HR]).lanes, [T + 6 * HR, T + 12 * HR], 'přibyla neznámá položka: každá položka je fronta');
+  assert.deepStrictEqual(emp([]).lanes, []);
+  // po konci fronty platí cílová úroveň, ne +1
+  const so = radceStateOf({ b: {}, known: [], r: { t: T, q: '2', lanes: [T - 1, 'x'], list: { astrophysics: ast({ busy: T - 1, to: 20 }) } } }, T);
+  assert.deepStrictEqual([so.acc.research.astrophysics.level, so.acc.q], [20, 2]);
+}
+
+// Rádce: ostatní výzkumy podle stylu hry
+{
+  const { radceActions, radceSim, radcePlanet, levelCost } = require('../cozmo-plus.user.js');
+  const NOW = 1.7e12, F = { rate: 1e6, cap: 1e13 };
+  const p = (stock, lab) => radcePlanet({ id: 'A', pn: 'A', t: NOW, energy: 1e7, stock, fill: { metal: F, crystal: F, deuterium: F }, lv: { metal_mine: 45, crystal_mine: 43, deuterium_synthesizer: 41, research_lab: lab, shipyard: 5 } });
+  const rs = (t, level, req) => ({ level, refL: level + 1, cost: levelCost(t, level + 1), req: req || {}, sec: 3600, busy: 0, name: 'N-' + t });
+  const research = { weapons_technology: rs('weapons_technology', 21), computer_technology: rs('computer_technology', 22), expedition_technology: rs('expedition_technology', 16), impulse_drive: rs('impulse_drive', 21),
+    interplanetary_research_network: rs('interplanetary_research_network', 15), looting_technology: rs('looting_technology', 11), alien_beacon: rs('alien_beacon', 5), ship_reaper: rs('ship_reaper', 16, { lab_level: 10, shipyard: 10 }), ship_bomber: rs('ship_bomber', 1, { lab_level: 10, shipyard: 5 }) };
+  const RICH = { metal: 1e12, crystal: 1e12, deuterium: 1e12 };
+  const sty = (s) => (s === undefined ? s : s === 'vse' ? [] : s.split('+'));
+  const order = (style, stock, lab) => radceActions(p(stock || RICH, lab || 20), { research, style: sty(style) }).filter((a) => a.kind === "r" && Number.isFinite(a.roiH)).sort((a, b) => a.roiH - b.roiH).map((a) => a.type);
+  assert.deepStrictEqual(order(undefined), [], 'bez stylu jen výzkumy se ziskem');
+  assert.strictEqual(order('vse')[0], 'impulse_drive', 'všechno: nejvíc bodů');
+  assert.strictEqual(order('stavim')[0], 'interplanetary_research_network');
+  assert.deepStrictEqual(order('utocim').slice(0, 4), ['impulse_drive', 'computer_technology', 'weapons_technology', 'ship_bomber']);
+  assert.deepStrictEqual(order('expedice').slice(0, 2), ['computer_technology', 'expedition_technology']);
+  assert.deepStrictEqual(order('utocim+expedice').slice(0, 5), ['computer_technology', 'impulse_drive', 'expedition_technology', 'weapons_technology', 'ship_bomber'], 'dva styly: společné výzkumy první, pak přednostní z obou');
+  for (const s of ['vse', 'stavim', 'utocim', 'expedice', 'utocim+expedice']) {
+    assert.ok(!order(s).some((t) => ['looting_technology', 'alien_beacon', 'ship_reaper'].includes(t)), s + ': strop, invaze a chybějící loděnice se neradí');
+    assert.strictEqual(new Set(order(s)).size, order(s).length, s + ': každý výzkum jednou');
+  }
+  assert.ok(!order('utocim', RICH, 9).includes('ship_bomber'), 'nízká laboratoř');
+  assert.deepStrictEqual(order('vse', { metal: 0, crystal: 0, deuterium: 0 }), [], 'bez surovin nic');
+  // drahý výzkum nesmí zdržet důl: suroviny jen na jeden z nich
+  const acts = radceActions(p(RICH, 20), { research, style: [] }), mine = acts.find((a) => a.kind === 'b' && a.gain > 0);
+  const tight = { metal: mine.cost.metal + 1e8, crystal: 9e9, deuterium: 9e9 };
+  assert.ok(!order('vse', tight).includes('impulse_drive'), 'drahý výzkum počká na důl');
+  assert.ok(acts.every((a) => a.gain > 0 || a.kind === 'b' || a.roiH < mine.roiH), 'výzkum je před dolem');
+  // simulace se zapnutým stylem: body nesmí klesnout
+  const st = (style) => ({ now: NOW, planets: [p(RICH, 20)], cargo: [], acc: { research, style: sty(style), planets: 1, maxPlanets: 1 } });
+  assert.ok(radceSim(st('utocim')).curve[7].pts > radceSim(st()).curve[7].pts, 'volné fronty přidají body');
 }
 
 console.log('OK – všechny testy výpočtů prošly');
