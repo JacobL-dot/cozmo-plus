@@ -1823,6 +1823,13 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(archTotals([atk, def]), { n: 2, loot: 2707260263 + 1384825557 + 1088882912, theirLoss: 17871751000 + 872072332000, myLoss: 127775000 + 108575138000 });
   // soubor je cizí vstup: špatné id, vesmír, typy a čísla se nepustí dál
   assert.strictEqual(archClean(null), null);
+  const { archDelId } = require('../cozmo-plus.user.js'); // 1.47.0: koš hry → číslo zprávy
+  assert.strictEqual(archDelId('https://cozmogame.com/atlas/notifications/13427968', 'DELETE'), '13427968');
+  assert.strictEqual(archDelId('https://cozmogame.com/atlas/notifications/13427968', 'PATCH'), '', 'jiná akce se zprávou není mazání');
+  assert.strictEqual(archDelId('https://cozmogame.com/atlas/notifications/13427968', undefined), '');
+  assert.strictEqual(archDelId('https://cozmogame.com/atlas/notifications/category', 'DELETE'), '');
+  assert.strictEqual(archDelId('https://cozmogame.com/atlas/notifications/5/favorite', 'DELETE'), '', 'hvězdička není koš');
+  assert.strictEqual(archDelId(null, 'DELETE'), '');
   assert.strictEqual(archClean({ id: '../x', uni: 'aurora' }), null);
   assert.strictEqual(archClean({ id: '1', uni: 'Aurora/../' }), null);
   assert.strictEqual(archClean({ id: 1, uni: 'aurora' }), null); // id musí být text
@@ -2021,6 +2028,60 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
     const inf = (c) => ({ c: { from: 50, to: 900 }, d: { from: 500, to: 900 }, e: { from: 500, to: 900 } }[c] || { from: 500, to: 900 });
     assert.deepStrictEqual(sidePirates(z, 100, new Set(), inf, id).map((p) => p.c + p.maybe), ['dfalse', 'efalse', 'ctrue'], 'smazaný a prázdná pozice ne, nejistý poslední');
   }
+}
+
+// Historie: sebrané trosky, palivo a zničené lodě (1.48.0)
+{
+  const { histClean, histPack, histRaids, harvClean, harvPack, shipsClean, rebuildLeft, dayNo } = require('../cozmo-plus.user.js');
+  const T = new Date(2026, 11, 19, 10, 24, 48).getTime(), now = T + 36e5, D = 864e5;
+  const A = { id: '1', t: T, c: '4:50:11', who: 'Warlord', res: [100, 0, 0], loss: 30, deb: 70, player: false, ships: { destroyer: 247 }, fuel: 7, from: '4:20:6', pct: 80 };
+  const B = { id: '2', t: T + 108000, c: '4:50:11', who: 'Warlord', res: [50, 0, 0], loss: 0, deb: 0, player: false, ships: {}, fuel: 2, from: '4:20:6', pct: 100 };
+  const old = { id: '3', t: T - 5 * 36e5, c: '4:50:11', who: 'Warlord', res: [10, 0, 0], loss: 1, deb: 0, player: false };
+  const back = histClean(JSON.parse(JSON.stringify(histPack([A, B, old]))), now);
+  assert.deepStrictEqual(back, [B, A, old], 'uložení a načtení, starý záznam beze změny');
+  const harv = [{ id: '9', t: T + 171000, c: '4:50:11', n: 55, res: [40, 20, 5], fuel: 0 }, { id: '8', t: T - 6 * 36e5, c: '4:50:11', n: 1, res: [999, 0, 0], fuel: 4 }, { id: '7', t: T + 2 * D, c: '4:50:11', n: 1, res: [999, 0, 0] }, { id: '6', t: T + 9, c: '4:1:1', n: 1, res: [999, 0, 0] }];
+  assert.deepStrictEqual(harvClean(JSON.parse(JSON.stringify(harvPack(harv.slice(0, 2)))), now), harv.slice(0, 2));
+  const g = histRaids(back, harv, (a, b, n) => (a === '4:20:6' && b === '4:50:11' ? n : NaN));
+  assert.deepStrictEqual(g.map((r) => [r.waves.length, r.loot, r.reap, r.fuel, r.net, r.old, r.ships]), [[2, 150, 65, 64, 150 + 65 - 30 - 64, 0, { destroyer: 247 }], [1, 10, 0, 0, 9, 1, {}]], 'sběr jen k nájezdu, po kterém přišel (do 24 h)');
+  // cizí vstup
+  assert.deepStrictEqual(shipsClean(JSON.parse('{"destroyer":3,"__proto__":5,"toString":1,"reaper":-1,"cruiser":1.5,"battleship":"9","<b>":1}')), { destroyer: 3 });
+  assert.deepStrictEqual(harvClean({ 1: [T, '<b>', 1], 2: 'x', a: [T, '1:1:1'], 3: ['1', '1:1:1'], 4: [T, '1:1:1', -1, 'x', null, 7] }, now), [{ id: '4', t: T, c: '1:1:1', n: 0, res: [0, 0, 7], fuel: 0 }]);
+  assert.deepStrictEqual(histClean({ 5: [T, '1:1:1', 'A', 0, 0, 0, 0, 0, 0, { x: 1 }, -4, '<b>'] }, now)[0].ships, {});
+  // přesné palivo z odeslané flotily
+  const { sentFind } = require('../cozmo-plus.user.js');
+  const exact = histRaids(back, [{ ...harv[0], fuel: 11 }], () => NaN)[0];
+  assert.deepStrictEqual([exact.fuel, exact.est, exact.waves.map((w) => w.pct)], [7 + 2 + 11, false, [80, 100]]);
+  assert.strictEqual(g[0].est, true, 'recyklátory odhadem');
+  const sent = [[T + 500, '4:50:11', 'battleship:2,destroyer:5', 77, 80], [T + 4000, '4:50:11', 'large_cargo:9', 5, 100], [T + 9000, '4:50:11', 'large_cargo:9', 6, 60], 'x', [T, '4:50:11', 'recycler:1', -1, 80]];
+  assert.strictEqual(sentFind(sent, '4:50:11', T, { destroyer: 5, battleship: 2 })[3], 77);
+  assert.strictEqual(sentFind(sent, '4:50:11', T + 8000, { large_cargo: 9 })[4], 60, 'nejbližší přílet');
+  [['4:1:1', T, { large_cargo: 9 }], ['4:50:11', T + 2e5, { large_cargo: 9 }], ['4:50:11', T, { large_cargo: 8 }], ['4:50:11', T, { recycler: 1 }]].forEach((a) => assert.strictEqual(sentFind(sent, ...a), null));
+  assert.strictEqual(sentFind(undefined, '4:1:1', T, {}), null);
+  // co ještě postavit
+  const { rebuildTake, lostList } = require('../cozmo-plus.user.js');
+  const Y = { ...A, id: '4', t: T - D, ships: { destroyer: 100, reaper: 2 } }, all = [B, A, old, Y], open = rebuildLeft(all, {});
+  assert.deepStrictEqual(open.map((r) => [r.id, r.left]), [['1', { destroyer: 247 }], ['4', { destroyer: 100, reaper: 2 }]], 'jen boje se ztrátou');
+  const one = rebuildTake({}, all, 'destroyer', 150, T + 9e4 - 4e6);
+  assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'od nejstaršího boje');
+  assert.deepStrictEqual(rebuildTake({}, all, 'destroyer', 150, now), { 1: { destroyer: 150 } }, 'starší než 24 hodin ne');
+  assert.deepStrictEqual(rebuildTake({}, all, 'destroyer', 150, now, dayNo(Y.t)), { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'vybraný den i starší než 24 hodin');
+  assert.deepStrictEqual(lostList(rebuildLeft(all, one)), [['destroyer', 347, 197], ['reaper', 2, 2]]);
+  const full = rebuildTake(one, all, 'destroyer', 9999, now);
+  assert.deepStrictEqual(full, { 4: { destroyer: 100 }, 1: { destroyer: 247 } }, 'víc kusů než ztrát nepřeteče');
+  assert.deepStrictEqual(lostList(rebuildLeft(all, full)), [['destroyer', 347, 0], ['reaper', 2, 2]]);
+  assert.deepStrictEqual(rebuildLeft([...all, { ...A, id: '5', ships: { destroyer: 3 } }], full).pop().left, { destroyer: 3 }, 'zpráva přečtená později');
+  assert.deepStrictEqual(rebuildTake({ 99: { reaper: 1 }, destroyer: [T, 3] }, all, 'reaper', 2, now), {}, 'cizí a staré klíče pryč');
+  [null, undefined, 'x', { 1: 'x' }].forEach((bad) => assert.deepStrictEqual(rebuildLeft([A], bad)[0].left, { destroyer: 247 }));
+  // hodnota lodí jako ve zprávě (19. 12.: 859 recyklátorů + 1 Hvězda smrti), obrana a neznámé klíče nic
+  const { shipsCost, dayTotal, fixDay } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual([shipsCost({ recycler: 859, death_star: 1, xss: 5 }), shipsCost(null)], [25462000, 0]);
+  const dt = [dayTotal(fixDay(undefined)), dayTotal(fixDay(undefined), 500)];
+  assert.deepStrictEqual([dt[0].loss, dt[1].loss, dt[0].msu - dt[1].msu], [0, 500, 500], 'ztráta v obraně snižuje Celkem');
+  // útok na mě: ztracené lodě ano, zisk z nájezdů ne
+  const def = { ...A, id: '8', c: '4:20:6', who: 'Mimozemšťané', res: [0, 0, 0], deb: 0, player: false, def: true, ships: { recycler: 859 }, fuel: 0, from: '', pct: 0 };
+  const kept = histClean(JSON.parse(JSON.stringify(histPack([def]))), now);
+  assert.deepStrictEqual(kept, [def]);
+  assert.deepStrictEqual([histRaids(kept), lostList(rebuildLeft(kept, {}))], [[], [['recycler', 859, 859]]]);
 }
 
 // Historie nájezdů (1.45.0)

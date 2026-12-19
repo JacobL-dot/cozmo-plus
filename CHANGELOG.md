@@ -1,5 +1,20 @@
 # Changelog – CozmoGame Plus
 
+## 1.48.0 – 2026-12-19
+- **Přesnější zisk v Historii (widget Nejlepší piráti):** zisk = kořist + sebrané trosky − moje ztráty − palivo. Trosky se přičtou k útoku, po kterém je recyklátory sebraly. Doplněk je vezme, když otevřeš Oznámení → Sběr.
+- **Přesné palivo:** když pošleš flotilu ze stránky Flotila, doplněk si uloží palivo i rychlost, které jsi zvolil (třeba 80 %). Až přijde zpráva, přiřadí je k útoku nebo sběru. Starší lety a lety z jiného prohlížeče mají u paliva „odhad“ pro 100 % rychlosti.
+- **Zničené lodě za den:** pod vybraným dnem vidíš, kolik lodí jsi ztratil, po typech. Klik na loď otevře Loděnici a vyplní počet.
+- **Tlačítko „Postavit zničené“ v Loděnici:** u lodě, o kterou jsi v bojích za posledních 24 hodin přišel, vyplní počet ztracených kusů. Co takto objednáš, to se odečte a v seznamech se ztráta přesune do závorky: „Destruktor 0 (−788)“. Postavit klikáš vždy ty.
+- **Ztracené lodě ve Statistikách:** pro den, týden, měsíc i celé období vidíš seznam lodí, o které jsi přišel, a kolik jich bylo. Ztráty jsou červeně. Počítají se i lodě zničené při útoku na tebe, třeba od mimozemšťanů. Odečtou se i v řádcích Ztráty lodí a Celkem a v denní kartě pod menu. Zničenou obranu nepočítám, hra ji po boji obnoví.
+- **Společný útok (ACS):** doplněk ho pozná i v Pohybech flotil. Widget Moje flotily, karta Útoky a Letící útoky ukazují dopad a tvoje lodě. Dřív doplněk viděl jen tvůj návrat.
+- **Okno „⚔ Útoky“ pod levým menu je pryč.** Letící útoky s tlačítky MT, VT, PF a ♻ ve Flotile zůstaly. Upozornění na recyklátory dostaneš jen u útoku s 📌.
+- **Starší útoky:** palivo a lodě doplním, když znovu otevřeš Oznámení → Boj a zpráva tam ještě je.
+- **Detail po objednávce:** v Budovách, Výzkumu, Loděnici a Obraně zůstane detail doplňku vidět i po obnovení stránky hrou.
+
+## 1.47.0 – 2026-12-17
+- **Koš smaže zprávu i z archivu:** když smažeš zprávu košem v Oznámeních, zmizí i její kopie v 📁 Archivu. Když hra smaže starou zprávu sama, kopie v archivu zůstane. Zůstane i po tlačítku hry „Smazat vše“.
+- **Smazat vše v archivu:** nové červené tlačítko v 📁 Archivu. Se zapnutým filtrem nebo hledáním smaže jen zobrazené zprávy. Nejdřív se zeptá.
+
 ## 1.46.0 – 2026-12-17
 - **Volné suroviny v horní liště:** pod kovem, krystalem a deuteriem vidíš, kolik zbývá bez fronty budov a výzkumu. Když suroviny na frontu nestačí, je tam červeně „chybí“. S prázdnou frontou se lišta nezmění. Vypneš to v Nastavení → Volné suroviny.
 - **Detail v Budovách, Výzkumu, Loděnici a Obraně:** nové sloupce Volné (kolik smíš utratit) a Zbude (kolik zůstane po nákupu). Nahradily sloupec 🌐.
