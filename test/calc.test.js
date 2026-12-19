@@ -2398,4 +2398,78 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.ok(radceSim(st('utocim')).curve[7].pts > radceSim(st()).curve[7].pts, 'volné fronty přidají body');
 }
 
+// Rádce: fronta budov (co a kolik zadat, přidat do běžící fronty, doběhlé položky)
+{
+  const { radceQueue, radceNow, radceAxis, radceStateOf, radceFromEmpire, radceSim, levelCost } = require('../cozmo-plus.user.js');
+  const NOW = 1.7e12, HR = 3.6e6, F = { rate: 1e6, cap: 1e15 }, KK = ['metal', 'crystal', 'deuterium'];
+  const LV = { metal_mine: 30, crystal_mine: 28, deuterium_synthesizer: 26, solar_plant: 30, robotics_factory: 10, shipyard: 8, research_lab: 8, nanite_factory: 5, metal_storage: 15, crystal_storage: 15, deuterium_tank: 15 };
+  const raw = (o) => Object.assign({ t: NOW, pn: 'Atlas [1:2:3]', lv: LV, rows: {}, fill: { metal: F, crystal: F, deuterium: F }, stock: { metal: 1e9, crystal: 1e9, deuterium: 1e9 }, energy: 1e9, busy: 0, busyType: '', names: {} }, o);
+  const state = (o, x) => radceStateOf(Object.assign({ b: { 7: raw(o) } }, x), NOW);
+  const sum = (q) => q.reduce((c, e) => { KK.forEach((r) => { c[r] += e.cost[r]; }); return c; }, { metal: 0, crystal: 0, deuterium: 0 });
+
+  // volná planeta: víc úrovní, nejvýš 10, všechno zaplatitelné, součet ceny sedí na jednotlivé úrovně
+  const s0 = state(), it = radceNow(s0).items[0], q = it.queue;
+  assert.ok(q.length > 1 && q.reduce((n, e) => n + e.n, 0) <= 10, JSON.stringify(q));
+  assert.ok(KK.every((r) => sum(q)[r] <= 1e9), 'fronta se zaplatí z toho, co na planetě leží');
+  for (const e of q) {
+    assert.strictEqual(e.L - (LV[e.type] || 0), e.n, e.type);
+    let m = 0; for (let L = (LV[e.type] || 0) + 1; L <= e.L; L++) m += levelCost(e.type, L).metal;
+    assert.strictEqual(e.cost.metal, m, e.type + ': cena všech úrovní');
+  }
+  assert.strictEqual(new Set(q.map((e) => e.type)).size, q.length, 'každá budova jednou');
+  assert.ok(q.some((e) => e.type === 'metal_mine'), 'důl ve frontě je');
+  assert.strictEqual(s0.planets[0].lv.metal_mine, 30, 'vstup se nemění');
+  assert.ok(radceAxis(s0, [it]).rows[0].queue === q && !radceAxis(s0, [it]).rows[0].add);
+
+  // málo míst: místo dostane důl, ne vedlejší budova; bez míst nic
+  const one = radceQueue(s0.planets[0], s0.acc, 1);
+  assert.deepStrictEqual(one.map((e) => [e.type, e.n]), [['metal_mine', 1]]);
+  assert.deepStrictEqual(radceQueue(s0.planets[0], s0.acc, 0), []);
+  // chybí energie: elektrárna je první a důl je taky uvnitř
+  const en = radceQueue(state({ energy: 0 }).planets[0], s0.acc, 10);
+  assert.strictEqual(en[0].type, 'solar_plant');
+  assert.ok(en.some((e) => e.type === 'metal_mine'));
+  // suroviny na nic: žádná fronta, čeká se
+  const poor = radceNow(state({ stock: { metal: 10, crystal: 10, deuterium: 10 } })).items[0];
+  assert.ok(poor.waitMin > 0 && !poor.queue);
+
+  // běžící fronta se 2 položkami: druhá ještě nezačala, její cena ze zásoby zmizí; přidat jde až 8
+  const Q = [{ type: 'metal_mine', L: 31, end: NOW + HR }, { type: 'metal_mine', L: 32, end: NOW + 2 * HR }];
+  const s2 = state({ busy: NOW + HR, busyType: 'metal_mine', queue: Q }), p2 = s2.planets[0];
+  assert.strictEqual(p2.stock.metal, 1e9 - levelCost('metal_mine', 32).metal, 'první je zaplacená, druhá se odečte');
+  assert.deepStrictEqual([p2.busyUntil, p2.busyType, p2.queue.length, p2.lv.metal_mine], [NOW + 2 * HR, 'metal_mine', 2, 30]);
+  const i2 = radceNow(s2).items[0];
+  assert.ok(i2.busy && i2.add && i2.queue.reduce((n, e) => n + e.n, 0) <= 8);
+  assert.ok(i2.queue.every((e) => e.type !== 'metal_mine' || e.L > 32), 'neradí úroveň, která už ve frontě je');
+  assert.ok(radceAxis(s2, [i2]).rows[0].add);
+  // volná planeta je v pořadí před přidáním do fronty
+  assert.deepStrictEqual(radceAxis(s2, [i2, Object.assign({}, it, { pid: '9' })]).rows.map((r) => r.pid), ['9', '7']);
+  // plná fronta nebo fronta, kterou neznáme: jen „staví“
+  const ten = Array.from({ length: 10 }, (_, i) => ({ type: 'metal_mine', L: 31 + i, end: NOW + (i + 1) * HR }));
+  assert.ok(!radceNow(state({ busy: NOW + HR, busyType: 'metal_mine', queue: ten })).items[0].act);
+  assert.ok(!radceNow(state({ busy: NOW + HR, busyType: 'metal_mine' })).items[0].act);
+
+  // první položka doběhla: úroveň a příjem stoupnou, data nejsou stará; druhá zrušená (hra nestaví) se neodečte navždy
+  const s3 = state({ t: NOW - 3 * HR, busy: NOW - HR, busyType: 'metal_mine', queue: [{ type: 'metal_mine', L: 31, end: NOW - HR }, { type: 'shipyard', L: 9, end: NOW + HR }] }), p3 = s3.planets[0];
+  assert.deepStrictEqual([p3.lv.metal_mine, p3.lv.shipyard, p3.busyType, p3.queue.length], [31, 8, 'shipyard', 1]);
+  assert.ok(p3.t > 0 && p3.rate.metal > 1e6, 'důl už těží víc');
+  const s4 = state({ t: NOW - 3 * HR, busy: NOW - 2 * HR, busyType: 'metal_mine', queue: [{ type: 'metal_mine', L: 31, end: NOW - 2 * HR }, { type: 'shipyard', L: 9, end: NOW - HR }] }).planets[0];
+  assert.deepStrictEqual([s4.lv.metal_mine, s4.lv.shipyard, s4.busyType, s4.busyUntil > NOW, s4.t > 0], [31, 9, '', false, true], 'celá fronta hotová');
+  const off = (est) => state({ busy: NOW + HR, busyType: 'metal_mine', queue: Q, est }, { icon: { 7: false } }).planets[0];
+  assert.deepStrictEqual([off(false).busyUntil, off(false).queue, off(false).t > 0, off(true).t], [0, [], true, 0], 'hra nestaví: zrušeno; s odhadem časů raději načíst znovu');
+  // nesmysl z úložiště
+  for (const bad of ['x', [null, 5, { type: 'a b', L: 3, end: 1 }, { type: 'shipyard', L: 'x', end: NOW }]]) assert.deepStrictEqual(state({ queue: bad }).planets[0].queue, []);
+
+  // simulace dokončí všechny položky běžící fronty
+  const g = (st) => radceSim(st, { hours: 4 }).curve.length;
+  assert.ok(g(s2) >= 1);
+
+  // Impérium: další položky stejné budovy posunou cenu za celou frontu
+  const old = { t: 1, names: {}, lv: { sensor_disruptor: 2, shipyard: 5 }, rows: { sensor_disruptor: { cost: { metal: 100, crystal: 0, deuterium: 0 }, sec: 10, nl: 3 }, shipyard: { cost: { metal: 100, crystal: 0, deuterium: 0 }, sec: 10, nl: 6 } } };
+  const fq = [3, 4, 5].map((L, i) => ({ type: 'sensor_disruptor', L, end: NOW + i }));
+  const fe = radceFromEmpire(old, { lv: { sensor_disruptor: 2, shipyard: 5 }, busy: NOW, busyType: 'sensor_disruptor', queue: fq }, 5);
+  assert.deepStrictEqual([fe.rows.sensor_disruptor.nl, fe.rows.sensor_disruptor.cost.metal, fe.rows.shipyard.nl, fe.queue, fe.est], [6, Math.round(100 * Math.pow(2.5, 3)), 6, fq, false]);
+  assert.deepStrictEqual(radceFromEmpire(Object.assign({}, old, { queue: fq }), { lv: {}, busy: 0 }, 5).queue, [], 'nestaví: stará fronta zmizí');
+}
+
 console.log('OK – všechny testy výpočtů prošly');

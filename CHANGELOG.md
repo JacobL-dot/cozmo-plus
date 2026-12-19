@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.55.0 – 2026-12-19
+- **Rádce: celá fronta budov.** Rádce teď u každé planety řekne, co všechno zadat po sobě a na jakou úroveň, třeba „Loděnice na 16 (3 úrovně), Důl na kov 51“. Vejde se do 10 míst ve frontě a počítá jen se surovinami, které na planetě leží teď.
+- **Rádce: přidat do běžící fronty.** Když planeta staví, ale ve frontě je místo a suroviny stačí, rádce poradí, co přidat. Frontu zná z Impéria a z Budov.
+- **Widget Rádce: jeden klik.** Klik na řádek otevře rovnou planetu a budovu a vyplní úroveň. Ve hře už jen klikneš na Vylepšit. Planeta, na které právě jsi, je první.
+- **Rádce: fronta s víc budovami.** Když doběhne první budova z fronty, rádce počítá dál a nechce hned nové načtení.
+
 ## 1.54.0 – 2026-12-19
 - **Rádce: ⟳ Načíst stavy planet.** Jeden klik otevře Impérium, doplněk přečte stavy všech planet a rádce se sám znovu otevře s čerstvými daty. Tlačítko je nahoře v okně rádce a ve widgetu Rádce.
 - **Rádce: doly drží rozestup 2 úrovně.** Když máš kov 38, rádce chce krystal 36 a deuterium 34. Radí vždy důl, který je nejvíc pozadu.

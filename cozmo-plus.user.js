@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.54.0
+// @version      1.55.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1114,6 +1114,27 @@
   const radceSolar = (L, energyTech = 0) => 20 * L * Math.pow(1.1, L) * (1 + 0.02 * energyTech);
   const radceCap = (L) => 160000 * Math.pow(2, L);
   // Záznam planety z uložiště -> Planet; vadný vstup = null, chybějící části = prázdné / 0
+  // cena a doba úrovně L přepočtené z řádku hry pro úroveň ref.L (sleva a rychlost planety se přenesou)
+  // shortcut: bez řádku cena ze vzorce a doba 0; až bude vzorec doby (roboti, nanity, rychlost vesmíru), doplnit
+  const radcePrice = (t, L, ref) => {
+    const c = levelCost(t, L);
+    if (!c) return null;
+    if (!ref || !(ref.L >= 1) || !ref.cost || !(msu(ref.cost) > 0)) return { cost: c, sec: 0 };
+    const c0 = levelCost(t, ref.L), cost = {};
+    for (const r of RES) cost[r] = c0[r] > 0 ? Math.round(c[r] * (Number(ref.cost[r]) || 0) / c0[r]) : c[r];
+    return { cost, sec: (Number(ref.sec) || 0) * Math.pow((COST[t] || SHIP_RESEARCH)[3], L - ref.L) }; // stejný zdroj jako levelCost
+  };
+  // dokončená úroveň budovy: příjem, energie a sklad planety (et = úroveň Energetické technologie)
+  const RADCE_STORE = { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' };
+  const radceUp = (p, t, L, et) => {
+    const old = p.lv[t] || 0, res = MINE_RES[t];
+    if (!(L > old)) return;
+    p.lv[t] = L;
+    if (res) { p.rate[res] += (radceProd(t, L) - radceProd(t, old)) * p.bonus[res]; p.energy -= radceEnergy(t, L) - radceEnergy(t, old); }
+    else if (t === 'solar_plant') p.energy += radceSolar(L, et) - radceSolar(old, et);
+    else if (RADCE_STORE[t]) p.cap[RADCE_STORE[t]] *= Math.pow(2, L - old);
+  };
+
   const radcePlanet = (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     if (!raw.lv || typeof raw.lv !== 'object' || Array.isArray(raw.lv)) return null;
@@ -1131,7 +1152,9 @@
     const fill = obj(raw.fill), stock = obj(raw.stock);
     // bonus = celkový násobek vzorce (rychlost vesmíru ×40 na MainVersum, bonus planety); bonusOk = změřený, jinak 1 a simulace doplní medián
     const out = { id: raw.id, name: raw.pn, t: n(raw.t), lv, bonus: {}, bonusOk: {}, stock: {}, rate: {}, cap: {}, energy: n(raw.energy), busyUntil: n(raw.busy), rows,
-      busyType: typeof raw.busyType === 'string' ? raw.busyType : '', names: obj(raw.names) };
+      busyType: typeof raw.busyType === 'string' ? raw.busyType : '', names: obj(raw.names),
+      // celá fronta budov v pořadí: [{ type, L, end }]; prázdná = nestaví, nebo obsah fronty neznáme
+      queue: (Array.isArray(raw.queue) ? raw.queue : []).map(obj).map((q) => ({ type: String(q.type), L: Math.min(60, n(q.L)), end: n(q.end) })).filter((q) => /^[a-z_]+$/.test(q.type) && q.L > 0 && q.end > 0) };
     for (const res of RES) {
       const f = obj(fill[res]), t = MINE[res], base = radceProd(t, lv[t] || 0), prod = rows[t] ? rows[t].prod : 0; // prod ze hry patří k dokončené úrovni lv
       out.rate[res] = n(f.rate); out.cap[res] = n(f.cap); out.stock[res] = n(stock[res]);
@@ -1235,16 +1258,7 @@
     const lvOf = (t) => (R[t] ? Number(R[t].level) || 0 : 0), et = lvOf('energy_technology');
     const add = (a, b) => ({ metal: a.metal + b.metal, crystal: a.crystal + b.crystal, deuterium: a.deuterium + b.deuterium });
     const zero = () => ({ metal: 0, crystal: 0, deuterium: 0 });
-    // cena a doba úrovně L přepočtené z řádku hry pro úroveň ref.L (sleva a rychlost planety se přenesou)
-    // shortcut: bez řádku cena ze vzorce a doba 0; až bude vzorec doby (roboti, nanity, rychlost vesmíru), doplnit
-    const price = (t, L, ref) => {
-      const c = levelCost(t, L);
-      if (!c) return null;
-      if (!ref || !(ref.L >= 1) || !ref.cost || !(msu(ref.cost) > 0)) return { cost: c, sec: 0 };
-      const c0 = levelCost(t, ref.L), cost = {};
-      for (const r of RES) cost[r] = c0[r] > 0 ? Math.round(c[r] * (Number(ref.cost[r]) || 0) / c0[r]) : c[r];
-      return { cost, sec: (Number(ref.sec) || 0) * Math.pow((COST[t] || SHIP_RESEARCH)[3], L - ref.L) }; // stejný zdroj jako levelCost
-    };
+    const price = radcePrice;
     // refL = úroveň, ke které patří cena a doba záznamu (simulace mění level, refL ne); starý záznam bez refL = level + 1
     const rref = (t) => (R[t] ? { L: Number(R[t].refL) || lvOf(t) + 1, cost: R[t].cost, sec: R[t].sec } : null);
     const mine = (p, t) => {
@@ -1414,7 +1428,6 @@
     const R = JSON.parse(JSON.stringify(acc0.research || {}));
     for (const r of Object.values(R)) if (r && typeof r === 'object') r.refL = Number(r.refL) || (Number(r.level) || 0) + 1; // kotva ceny se nehýbe
     const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
-    const STORE_RES = { metal_storage: 'metal', crystal_storage: 'crystal', deuterium_tank: 'deuterium' };
     for (const p of planets) for (const x of RES) if (!(p.cap[x] > 0)) p.cap[x] = radceCap(p.lv[STORE[x]] || 0);
     // planeta bez změřeného násobku (nová kolonie, chybějící data): medián ostatních planet, jinak 1
     const MUL = {};
@@ -1430,15 +1443,7 @@
     const add = (p, c, f, cap) => { for (const x of RES) { const v = (Number(c && c[x]) || 0) * f; if (v) p.stock[x] = cap ? Math.max(p.stock[x], Math.min(p.cap[x], p.stock[x] + v)) : p.stock[x] + v; } };
 
     // dokončená úroveň: příjem, energie a sklad planety; výzkum mění všechny planety
-    const lvUp = (p, t, L) => {
-      const old = p.lv[t] || 0;
-      if (!(L > old)) return;
-      p.lv[t] = L;
-      const res = MINE_RES[t];
-      if (res) { p.rate[res] += (radceProd(t, L) - radceProd(t, old)) * p.bonus[res]; p.energy -= radceEnergy(t, L) - radceEnergy(t, old); }
-      else if (t === 'solar_plant') p.energy += radceSolar(L, lvR('energy_technology')) - radceSolar(old, lvR('energy_technology'));
-      else if (STORE_RES[t]) p.cap[STORE_RES[t]] *= Math.pow(2, L - old);
-    };
+    const lvUp = (p, t, L) => radceUp(p, t, L, lvR('energy_technology'));
     const resUp = (t, L) => {
       const old = lvR(t);
       if (!(L > old)) return;
@@ -1454,7 +1459,8 @@
     // rozběhnuté stavby a výzkum: úroveň +1 v čase konce
     let jobs = [], rEnds = radceLaneEnds(acc0, now);
     const runR = {}; // výzkum, který právě běží nebo čeká ve frontě: konec
-    for (const p of planets) if (p.busyUntil > now && p.busyType) { const t = p.busyType; jobs.push({ end: p.busyUntil, run: () => lvUp(p, t, (p.lv[t] || 0) + 1) }); }
+    for (const p of planets) for (const q of p.queue || []) jobs.push({ end: q.end, run: () => lvUp(p, q.type, q.L) });
+    for (const p of planets) if (p.busyUntil > now && p.busyType && !(p.queue || []).length) { const t = p.busyType; jobs.push({ end: p.busyUntil, run: () => lvUp(p, t, (p.lv[t] || 0) + 1) }); }
     for (const [t, r] of Object.entries(R)) if (r && Number(r.busy) > now) { runR[t] = Number(r.busy); jobs.push({ end: Number(r.busy), run: () => resUp(t, Math.max(lvR(t) + 1, Number(r.to) || 0)) }); }
 
     // doba bez řádku hry: k = doba · (1 + roboti) · 2^nanity / (kov + krystal), medián ze známých řádků všech planet
@@ -1549,6 +1555,37 @@
     return { steps, curve };
   };
 
+  // Fronta budov: co zadat hned po sobě, dokud stačí suroviny a místa ve frontě. Úrovně stejné budovy = jedna položka (hra bere cílovou úroveň).
+  // Hra platí položku až při startu a co udělá, když suroviny chybí, nevíme: proto se počítá jen s tím, co na planetě leží teď.
+  const RADCE_QMAX = 10; // maxQueueSize stránky Budovy
+  const radceQueue = (planet, acc, slots) => {
+    const p = JSON.parse(JSON.stringify(planet)), et = Number((((acc || {}).research || {}).energy_technology || {}).level) || 0, list = [];
+    const A = { ...acc, all: (Array.isArray((acc || {}).all) && acc.all.length ? acc.all : [planet]).map((x) => (String(x.id) === String(p.id) ? p : x)) };
+    p.busyUntil = 0;
+    for (let n = 0; n < slots;) {
+      const acts = radceRank(radceActions(p, A)).filter((x) => x.kind === 'b'), m = acts.find((x) => x.gain > 0);
+      const can = (x) => RES.every((r) => x.cost[r] <= p.stock[r]), size = (x) => (x.chain || []).concat(x).reduce((s, y) => s + y.L - (p.lv[y.type] || 0), 0);
+      let a = acts[0];
+      if (m && a.roiH > 0 && can(m) && n + size(m) <= slots) a = m; // místa jsou vzácná: nejdřív doly (příjem i nejvíc bodů), levné budovy doplní zbytek; plný sklad má přednost
+      if (!a || !can(a)) break;
+      const go = (a.chain || []).concat(a), k = size(a);
+      if (!(k > 0) || n + k > slots) break;
+      for (const x of go) {
+        let e = list.find((y) => y.type === x.type);
+        if (!e) list.push(e = { kind: 'b', pid: p.id, type: x.type, L: 0, n: 0, cost: { metal: 0, crystal: 0, deuterium: 0 }, pts: 0 });
+        for (let L = (p.lv[x.type] || 0) + 1; L <= x.L; L++) {
+          const c = radcePrice(x.type, L, p.rows[x.type]).cost;
+          for (const r of RES) { p.stock[r] -= c[r]; e.cost[r] += c[r]; e.pts += c[r] / 1000; }
+          e.n++;
+        }
+        e.L = x.L;
+        radceUp(p, x.type, x.L, et);
+      }
+      n += k;
+    }
+    return list.sort((a, b) => (b.type === 'solar_plant') - (a.type === 'solar_plant')); // energie dřív než doly, které ji potřebují
+  };
+
   // Rádce růstu: „Teď“. Co má dělat každá planeta právě teď; stará nebo chybějící data = stale (todo „Otevři Budovy“).
   // state = { now, planets: Planet[], missing?: [{ id, name }], acc, cargo: [{ pid, at, res }] }. Čistá funkce, bez Date.now().
   const RADCE_STALE = 24 * 3.6e6, RADCE_WAIT = 7 * 24 * 3.6e6;
@@ -1596,8 +1633,12 @@
       if (busy) { it.busy = true; it.until = p.busyUntil; }
       // fronta výzkumu je zvláštní: domov zaneprázdněný budovou (ne laboratoří) může dál zadat výzkum
       const onlyR = busy && p === home && p.busyType !== 'research_lab';
-      if (busy && !onlyR) { items.push(it); continue; }
-      const can = radceRank(radceActions(p, accT)).filter((x) => (x.kind === 'r' || x.kind === 'col' ? !resBusy && ![x].concat(x.chain || []).some(running) && !(onlyR && (x.chain || []).some((c) => !(acc0.research || {})[c.type])) : !onlyR)); // řetěz s budovou (laboratoř) potřebuje i volnou stavbu, jako v simulaci
+      // známá fronta s volným místem: další stavby jdou přidat i za běhu (úrovně z fronty se berou jako hotové, jejich cena už je ze zásoby pryč)
+      const pend = busy ? (p.queue || []).length : 0, more = pend > 0 && pend < RADCE_QMAX;
+      if (busy && !onlyR && !more) { items.push(it); continue; }
+      const v = more ? JSON.parse(JSON.stringify(p)) : p, pays = (x) => ['metal', 'crystal', 'deuterium'].every((r) => x.cost[r] <= v.stock[r]);
+      if (more) { v.busyUntil = 0; for (const q of p.queue) radceUp(v, q.type, q.L, Number(((acc0.research || {}).energy_technology || {}).level) || 0); }
+      const can = radceRank(radceActions(v, accT)).filter((x) => (x.kind === 'r' || x.kind === 'col' ? (!busy || onlyR) && !resBusy && ![x].concat(x.chain || []).some(running) && !(onlyR && (x.chain || []).some((c) => !(acc0.research || {})[c.type])) : !busy || (more && pays(x)))); // řetěz s budovou (laboratoř) potřebuje i volnou stavbu, jako v simulaci
       const a = can[0];
       if (a) {
         it.act = a;
@@ -1612,7 +1653,14 @@
       const isR = (x) => x.kind === 'r' || x.kind === 'col';
       const b = a && !(it.waitMin > 0) && can.find((x) => isR(x) !== isR(a) && (x.kind === 'b' || isR(x)) && ![a, x].some((y) => (y.chain || []).some((c) => !(acc0.research || {})[c.type]))
         && ['metal', 'crystal', 'deuterium'].every((r) => a.cost[r] + x.cost[r] <= p.stock[r]));
-      if (b) items.push({ pid: p.id, name: p.name, act: b });
+      const second = b ? { pid: p.id, name: p.name, act: b } : null;
+      if (second) items.push(second);
+      const bi = [it, second].find((x) => x && x.act && x.act.kind === 'b' && !(x.waitMin > 0)), ri = [it, second].find((x) => x && x.act && isR(x.act) && !(x.waitMin > 0));
+      if (bi) {
+        const w = ri ? Object.assign({}, v, { stock: Object.fromEntries(['metal', 'crystal', 'deuterium'].map((r) => [r, v.stock[r] - ri.act.cost[r]])) }) : v; // suroviny na výzkum fronta nechá
+        bi.queue = radceQueue(w, accT, RADCE_QMAX - pend);
+        if (more) bi.add = true;
+      }
     }
     for (const m of Array.isArray(st.missing) ? st.missing : []) {
       if (!m) continue;
@@ -1627,9 +1675,10 @@
   };
   // Hlavní krok „Teď“ z radceNow().items: z hned proveditelných ten s nejvíc body, při shodě nejkratší návratnost (odměna mise vždy první);
   // jinak ten, na který se čeká nejkratší dobu. null = nic.
+  const radceItPts = (it) => (it.queue && it.queue.length ? it.queue.reduce((s, x) => s + x.pts, 0) : Number(it.act.pts) || 0); // body kroku, u fronty celé
   const radcePick = (items) => {
     const ok = (Array.isArray(items) ? items : []).filter((it) => it && it.act && !it.act.warn);
-    return ok.filter((it) => !(it.waitMin > 0)).sort((a, b) => (b.act.kind === 'claim') - (a.act.kind === 'claim') || (Number(b.act.pts) || 0) - (Number(a.act.pts) || 0) || a.act.roiH - b.act.roiH)[0] ||
+    return ok.filter((it) => !(it.waitMin > 0)).sort((a, b) => (b.act.kind === 'claim') - (a.act.kind === 'claim') || radceItPts(b) - radceItPts(a) || a.act.roiH - b.act.roiH)[0] ||
       ok.filter((it) => Number.isFinite(it.waitMin)).sort((a, b) => a.waitMin - b.waitMin)[0] || null;
   };
 
@@ -1695,6 +1744,8 @@
     for (const it of Array.isArray(items) ? items : []) {
       if (!it || typeof it !== 'object') continue;
       const r = { pid: it.pid, name: String(it.name == null ? '' : it.name), act: it.act && typeof it.act === 'object' ? it.act : null, min: 0 };
+      if (it.queue) r.queue = it.queue;
+      if (it.add) r.add = true;
       const w = Number(it.waitMin);
       if (it.stale) { r.kind = 'old'; r.miss = !!it.miss; }
       else if (!r.act && it.busy) { r.kind = 'busy'; r.min = Math.max(0, Math.ceil((Number(it.until) - now) / 6e4)) || 0; }
@@ -1706,7 +1757,7 @@
       rows.push(r);
     }
     const ord = { go: 0, soon: 1, wait: 1, busy: 1, none: 2, old: 3 };
-    rows.sort((a, b) => ord[a.kind] - ord[b.kind] || (a.act && a.act.kind === 'claim' ? -1 : 0) - (b.act && b.act.kind === 'claim' ? -1 : 0) || a.min - b.min);
+    rows.sort((a, b) => ord[a.kind] - ord[b.kind] || (a.act && a.act.kind === 'claim' ? -1 : 0) - (b.act && b.act.kind === 'claim' ? -1 : 0) || !!a.add - !!b.add || a.min - b.min);
     const ready = new Set(rows.filter((r) => r.kind === 'go' && r.act.kind !== 'claim').map((r) => String(r.pid))).size;
     const later = rows.filter((r) => r.min > 0).map((r) => r.min);
     // výzkum: jeden řádek na frontu, nejdřív běžící podle konce, potom volné
@@ -1739,11 +1790,12 @@
     const sc = (x, a, b) => (g(a) > 0 ? n(x) * g(b) / g(a) : 0);
     const rows = {};
     const busy = n(e.busy) > 0 ? n(e.busy) : 0, bt = busy && /^[a-z_]+$/.test(e.busyType || '') ? e.busyType : '';
+    const queue = busy && Array.isArray(e.queue) ? e.queue : [], top = {};
+    for (const q of queue) top[q.type] = Math.max(top[q.type] || 0, n(q.L));
     for (const [k, r0] of Object.entries(o.rows)) {
       const r = r0 && typeof r0 === 'object' ? r0 : {}, c = r.cost && typeof r.cost === 'object' ? r.cost : {};
       // cena, doba a „next“ patří k úrovni nl (Budovy: next_level = hotová + 1 + počet ve frontě), produkce k hotové úrovni
-      // shortcut: Impérium ukáže jen běžící položku fronty; další položky stejné budovy ve frontě cena nezná
-      const L0 = n(o.lv[k]), L = n(lv[k]), nl0 = n(r.nl) > L0 ? n(r.nl) : L0 + 1, nl = L + (bt === k ? 2 : 1);
+      const L0 = n(o.lv[k]), L = n(lv[k]), nl0 = n(r.nl) > L0 ? n(r.nl) : L0 + 1, nl = top[k] > L ? top[k] + 1 : L + (bt === k ? 2 : 1);
       const f = Math.pow(RADCE_COST_F[k] || 2, nl - nl0);
       rows[k] = {
         cost: { metal: Math.round(n(c.metal) * f), crystal: Math.round(n(c.crystal) * f), deuterium: Math.round(n(c.deuterium) * f) },
@@ -1752,7 +1804,7 @@
         en: L0 > 0 ? sc(r.en, L0, L) : sc(r.nextEn, nl0, L), nextEn: sc(r.nextEn, nl0, nl),
       };
     }
-    return Object.assign({}, o, { t, lv, rows, fill: e.fill || o.fill, stock: e.stock || o.stock, busy, busyType: bt });
+    return Object.assign({}, o, { t, lv, rows, fill: e.fill || o.fill, stock: e.stock || o.stock, busy, busyType: bt, queue, est: false });
   };
 
   // Rádce růstu: Impérium obnoví záznam výzkumu: úrovně a fronta. Cena (kotva refL) a podmínky zůstanou ze stránky Výzkum.
@@ -1819,6 +1871,7 @@
       const k0 = known.find((k) => String(k.id) === id);
       p.name = String(p.name || (k0 && k0.name) || '#' + id);
       if (p.t > 0) p.t += shift;
+      if (p.queue.length) p.busyUntil = Math.max(p.busyUntil, p.queue[p.queue.length - 1].end);
       // zásoba: novější čtení horní lišty nebo Impéria (cgplus:planets:) vyhrává; úrovně a stáří dál ze záznamu (p.t)
       const lr = obj(pl[id]), ls = obj(lr.s), lt = num(lr.t) + shift;
       const s0 = lt > p.t && lt <= now && RS.every((x) => typeof ls[x] === 'number' && ls[x] >= 0) ? { t: lt, s: res(ls) } : { t: p.t, s: res(p.stock) };
@@ -1831,11 +1884,15 @@
         p.busyUntil = tb;
       }
       // stavba ze záznamu už skončila, úrovně jsou staré: planeta potřebuje nová data z Budov, nic za ni nehádat
-      if (p.busyType && p.busyUntil > 0 && p.busyUntil <= now) p.t = 0;
+      // (se známou frontou víme, co se postavilo: úrovně se zvednou níž)
+      if (p.busyType && p.busyUntil > 0 && p.busyUntil <= now && !p.queue.length) p.t = 0;
       // ikonka hry v seznamu planet je živá: staví, ale konec neznám → stará data; nestaví → uložená stavba je zrušená
       const ic = obj(s.icon)[id];
       if (ic === true && !(p.busyUntil > now)) p.t = 0;
-      if (ic === false && p.busyUntil > now) { p.busyUntil = 0; p.busyType = ''; }
+      if (ic === false && p.busyUntil > now) {
+        if (r.est) p.t = 0; // časy víc položek byly jen odhad: fronta mohla doběhnout dřív
+        p.busyUntil = 0; p.busyType = ''; p.queue = p.queue.filter((q) => q.end <= now);
+      }
       planets.push(p);
     }
     // souřadnice ze jména záznamu (bez seznamu planet): přednost má záznam s doly (měsíc doly nemá jako v OGame; ve hře neověřeno)
@@ -1875,6 +1932,18 @@
       // výzkum ze záznamu už doběhl: úroveň +1, cena dál ze své kotvy refL
       if (r.busy > 0 && r.busy <= now) { r.level = Math.max(r.level + 1, r.to); r.busy = 0; }
       research[t] = r;
+    }
+    // fronta budov: hotové položky zvednou úroveň; co při čtení zásoby ještě nezačalo, ze zásoby odečti (hra platí až při startu)
+    for (const p of planets) {
+      const q = p.queue, t0 = stock0.get(p).t;
+      if (!q.length) continue;
+      q.forEach((x, i) => {
+        const c = i && q[i - 1].end > t0 ? radcePrice(x.type, x.L, p.rows[x.type]) : null;
+        if (c) for (const r of RS) p.stock[r] = Math.max(0, p.stock[r] - c.cost[r]);
+        if (x.end <= now) radceUp(p, x.type, x.L, research.energy_technology ? research.energy_technology.level : 0);
+      });
+      p.queue = q.filter((x) => x.end > now);
+      p.busyType = p.queue.length ? p.queue[0].type : '';
     }
     const m = obj(s.m), cl = m.claim && typeof m.claim === 'object' && !Array.isArray(m.claim) ? m.claim : null;
     const mission = {
@@ -2192,7 +2261,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2443,6 +2512,9 @@
     .cgp-wgr+.cgp-wgr{border-top:1px solid rgba(240,246,252,.07)}
     .cgp-side .cgp-wgn,.cgp-wgp .cgp-wgn{display:flex;width:100%;min-width:0;align-items:baseline;gap:8px;padding:6px 4px;border-radius:7px;text-align:left}
     .cgp-side button.cgp-wgn:hover,.cgp-wgp button.cgp-wgn:hover,.cgp-wgr.hl>.cgp-wgn{background:rgba(88,166,255,.13)}
+    .cgp-side a.cgp-wgn,.cgp-wgp a.cgp-wgn{flex-wrap:wrap;color:inherit;text-decoration:none}
+    .cgp-side a.cgp-wgn:hover,.cgp-wgp a.cgp-wgn:hover,.cgp-side a.cgp-wgn:focus-visible,.cgp-wgp a.cgp-wgn:focus-visible{background:rgba(88,166,255,.13)}
+    .cgp-wl .cgp-wgn .m{order:3;flex:1 0 100%;box-sizing:border-box;padding-left:16px;white-space:normal}
     .cgp-wgn .d{width:8px;height:8px;border-radius:50%;flex:none;align-self:center}
     .cgp-wgn .n{white-space:nowrap}
     .cgp-wgn .m{color:#9aa4af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -2494,6 +2566,7 @@
     .cgp-side.small .cgp-wgb{padding:0 6px 8px}
     .cgp-side.small .cgp-wgn{gap:5px}
     .cgp-side.small .cgp-wgr:not(.cgp-hr) .cgp-wgn .m{display:none}
+    .cgp-side.small .cgp-wgr.cgp-wl:not(.cgp-hr) .cgp-wgn .m{display:block;padding-left:0}
     .cgp-side.small .cgp-wgn .n{white-space:normal;min-width:0}
     .cgp-side.small .cgp-hr .cgp-wgn .n{flex:none}
     .cgp-side.small .cgp-wgd dl,.cgp-side.small .cgp-wgd .a{padding-left:6px}
@@ -4313,10 +4386,21 @@
     let busy = 0;
     if (busyType) {
       const tEnd = Number((loadTimers()[pl.id] || {}).building) || 0;
-      busy = tEnd > nowAbs() ? tEnd : nowAbs() + rows[busyType].sec * 1000;
+      busy = tEnd > nowAbs() ? tEnd : 0;
     }
+    // celá fronta: hotová úroveň + 1 až effective_level (úroveň i s frontou). Doba řádku patří k next_level, starší úrovně jsou kratší.
+    // shortcut: pořadí různých budov ve frontě a vliv robotů nečteme, časy dalších položek jsou odhad (est); přesné má Impérium
+    const queue = [];
+    data.slice().sort((a, b) => ((b && b.type) === busyType) - ((a && a.type) === busyType)).forEach((b) => {
+      const r = b && rows[b.type];
+      if (!r) return;
+      for (let L = lv[b.type] + 1; L <= num(b.effective_level) && queue.length < RADCE_QMAX; L++) queue.push({ type: b.type, L, sec: r.sec * Math.pow(RADCE_COST_F[b.type] || 2, L - (r.nl || L)) });
+    });
+    if (busyType && !busy) busy = nowAbs() + (queue.length ? queue[0].sec : rows[busyType].sec) * 1000;
+    let end = busy;
+    queue.forEach((q, i) => { end = i || !busy ? (end || nowAbs()) + q.sec * 1000 : busy; q.end = end; delete q.sec; });
     const all = loadObj(RADCE_KEY('b'));
-    all[pl.id] = { t: Date.now(), pn: pl.label, lv, rows, fill, stock, busy, busyType, names };
+    all[pl.id] = { t: Date.now(), pn: pl.label, lv, rows, fill, stock, busy, busyType, names, queue, est: queue.length > 1 };
     saveObj(RADCE_KEY('b'), all);
   }
 
@@ -4331,6 +4415,26 @@
       if (id && Number.isFinite(e)) { out[id] = { energy: e }; n++; }
     });
     if (n) saveObj(RADCE_KEY('e'), out);
+  }
+
+  // Impérium: položky fronty z bubliny u odpočtu: [{ type ('' = neznámé jméno), L, end }]. Časy v bublině jsou text v hodinách serveru:
+  // konec položky = odpočet první položky + rozdíl časů v bublině.
+  const radceNorm = (s) => String(s || '').replace(/\u00AD/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  function empQueue(cd, byName) {
+    const end0 = Number(cd && cd.getAttribute('data-target')) || 0, out = [];
+    if (!(end0 > 0)) return out;
+    // DOMParser: obsah bubliny se jen čte, nic z něj se nespustí ani nenačte
+    const tip = cd.closest('[data-tooltip-rich]'), doc = tip ? new DOMParser().parseFromString(tip.getAttribute('data-tooltip-rich') || '', 'text/html') : null;
+    const sp = doc ? [...doc.querySelectorAll('div[style*="grid"] > span')] : [];
+    const ts = (s) => { const m = /(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN; };
+    let t0 = NaN;
+    for (let i = 0; i + 1 < sp.length; i += 2) {
+      const t = ts(sp[i + 1].textContent);
+      if (Number.isNaN(t0)) t0 = t;
+      if (!Number.isFinite(t - t0)) continue;
+      out.push({ type: byName[radceNorm(sp[i].firstChild ? sp[i].firstChild.textContent : '')] || '', L: parseInt((/(\d+)\s*$/.exec(sp[i].textContent) || [])[1], 10) || 0, end: end0 + (t - t0) });
+    }
+    return out;
   }
 
   // Impérium: obnoví záznam každé planety, která už má záznam z Budov (ceny). Úrovně, zásoba, příjem, sklady a stavební fronta.
@@ -4349,7 +4453,9 @@
       const fill = {}, stock = {};
       RES.forEach((k, j) => { fill[k] = { rate: r[j][i], cap: c[j][i] }; stock[k] = s[j][i]; });
       const cd = qc[i].querySelector('.empire-queue-countdown'), ic = cd && cd.parentElement.querySelector('.building-icon');
-      const rec = radceFromEmpire(all[id], { lv: lvs[id], fill, stock, busy: Number(cd && cd.getAttribute('data-target')) || 0, busyType: ic ? ic.classList[1] : '' }, t);
+      const names = Object.fromEntries(Object.entries((all[id] && all[id].names) || {}).map(([k, nm]) => [radceNorm(nm), k])), queue = empQueue(cd, names);
+      const rec = radceFromEmpire(all[id], { lv: lvs[id], fill, stock, busy: Number(cd && cd.getAttribute('data-target')) || 0, busyType: ic ? ic.classList[1] : '',
+        queue: queue.every((q) => q.type && q.L > 0) ? queue : [] }, t); // neznámá položka: raději žádná fronta než půlka
       if (rec) all[id] = rec;
     });
     saveObj(RADCE_KEY('b'), all);
@@ -4357,7 +4463,7 @@
 
   // Impérium: úrovně výzkumů (buňka Součet) a fronta výzkumu (bublina u odpočtu: názvy, úrovně a časy konce položek).
   function recordRadceResearchFromEmpire(allRows, base) {
-    const lv = {}, byName = {}, norm = (s) => String(s || '').replace(/­/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const lv = {}, byName = {}, norm = radceNorm;
     allRows.forEach((r) => {
       const ic = r.querySelector('.empire-label-cell .research-icon'), c = r.querySelector('.empire-value-cell'), k = ic && ic.classList[1];
       if (!k || !/^[a-z_]+$/.test(k) || !c) return;
@@ -4369,18 +4475,9 @@
     if (!Object.keys(lv).length || !q) return; // bez fronty nevíme, co běží: nic neukládat
     const busy = {}, to = {}, ends = [], cd = q.querySelector('.empire-queue-countdown'), end0 = Number(cd && cd.getAttribute('data-target')) || 0;
     if (end0 > 0) {
-      // časy v bublině jsou text v hodinách serveru: konec položky = odpočet první položky + rozdíl časů v bublině
-      // DOMParser: obsah bubliny se jen čte, nic z něj se nespustí ani nenačte
-      const tip = cd.closest('[data-tooltip-rich]'), doc = tip ? new DOMParser().parseFromString(tip.getAttribute('data-tooltip-rich') || '', 'text/html') : null;
-      const sp = doc ? [...doc.querySelectorAll('div[style*="grid"] > span')] : [];
-      const ts = (s) => { const m = /(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN; };
-      let t0 = NaN;
-      for (let i = 0; i + 1 < sp.length; i += 2) {
-        const k = byName[norm(sp[i].firstChild ? sp[i].firstChild.textContent : '')], t = ts(sp[i + 1].textContent);
-        if (Number.isNaN(t0)) t0 = t;
-        if (!Number.isFinite(t - t0)) continue;
-        ends.push(end0 + (t - t0));
-        if (k) { busy[k] = end0 + (t - t0); to[k] = parseInt((/(\d+)\s*$/.exec(sp[i].textContent) || [])[1], 10) || 0; } // víc úrovní stejného výzkumu: platí poslední
+      for (const q of empQueue(cd, byName)) {
+        ends.push(q.end);
+        if (q.type) { busy[q.type] = q.end; to[q.type] = q.L; } // víc úrovní stejného výzkumu: platí poslední
       }
       const k0 = cd.parentElement.querySelector('.research-icon')?.classList[1]; // bez bubliny aspoň první položka podle ikonky
       if (k0 && !busy[k0]) busy[k0] = end0;
@@ -4470,11 +4567,14 @@
     if (a.kind === 'kol') return 'Kolonizace nové planety';
     return typeof a.why === 'string' && a.why ? a.why : 'Krok plánu';
   };
-  // jen odkaz na stránku hry (pravidlo 7); highlight rozbliká budovu, stejně jako Plán planety
+  // celý krok: u fronty všechny budovy s cílovou úrovní, „Loděnice na 16 (3 úrovně), Důl na kov 51“
+  const radceWhat = (it) => (it.queue && it.queue.length ? it.queue.map((x) => (x.n > 1 ? radceLabel(x).replace(/ (\d+)$/, ' na $1') + ' (' + plural(x.n, 'úroveň', 'úrovně', 'úrovní') + ')' : radceLabel(x))).join(', ') : radceLabel(it.act));
+  const radceFirst = (it) => (it.queue && it.queue[0]) || it.act;
+  // jen odkaz na stránku hry (pravidlo 7); highlight budovu ve hře rovnou otevře, #cgp-lv vyplní její cílovou úroveň (radceFill)
   const radceHref = (a) => {
     const pid = /^\d+$/.test(String(a.pid)) ? String(a.pid) : '';
     const q = pid ? '?planet=' + pid + (/^[a-z_]+$/.test(a.type || '') ? '&highlight=' + a.type : '') : '';
-    if (a.kind === 'b') return pid ? '/' + UNI + '/buildings' + q : '';
+    if (a.kind === 'b') return pid ? '/' + UNI + '/buildings' + q + (q.includes('&') && a.L > 0 ? '#cgp-lv=' + a.type + ':' + a.L : '') : '';
     if (a.kind === 'e') return '/' + UNI + '/empire#cgp-radce'; // Impérium načte stavy planet a rádce se tam sám otevře
     if (a.kind === 'r' || a.kind === 'col') return '/' + UNI + '/researches' + q;
     if (a.kind === 'claim' || a.kind === 'mis') return '/' + UNI + '/leveling';
@@ -4482,6 +4582,20 @@
     if (a.kind === 'kol') return '/' + UNI + '/galaxy';
     return '';
   };
+  // Budovy z odkazu rádce: otevře budovu a vyplní cílovou úroveň. Vylepšit klikáš ty (pravidlo 7).
+  function radceFill() {
+    const go = () => {
+      const m = /^#cgp-lv=([a-z_]+):(\d{1,2})$/.exec(location.hash);
+      if (!m) return;
+      history.replaceState(history.state, '', location.pathname + location.search); // po F5 nebo zadání už nevyplňovat
+      const tile = [...document.querySelectorAll('.custom-grid-item[data-type]')].find((x) => x.dataset.type === m[1]), input = document.getElementById('detail-target-level');
+      if (!tile || !input || typeof window.selectBuilding !== 'function') return;
+      if (!tile.classList.contains('selected')) window.selectBuilding(m[1]); // druhé zavolání by detail zavřelo
+      if (Number(m[2]) >= (Number(input.min) || 1)) { input.value = m[2]; safeRender(); } // nižší = už je ve frontě
+    };
+    addEventListener('hashchange', go); // klik na odkaz, když už na Budovách jsi
+    go();
+  }
   // Jeden klik: Impérium (stavy všech planet) a zpátky do rádce s čerstvými daty
   const radceLoad = (cls) => {
     const a = el('a', cls, '⟳ Načíst stavy planet');
@@ -4544,7 +4658,7 @@
       const it = pick(), { idle } = idleOf(nowAbs());
       const ready = !!it && !(it.waitMin > 0);
       cap.className = 'radce ' + (ready ? 'go' : 'soon');
-      cap.textContent = it ? '▶ ' + (ready ? 'Teď' : radceWait(it.waitMin).replace(/^z/, 'Z')) + ': ' + radceLabel(it.act) + ' · ' + radceShort(it.name)
+      cap.textContent = it ? '▶ ' + (ready ? 'Teď' : radceWait(it.waitMin).replace(/^z/, 'Z')) + ': ' + radceLabel(radceFirst(it)) + ' · ' + radceShort(it.name)
         : idle.length ? stoji(idle)
           : out.todo.length ? '▶ ' + out.todo[0] : !st.planets.length ? '▶ Rádce: otevři Budovy planety' : '▶ Fronty běží';
       cap.title = 'Rádce růstu: co dělat teď (odhad). Klik otevře plán na 7 dní.';
@@ -4611,14 +4725,16 @@
       // Teď: hlavní krok v zeleném rámečku, ostatní planety pod ním
       const main = pick();
       if (main) run(() => {
-        const a = main.act, href = radceHref(a);
+        const a = main.act, first = radceFirst(main), q = main.queue || [], many = q.length > 1 || (q[0] && q[0].n > 1), href = radceHref(first);
         const nb = el(href ? 'a' : 'div', 'cgp-rd-now');
         if (href) { nb.href = href; nb.setAttribute('data-k', 'now'); }
-        const meta = [msu(a.cost) > 0 ? 'Cena ' + resText(a.cost).replace(/[.]$/, '') + '.' : '', main.waitMin > 0 ? 'Suroviny budou ' + radceWait(main.waitMin) + '.' : '',
-          Number.isFinite(a.roiH) && a.roiH > 0 && a.gain > 0 ? 'Vrátí se za ' + fmtDur(a.roiH) + '.' : '', a.gain > 0 ? 'Potom příjem +' + short(a.gain) + ' / h.' : ''].filter(Boolean).join(' ');
-        nb.append(...[el('b', '', (main.waitMin > 0 ? 'Další' : 'Teď') + ': ' + radceLabel(a) + ' · ' + main.name), meta ? el('span', '', meta) : null,
-          typeof a.why === 'string' && a.why !== radceLabel(a) ? el('span', '', a.why) : null].filter(Boolean));
+        const sum = many ? Object.fromEntries(RES.map((r) => [r, q.reduce((s, x) => s + x.cost[r], 0)])) : a.cost;
+        const meta = [msu(sum) > 0 ? (many ? 'Cena celé fronty ' : 'Cena ') + resText(sum).replace(/[.]$/, '') + '.' : '', main.waitMin > 0 ? 'Suroviny budou ' + radceWait(main.waitMin) + '.' : '',
+          !many && Number.isFinite(a.roiH) && a.roiH > 0 && a.gain > 0 ? 'Vrátí se za ' + fmtDur(a.roiH) + '.' : '', !many && a.gain > 0 ? 'Potom příjem +' + short(a.gain) + ' / h.' : ''].filter(Boolean).join(' ');
+        nb.append(...[el('b', '', (main.waitMin > 0 ? 'Další' : main.add ? 'Přidej do fronty' : 'Teď') + ': ' + (many ? 'fronta budov' : radceLabel(first)) + ' · ' + main.name), meta ? el('span', '', meta) : null,
+          !many && typeof a.why === 'string' && a.why !== radceLabel(a) ? el('span', '', a.why) : null].filter(Boolean));
         kids.push(nb);
+        if (many) q.forEach((x, i) => kids.push(row('q' + i, radceHref(x), String(i + 1), radceWhat({ queue: [x] }), '', resText(x.cost), radcePts(x.pts))));
       });
       const rest = out.items.filter((it) => it !== main);
       if (rest.length) {
@@ -4628,7 +4744,7 @@
           if (it.stale) { kids.push(it.miss ? row(k, radceHref({ kind: 'b', pid: it.pid }), '', 'Otevři Budovy planety', it.name, 'chybí data', '') : row(k, radceHref({ kind: 'e' }), '', 'Otevři Impérium', it.name, 'stará data', '')); return; }
           if (it.act) {
             const a = it.act;
-            kids.push(row(k, radceHref(a), '', radceLabel(a), it.name, a.warn ? 'počkej' : it.waitMin > 0 ? radceWait(it.waitMin) : 'hned', a.pts > 0 ? radcePts(a.pts) : '', a.warn));
+            kids.push(row(k, radceHref(radceFirst(it)), '', radceWhat(it), it.name, a.warn ? 'počkej' : it.waitMin > 0 ? radceWait(it.waitMin) : it.add ? 'do fronty' : 'hned', a.pts > 0 ? radcePts(radceItPts(it)) : '', a.warn));
             return;
           }
           kids.push(row(k, radceHref({ kind: 'b', pid: it.pid }), '', it.busy ? 'Staví' : 'Nic výhodného', it.name, it.busy && it.until ? 'do ' + hms(it.until).slice(0, 5) : '', ''));
@@ -4708,7 +4824,7 @@
         const lb = el(href ? 'a' : 'span', 'lb');
         if (href) { lb.href = href; lb.setAttribute('data-k', k); }
         if (bold) lb.append(el('b', '', bold));
-        if (rest) lb.append(el('span', '', rest));
+        if (rest) { lb.append(el('span', '', rest)); lb.title = rest; }
         // popisek vpravo od tečky; u konce osy vlevo od ní, ať nepřeteče
         if (cls === 'none' || cls === 'old') lb.style.left = '0px';
         else if (px > 55) lb.style.right = 'calc(' + (100 - px).toFixed(2) + '% + 12px)';
@@ -4724,7 +4840,7 @@
         if (r.kind === 'old') { kids.push(r.miss ? lane('old', nm, co, 0, '', 'Chybí data. Otevři jednou Budovy.', bHref, k) : lane('old', nm, co, 0, '', 'Data jsou stará. Otevři Impérium.', radceHref({ kind: 'e' }), k)); return; }
         if (r.kind === 'busy') { kids.push(lane('busy', nm, co, r.min, 'staví', 'volno ' + radceWait(r.min), bHref, k)); return; }
         if (r.kind === 'none') { kids.push(lane('none', nm, co, 0, '', r.why + (r.act ? ': ' + radceLabel(r.act) : ''), r.act ? radceHref(r.act) : bHref, k)); return; }
-        kids.push(lane(r.kind, nm, co, r.min, r.kind === 'go' ? 'teď' : radceWait(r.min), radceLabel(r.act), radceHref(r.act), k));
+        kids.push(lane(r.kind, nm, co, r.min, r.kind === 'go' ? (r.add ? 'přidej' : 'teď') : radceWait(r.min), radceWhat(r), radceHref(radceFirst(r)), k));
       }));
       run(() => {
         ax.research.forEach((R, i) => {
@@ -9142,11 +9258,12 @@
     // hra ukazuje čas UTC; když jdou tvoje hodiny jinak, řekni obojí
     const times = (text, at) => (new Date(at).getTimezoneOffset() ? [[text + ' (tvůj čas)', clock(at)], [text + ' (čas hry)', hms(at)]] : [[text, clock(at)]]);
     const opened = {}; // rozbalené řádky: pamatují se do obnovení stránky
-    // Řádek: klik ukáže podrobnosti dl [[název, hodnota]] a odkazy [[text, adresa]]. Bez nich je to jen text.
-    const row = (k, dot, name, mut, t, dl = [], links = [], on = false) => {
+    // Řádek: klik ukáže podrobnosti dl [[název, hodnota]] a odkazy [[text, adresa]]. Bez nich je to jen text. S href je celý řádek odkaz do hry.
+    const row = (k, dot, name, mut, t, dl = [], links = [], on = false, href = '') => {
       const r = el('div', 'cgp-wgr'), hrefs = links.filter((x) => x[1]), has = dl.length || hrefs.length;
       const set = (o) => { r.classList.toggle('on', o); b.setAttribute('aria-expanded', String(o)); };
-      const b = has ? btn('cgp-wgn', null, '', 'r:' + k, () => { opened[k] = !r.classList.contains('on'); set(opened[k]); }) : el('div', 'cgp-wgn');
+      const b = has ? btn('cgp-wgn', null, '', 'r:' + k, () => { opened[k] = !r.classList.contains('on'); set(opened[k]); }) : el(href ? 'a' : 'div', 'cgp-wgn');
+      if (href) { b.href = href; b.dataset.k = 'r:' + k; r.classList.add('cgp-wl'); }
       if (dot) { const d = el('span', 'd'); d.style.background = dot; b.append(d); }
       b.append(el('span', 'n', name));
       if (mut) { const m = el('span', 'm', mut); m.title = mut; b.append(m); }
@@ -9254,15 +9371,16 @@
         if (!st.planets.length) return { num: () => '?', rows: () => [note('Rádce zatím nemá data. Otevři Budovy planety.')] };
         const ax = radceAxis(st, radceNow(st).items);
         const C = { go: '#e3b341', soon: '#3fb950', wait: '#3fb950', busy: '#58a6ff', none: '#8b949e', old: '#8b949e' };
-        const bare = (min) => radceWait(min).replace(/^za /, '');
+        const bare = (min) => radceWait(min).replace(/^za /, ''), me = String(activePlanet().id), here = (r) => r.kind === 'go' && String(r.pid) === me;
         return {
           cls: ax.ready ? 'warn' : '',
           num: () => (ax.ready ? 'teď' : ax.nextMin ? bare(ax.nextMin) : '–'),
           sum: () => (ax.ready ? ax.ready + (ax.ready === 1 ? ' planeta' : ax.ready < 5 ? ' planety' : ' planet') + ' teď' : ''),
-          rows: () => [...ax.rows.slice(0, 5).map((r) => {
-            const t = r.kind === 'go' ? 'teď' : r.kind === 'soon' || r.kind === 'wait' ? radceWait(r.min) : r.kind === 'busy' ? 'volno za ' + bare(r.min) : r.kind === 'old' ? 'stará data' : '';
-            const what = r.act ? radceLabel(r.act) : r.why || '';
-            return row('d' + r.pid + what, C[r.kind], radceShort(r.name), what, t, r.act ? [['Krok', what]] : [], r.act ? [['Otevřít stránku', radceHref(r.act)]] : []);
+          // otevřená planeta první: po zadání jedné budovy je další krok její fronty hned po ruce
+          rows: () => [...ax.rows.slice().sort((a, b) => here(b) - here(a)).slice(0, 5).map((r) => {
+            const t = r.kind === 'go' ? (r.add ? 'do fronty' : 'teď') : r.kind === 'soon' || r.kind === 'wait' ? radceWait(r.min) : r.kind === 'busy' ? 'volno za ' + bare(r.min) : r.kind === 'old' ? 'stará data' : '';
+            const what = r.act ? radceWhat(r) : r.why || '';
+            return row('d' + r.pid + what, C[r.kind], radceShort(r.name), what, t, [], [], false, r.act ? radceHref(radceFirst(r)) : radceHref(r.kind === 'old' && !r.miss ? { kind: 'e' } : { kind: 'b', pid: r.pid }));
           }), radceLoad('cgp-wge')],
         };
       },
@@ -9804,7 +9922,7 @@
   if (PAGE === 'fleet' && isOn('layout')) run(fleetLayout); // až po ostatních CG+ prvcích Flotily
   // Rádce růstu: sběr dat jen se zapnutým rádcem
   if (RADCE_ON) {
-    if (PAGE === 'buildings') run(recordRadceBuildings);
+    if (PAGE === 'buildings') { run(recordRadceBuildings); run(radceFill); }
     if (PAGE === 'empire') run(recordRadceEnergy);
     if (PAGE === 'researches' || PAGE === 'researches/ships') run(recordRadceResearch);
     if (PAGE === 'leveling') run(recordRadceMissions);
