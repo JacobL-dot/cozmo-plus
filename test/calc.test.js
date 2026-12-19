@@ -1420,6 +1420,30 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.ok(wn.items[0].act.warn, 'claim zachovává warn');
 }
 
+// Rádce růstu: planety vynechané hráčem (1.58.0)
+{
+  const { radceStateOf, radceNow, radceSim } = require('../cozmo-plus.user.js');
+  const NOW = 1.8e12, res = { metal: 1e7, crystal: 1e7, deuterium: 1e7 };
+  const rec = (pn, lab) => ({ t: NOW, pn, lv: { metal_mine: 10, crystal_mine: 8, deuterium_synthesizer: 5, solar_plant: 12, research_lab: lab },
+    fill: { metal: { rate: 3000, cap: 1e8 }, crystal: { rate: 1500, cap: 1e8 }, deuterium: { rate: 800, cap: 1e8 } }, stock: res });
+  const known = [{ id: '3', name: 'C', coord: '1:2:5' }, { id: '1', name: 'A', coord: '1:2:3' }, { id: '2', name: 'B', coord: '1:2:4' }, { id: '4', name: 'D', coord: '1:2:6' }];
+  const st = (skip) => radceStateOf({ b: { 1: rec('A', 50), 2: rec('B', 60), 3: rec('C', 1) }, known, skip, r: { t: NOW, list: { energy_technology: { level: 1, cost: { metal: 0, crystal: 800, deuterium: 400 }, sec: 60 } } } }, NOW);
+  const ids = (s) => [...new Set(radceNow(s).items.map((i) => String(i.pid)))].sort().join();
+  assert.strictEqual(ids(st(null)), '1,2,3,4');
+  const s = st({ 1: 1, 4: 1, 99: 1 });
+  assert.strictEqual(ids(s), '2,3', 'vynechaná planeta ani výzva otevřít její Budovy');
+  assert.ok(!radceNow(s).todo.some((t) => /planety D/.test(t)));
+  assert.deepStrictEqual(s.every.map((p) => [p.id, p.skip]), [['3', false], ['1', true], ['2', false], ['4', true]], 'seznam k odkliknutí v pořadí hry');
+  assert.ok(radceSim(s).steps.length && radceSim(s).steps.every((x) => ['2', '3'].includes(String(x.pid))), 'ani plán na 7 dní');
+  assert.strictEqual(s.acc.planets, 4, 'účet má dál 4 planety');
+  const labs = (skip) => radceStateOf({ b: { 1: rec('A', 60), 2: rec('B', 60), 3: rec('C', 60), 4: rec('D', 60) }, known, skip }, NOW).acc.q;
+  assert.deepStrictEqual([labs({ 1: 1 }), labs({ 1: 1, 2: 1, 3: 1 })], [2, 2], '240 úrovní laboratoří = dál 2 fronty výzkumu');
+  assert.deepStrictEqual(st({}), st(null));
+  const none = st({ 1: 1, 2: 1, 3: 1, 4: 1 });
+  assert.deepStrictEqual([radceNow(none).items, radceNow(none).todo[0], radceSim(none).steps], [[], 'Vynechal jsi všechny planety', []]);
+  ['x', [1], 5].forEach((bad) => assert.strictEqual(ids(st(bad)), '1,2,3,4', 'vadný záznam = nic nevynechat'));
+}
+
 // Rádce růstu, úkol 7: state z uložených záznamů (radceStateOf)
 {
   const { radceStateOf, radceNow, radceSim } = require('../cozmo-plus.user.js');
@@ -2128,6 +2152,10 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const one = rebuildTake(rebuildTake({}, all, 'destroyer', 150, dayNo(Y.t)), all, 'destroyer', 50, dayNo(T));
   assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'jen vybraný den, zbytek objednávky jiný den neodškrtne');
   assert.deepStrictEqual(lostList(rebuildLeft(all, one)), [['destroyer', 347, 197], ['reaper', 2, 2]]);
+  // víc dnů najednou (1.57.0): od nejstaršího boje, den mimo výběr zůstane
+  const Z = { ...Y, id: '6', t: T - 2 * D, ships: { destroyer: 10 } }, three = [...all, Z];
+  assert.deepStrictEqual(rebuildTake({}, three, 'destroyer', 150, dayNo(Y.t), dayNo(T)), { 4: { destroyer: 100 }, 1: { destroyer: 50 } });
+  assert.deepStrictEqual(rebuildTake({}, three, 'destroyer', 357, dayNo(Z.t), dayNo(T)), { 6: { destroyer: 10 }, 4: { destroyer: 100 }, 1: { destroyer: 247 } });
   const full = rebuildTake(one, all, 'destroyer', 9999, dayNo(T));
   assert.deepStrictEqual(full, { 4: { destroyer: 100 }, 1: { destroyer: 247 } }, 'víc kusů než ztrát nepřeteče');
   assert.deepStrictEqual(lostList(rebuildLeft(all, full)), [['destroyer', 347, 0], ['reaper', 2, 2]]);

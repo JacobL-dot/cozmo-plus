@@ -1,5 +1,14 @@
 # Changelog – CozmoGame Plus
 
+## 1.58.0 – 2026-12-19
+- **Rádce: vynechat planetu.** V okně rádce rozklikni „Počítám všechny planety“ a klikni na planetu, kterou nechceš. Rádce ji přestane radit v okně, v horní liště i ve widgetu a nepočítá s ní ani v plánu na 7 dní. Dalším klikem ji vrátíš.
+- Vynechané planety si doplněk pamatuje pro každý server zvlášť. Jsou i v záloze.
+
+## 1.57.0 – 2026-12-19
+- **Loděnice: víc dnů najednou.** V kalendáři 📅 přejeď myší se stisknutým tlačítkem přes dny, třeba přes poslední 3. Pod kalendářem se sečtou zničené lodě ze všech vybraných dnů. Klik na loď vyplní součet, Postavit klikáš ty.
+- Když při tažení najedeš na ‹ nebo ›, kalendář otočí měsíc a výběr pokračuje. Z klávesnice: Shift + Enter na druhém dni (myší Shift + klik).
+- Po objednávce se lodě odečtou od nejstaršího vybraného dne a výběr dnů zůstane.
+
 ## 1.56.0 – 2026-12-19
 - **Rychlost:** start doplňku na stránce je zhruba 2 až 3× rychlejší (Flotila ze 112–153 ms na 37–56 ms, Budovy ze 130–231 ms na 48–98 ms). Měřeno ve hře s rádcem zapnutým.
 - **Rádce počítá plán na 7 dní, až když otevřeš okno.** Dřív ho počítal při každém načtení stránky a pak každou minutu. Kapsle nahoře a boční widget teď sdílí jeden výpočet.

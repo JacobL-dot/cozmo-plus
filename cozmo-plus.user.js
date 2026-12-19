@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.56.0
+// @version      1.58.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1589,11 +1589,13 @@
   // Rádce růstu: „Teď“. Co má dělat každá planeta právě teď; stará nebo chybějící data = stale (todo „Otevři Budovy“).
   // state = { now, planets: Planet[], missing?: [{ id, name }], acc, cargo: [{ pid, at, res }] }. Čistá funkce, bez Date.now().
   const RADCE_STALE = 24 * 3.6e6, RADCE_WAIT = 7 * 24 * 3.6e6;
+  const RADCE_NONE = 'Vynechal jsi všechny planety';
   const radceNow = (state) => {
     const st = state || {}, now = Number(st.now) || 0, acc0 = st.acc || {};
     const planets = (Array.isArray(st.planets) ? st.planets : []).filter(Boolean);
     const cargo = (Array.isArray(st.cargo) ? st.cargo : []).filter((c) => c && Number(c.at) > now);
     const items = [], todo = [];
+    if (!planets.length && (st.every || []).length && st.every.every((p) => p.skip)) todo.push(RADCE_NONE);
     // all = všechny planety (i stale), ať je domov v radceNow a radceActions tentýž
     const accT = { research: acc0.research, planets: acc0.planets, maxPlanets: acc0.maxPlanets, mission: acc0.mission, academy: acc0.academy, all: planets, now, style: acc0.style };
     const STORE = { metal: 'metal_storage', crystal: 'crystal_storage', deuterium: 'deuterium_tank' };
@@ -1963,12 +1965,15 @@
       const days = obj(s.days), list = [1, 2, 3].map((i) => days[shiftDay(today, -i)]).filter((d) => d && typeof d === 'object' && !Array.isArray(d)).map(fixDay);
       if (list.length) { const t = dayTotal(sumDays(list)); for (const x of RS) loot[x] = Math.max(0, t[x] / list.length); }
     }
-    if (planets.some((p) => !(String(p.id) in e)) || (num(e.t) > 0 && num(e.t) + shift < now - 86400000)) hints.push('Otevři Impérium (energie planet)');
+    // planety, které hráč v okně rádce vynechal (1.58.0): rádce s nimi nepočítá. Účet je ale dál má: drží místo kolonie (acc.planets) a fronty výzkumu (acc.q).
+    const skip = obj(s.skip), order = (id) => { const i = known.findIndex((k) => String(k.id) === String(id)); return i < 0 ? Infinity : i; }, full = (p) => { const c = ck((known[order(p.id)] || {}).coord); return c && !ck(p.name) ? p.name + ' [' + c + ']' : p.name; }, sr = obj(s.r), use = planets.filter((p) => !skip[p.id]);
+    const every = planets.concat(missing).map((p) => ({ id: String(p.id), name: full(p), skip: !!skip[p.id], i: order(p.id) })).sort((x, y) => (x.i === y.i ? 0 : x.i - y.i));
+    const q = use.length < planets.length ? radceQueues(planets, sr.q) : num(sr.q);
+    if (use.some((p) => !(String(p.id) in e)) || (num(e.t) > 0 && num(e.t) + shift < now - 86400000)) hints.push('Otevři Impérium (energie planet)');
     if (!Object.keys(research).length) hints.push('Otevři Výzkum');
     if (!cl && !mission.next.length && m.done !== true) hints.push('Otevři Úroveň velitele (mise)');
     if (!('free' in a)) hints.push('Otevři Akademii');
-    const sr = obj(s.r);
-    return { now, planets, missing, cargo, acc: { research, style: s.style, lanes: Array.isArray(sr.lanes) ? sr.lanes.map(num) : null, q: Math.min(20, num(sr.q)), planets: planets.length + missing.length, mission, academy: { free: num(a.free), total: num(a.total) }, all: planets },
+    return { now, every, planets: use, missing: missing.filter((m) => !skip[m.id]), cargo, acc: { research, style: s.style, lanes: Array.isArray(sr.lanes) ? sr.lanes.map(num) : null, q: Math.min(20, q), planets: planets.length + missing.length, mission, academy: { free: num(a.free), total: num(a.total) }, all: use },
       loot, points: 0, hints };
   };
 
@@ -2114,10 +2119,10 @@
     const done = shipsClean(reb && reb[r.id]);
     return { ...r, left: shipsClean(Object.fromEntries(Object.entries(r.ships).map(([k, n]) => [k, n - (done[k] || 0)]))) };
   });
-  // Objednávka qty kusů typu k: odškrtne je v bojích vybraného dne, od nejstaršího. Jiné dny nechá být (1.53.0).
+  // Objednávka qty kusů typu k: odškrtne je v bojích vybraných dnů (day až to), od nejstaršího. Jiné dny nechá být (1.53.0).
   // Vrátí nové reb. Boje, které už v historii nejsou, zahodí.
-  const rebuildTake = (reb, list, k, qty, day) => {
-    const recs = rebuildLeft(list, reb).filter((r) => dayNo(r.t) === day).sort((x, y) => x.t - y.t);
+  const rebuildTake = (reb, list, k, qty, day, to = day) => {
+    const recs = rebuildLeft(list, reb).filter((r) => dayNo(r.t) >= day && dayNo(r.t) <= to).sort((x, y) => x.t - y.t);
     const out = Object.fromEntries(list.map((r) => [r.id, shipsClean(reb && reb[r.id])]).filter(([, o]) => Object.keys(o).length));
     recs.forEach((r) => {
       const n = Math.min(qty, r.left[k] || 0);
@@ -2440,7 +2445,7 @@
     #cgp-rebd{width:40px;min-height:40px;border:1px solid #39424d;border-radius:8px;background:rgba(88,166,255,.12);font-size:16px;cursor:pointer}#cgp-rebd:hover,#cgp-rebd[aria-expanded=true]{background:#264f7d}
     #cgp-rebp{position:absolute;z-index:40;top:calc(100% + 4px);right:0;width:max(100%,250px);box-sizing:border-box;box-shadow:0 12px 32px rgba(0,0,0,.6);padding:8px;border:1px solid #39424d;border-radius:8px;background:#0d1117;font-size:13px;color:#e6edf3}#cgp-rebp button{min-height:32px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums}#cgp-rebp button:hover:not(:disabled){background:#1f2630}#cgp-rebp button:disabled{opacity:.3;cursor:default}#cgp-rebp button:focus-visible,#cgp-rebw>button:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
     .cgp-rebh{display:flex;justify-content:space-between;align-items:center}.cgp-rebh button{width:32px;font-size:18px}
-    .cgp-rebg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}.cgp-rebg small,.cgp-rebl small{color:#8b949e}#cgp-rebp .cgp-rebg .has{color:#ff7b72;font-weight:700}#cgp-rebp .cgp-rebg [aria-pressed=true]{border-color:#58a6ff;background:rgba(88,166,255,.18)}
+    .cgp-rebg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;user-select:none;touch-action:none}.cgp-rebg small,.cgp-rebl small{color:#8b949e}#cgp-rebp .cgp-rebg .has{color:#ff7b72;font-weight:700}#cgp-rebp .cgp-rebg [aria-pressed=true]{border-color:#58a6ff;background:rgba(88,166,255,.18)}
     .cgp-rebl{display:grid;gap:2px;margin-top:8px;padding-top:8px;border-top:1px solid #21262d}#cgp-rebp .cgp-rebl button{display:flex;justify-content:space-between;align-items:center;padding:0 8px;text-align:left}
     #cgp-reb{flex:1 1 0;min-width:0;min-height:40px;padding:6px 10px;border:1px solid #39424d;border-radius:8px;background:rgba(88,166,255,.12);color:#a5d6ff;font-size:13px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
     #cgp-reb:hover:not(:disabled){background:#264f7d;color:#fff}#cgp-reb:disabled{opacity:.55;cursor:default}
@@ -2695,7 +2700,9 @@
     .cgp-radce.b .cgp-rd-todo{font-size:14px}
     .cgp-rd-st{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px;font-size:13px;color:#9aa4af}
     .cgp-rd-st .cgp-btn[aria-pressed=true]{background:rgba(56,139,253,.18);border-color:rgba(88,166,255,.7);color:#a5d0ff;font-weight:600}
-    @media(max-width:640px){.cgp-rd-st .cgp-btn{min-height:40px}}
+    .cgp-rd-pl{margin-bottom:12px;font-size:13px;color:#9aa4af}.cgp-rd-pl summary{cursor:pointer;padding:3px 0}.cgp-rd-pl summary:hover{color:#e6edf3}.cgp-rd-pl .cgp-rd-st{margin:6px 0 0}
+    .cgp-rd-pl .cgp-btn[aria-pressed=false]{background:none;border-style:dashed;color:#8b949e;text-decoration:line-through}
+    @media(max-width:640px){.cgp-rd-st .cgp-btn{min-height:40px}.cgp-rd-pl summary{padding:10px 0}}
     @media (max-width:820px){.cgp-rd-xs,.cgp-rd-xl{grid-template-columns:110px minmax(0,1fr)}.cgp-rd-tk span:nth-child(6){display:none}}
     .cgp-set-act button,.cgp-btn{border:1px solid var(--c-dark-500,#30363d);background:var(--c-dark-700,#1c2128);color:var(--c-dark-100,#e6edf3);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:12.5px}
     .cgp-set-act button.pri,.cgp-btn.pri{border-color:var(--c-primary,#58a6ff);color:var(--c-primary,#58a6ff)}
@@ -3123,7 +3130,7 @@
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
   // Momentky hry (suroviny, odpočty, špionáž, lodě, úrovně) v záloze nejsou: po obnově by přepsaly čerstvá data starými. Znovu se přečtou samy.
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|sent:|split:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|side$)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|sent:|split:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|radce:skip:|side$)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -3869,46 +3876,52 @@
       const m = /^#cgp-lod=([a-z_]+):(\d{1,9}):(\d{1,6})$/.exec(location.hash);
       if (!m) return;
       history.replaceState(history.state, '', location.pathname + location.search); // po F5 nebo objednávce už nevyplňovat
-      rebOpen(m[1], Number(m[2]), Number(m[3]));
+      rebOpen(m[1], Number(m[2]), [Number(m[3]), Number(m[3])]);
     };
-    rebOpen = (type, n, day) => {
+    rebOpen = (type, n, days) => {
       const tile = [...document.querySelectorAll('.custom-grid-item[data-type]')].find((x) => x.dataset.type === type);
       if (!tile) return;
-      rebDay = day;
+      rebDays = days;
       if (!tile.classList.contains('selected')) window[selectName](type); // druhé zavolání by detail zavřelo
-      if (n > 0) rebuildFill(type, n, day); // 0 = už objednané: jen ukaž loď
+      if (n > 0) rebuildFill(n, days); // 0 = už objednané: jen ukaž loď
       else safeRender();
     };
     addEventListener('hashchange', fromLink); // klik na odkaz, když už v Loděnici jsi
     fromLink();
-    // Objednal jsi lodě (i s počtem napsaným ručně): odečti je od zničených ve vybraném dni. Bubliny = až po potvrzení hry (zrušené má defaultPrevented).
+    // Objednal jsi lodě (i s počtem napsaným ručně): odečti je od zničených ve vybraných dnech. Bubliny = až po potvrzení hry (zrušené má defaultPrevented).
     document.addEventListener('submit', (e) => {
       if (e.defaultPrevented || e.target.id !== 'detail-build-form' || !selected) return;
       const qty = typeof window.parseQtyK === 'function' ? window.parseQtyK(input.value) : parseNum(input.value);
       if (!(qty > 0) || unitsFor(selected.cost, liveRes()) < qty) return; // bez surovin hra nic nepostaví
-      saveObj(REB_KEY, rebuildTake(loadObj(REB_KEY), loadHist(), selected.type, qty, rebDay ?? dayNo(histNow())));
-      try { if (rebDay !== null) sessionStorage.setItem('cgp-rebday', rebDay); } catch (x) { /* bez úložiště: po objednávce zase dnešek */ } // hra stránku po objednávce načte znovu, den má zůstat
+      saveObj(REB_KEY, rebuildTake(loadObj(REB_KEY), loadHist(), selected.type, qty, ...rebRange()));
+      try { if (rebDays) sessionStorage.setItem('cgp-rebday', rebDays.join(':')); } catch (x) { /* bez úložiště: po objednávce zase dnešek */ } // hra stránku po objednávce načte znovu, výběr má zůstat
       redrawSide();
       safeRender();
     });
   }
-  // Loděnice: 📅 den + tlačítko „Postavit zničené dnes (359)“ pod počtem. Jen vyplní počet. Den vybereš v kalendáři, po načtení stránky je to dnešek.
-  let rebDay = null; // null = dnešek
-  try { const d = Number(sessionStorage.getItem('cgp-rebday')); if (d > 0) rebDay = d; sessionStorage.removeItem('cgp-rebday'); } catch (e) { /* bez úložiště */ }
+  // Loděnice: 📅 den + tlačítko „Postavit zničené dnes (359)“ pod počtem. Jen vyplní počet. Den vybereš v kalendáři klikem, víc dnů tažením
+  // (nebo Shift + klik). Po načtení stránky je to dnešek.
+  let rebDays = null; // [kde výběr začal, kde skončil], při tažení zpět je první větší; null = dnešek
+  let rebDrag = null; // den (data-k), nad kterým je právě tažení; null = netáhne se
+  const rebRange = () => (rebDays ? [Math.min(...rebDays), Math.max(...rebDays)] : [dayNo(histNow()), dayNo(histNow())]);
+  try { const d = /^(\d{1,6}):(\d{1,6})$/.exec(sessionStorage.getItem('cgp-rebday')); if (d) rebDays = [Number(d[1]), Number(d[2])]; sessionStorage.removeItem('cgp-rebday'); } catch (e) { /* bez úložiště */ }
+  let rebStart = 0; // den, kde tažení začalo
   let rebMonth = null; // první den zobrazeného měsíce (číslo dne), null = kalendář zavřený
   let rebOpen = () => {}; // otevře detail lodě a vyplní počet (nastaví Loděnice)
   let rebSeen = '';
   const rebName = (d, t = dayNo(histNow())) => { const x = new Date(d * 864e5); return d === t ? 'dnes' : d === t - 1 ? 'včera' : x.getUTCDate() + '. ' + (x.getUTCMonth() + 1) + '.'; };
+  const rebCount = ([a, b]) => b - a + 1 + (b - a < 4 ? ' dny' : ' dní'); // jen pro 2 a víc dnů
+  const rebFlip = (step) => { const x = new Date(rebMonth * 864e5); rebMonth = Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + step, 1) / 864e5; safeRender(); };
   const rebList = () => rebuildLeft(loadHist(), loadObj(REB_KEY));
-  function rebuildFill(type, n, day) {
+  function rebuildFill(n, days) {
     const input = document.getElementById('detail-build-quantity');
     if (!input) return;
-    rebDay = day;
+    rebDays = days;
     input.value = typeof window.fmtFull === 'function' ? window.fmtFull(n) : String(n);
     if (typeof input.oninput === 'function') input.oninput();
     safeRender();
   }
-  function rebuildCal(recs, day) {
+  function rebuildCal(recs, [from, to]) {
     const box = document.getElementById('cgp-rebp'), today = dayNo(histNow());
     box.hidden = rebMonth === null;
     document.getElementById('cgp-rebd').setAttribute('aria-expanded', String(!box.hidden));
@@ -3918,20 +3931,21 @@
     const mk = (cls, text, k, label, fn) => { const b = el('button', cls, text); b.type = 'button'; b.dataset.k = k; if (label) { b.title = label; b.setAttribute('aria-label', label); } b.addEventListener('click', fn); return b; };
     const first = new Date(rebMonth * 864e5), y = first.getUTCFullYear(), m = first.getUTCMonth(), next = Date.UTC(y, m + 1, 1) / 864e5;
     const head = el('div', 'cgp-rebh'), grid = el('div', 'cgp-rebg'), list = el('div', 'cgp-rebl');
-    const fwd = mk('', '›', 'n', 'Další měsíc', () => { rebMonth = next; rebuildCal(recs, day); });
+    const fwd = mk('', '›', 'n', 'Další měsíc', () => rebFlip(1));
     fwd.disabled = next > today;
-    head.append(mk('', '‹', 'p', 'Předchozí měsíc', () => { rebMonth = Date.UTC(y, m - 1, 1) / 864e5; rebuildCal(recs, day); }), el('b', '', first.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric', timeZone: 'UTC' })), fwd);
+    head.append(mk('', '‹', 'p', 'Předchozí měsíc', () => rebFlip(-1)), el('b', '', first.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric', timeZone: 'UTC' })), fwd);
     ['po', 'út', 'st', 'čt', 'pá', 'so', 'ne'].forEach((d) => grid.append(el('small', '', d)));
     for (let i = (first.getUTCDay() + 6) % 7; i > 0; i--) grid.append(el('span'));
     for (let d = rebMonth; d < next; d++) {
-      const b = mk(sum[d] ? 'has' : '', String(d - rebMonth + 1), 'd' + d, rebName(d, today) + ': ' + (sum[d] ? fmt(sum[d]) + ' zničených lodí' : 'žádná zničená loď'), () => { rebDay = d; safeRender(); });
+      const b = mk(sum[d] ? 'has' : '', String(d - rebMonth + 1), 'd' + d, rebName(d, today) + ': ' + (sum[d] ? fmt(sum[d]) + ' zničených lodí' : 'žádná zničená loď'), (e) => { rebDays = [e.shiftKey ? (rebDays || [today])[0] : d, d]; safeRender(); });
       b.disabled = d > today;
-      b.setAttribute('aria-pressed', String(d === day));
+      b.setAttribute('aria-pressed', String(d >= from && d <= to));
       grid.append(b);
     }
-    const gone = lostList(recs.filter((r) => dayNo(r.t) === day));
-    list.append(el('small', '', 'Zničené lodě ' + rebName(day, today) + (gone.length ? ' (klikni a vyplním počet)' : ': 0')));
-    gone.forEach(([k, n, left]) => { const b = mk('', CG_U[k][8] + ' ', 's' + k, '', () => { rebMonth = null; rebOpen(k, left, day); }); b.append(lostNode(n, left)); list.append(b); });
+    const gone = lostList(recs.filter((r) => dayNo(r.t) >= from && dayNo(r.t) <= to));
+    if (from === to) list.append(el('small', '', 'Víc dnů vybereš tažením.'));
+    list.append(el('small', '', 'Zničené lodě ' + (from === to ? '' : rebName(from, today) + ' až ') + rebName(to, today) + (from === to ? '' : ', ' + rebCount([from, to])) + (gone.length ? ' (klikni a vyplním počet)' : ': 0')));
+    gone.forEach(([k, n, left]) => { const b = mk('', CG_U[k][8] + ' ', 's' + k, '', () => { rebMonth = null; rebOpen(k, left, [from, to]); }); b.append(lostNode(n, left)); list.append(b); });
     box.replaceChildren(head, grid, list);
     if (focus) [...box.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focus)?.focus({ preventScroll: true });
   }
@@ -3947,27 +3961,38 @@
       b.id = 'cgp-reb';
       p.id = 'cgp-rebp';
       c.type = b.type = 'button';
-      c.title = 'Vybrat den, ze kterého chceš zničené lodě postavit';
+      c.title = 'Vybrat den nebo víc dnů, ze kterých chceš zničené lodě postavit';
       c.setAttribute('aria-label', c.title);
       c.setAttribute('aria-controls', p.id);
-      c.addEventListener('click', () => { const x = new Date((rebDay ?? dayNo(histNow())) * 864e5); rebMonth = rebMonth === null ? Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), 1) / 864e5 : null; safeRender(); });
-      b.title = 'Vyplní, kolik těchto lodí jsi ten den ztratil a ještě sis je takto neobjednal. Když dáš Postavit, počet se sám odečte tady i v Historii. Postavit klikáš ty.';
-      b.addEventListener('click', () => rebuildFill(b.dataset.type, Number(b.dataset.n), Number(b.dataset.day)));
+      c.addEventListener('click', () => { const x = new Date(rebRange()[1] * 864e5); rebMonth = rebMonth === null ? Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), 1) / 864e5 : null; safeRender(); });
+      b.title = 'Vyplní, kolik těchto lodí jsi ve vybraných dnech ztratil a ještě sis je takto neobjednal. Když dáš Postavit, počet se sám odečte tady i v Historii. Postavit klikáš ty.';
+      b.addEventListener('click', () => rebuildFill(Number(b.dataset.n), b.dataset.days.split(':').map(Number)));
       p.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); rebMonth = null; safeRender(); c.focus(); } });
       document.addEventListener('pointerdown', (ev) => { if (rebMonth !== null && !w.contains(ev.target)) { rebMonth = null; safeRender(); } });
+      // Tažení přes dny. Kalendář se při něm překresluje, proto den pod ukazatelem hledám podle místa. Najetí na ‹ nebo › otočí měsíc.
+      p.addEventListener('pointerdown', (ev) => { const k = ev.target.closest('[data-k^=d]'); if (k && ev.button === 0) { rebDrag = k.dataset.k; rebStart = Number(rebDrag.slice(1)); } });
+      document.addEventListener('pointermove', (ev) => {
+        if (rebDrag === null) return;
+        if (!ev.buttons) { rebDrag = null; return; } // tlačítko pustil mimo okno
+        const x = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('#cgp-rebp .cgp-rebg [data-k]:not(:disabled), #cgp-rebp .cgp-rebh [data-k]:not(:disabled)'), k = x ? x.dataset.k : '';
+        if (k === rebDrag) return;
+        rebDrag = k;
+        if (k === 'p' || k === 'n') rebFlip(k === 'p' ? -1 : 1);
+        else if (k) { rebDays = [rebStart, Number(k.slice(1))]; safeRender(); }
+      });
+      ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => { rebDrag = null; }));
       w.append(c, b, p);
       max.parentElement.after(w);
     }
     w.hidden = u.meets_requirements === false;
     if (w.hidden) return;
-    const recs = rebList(), day = rebDay ?? dayNo(histNow()), n = recs.reduce((a, r) => a + (dayNo(r.t) === day ? r.left[u.type] || 0 : 0), 0), b = document.getElementById('cgp-reb');
+    const days = rebRange(), recs = rebList(), mine = recs.filter((r) => dayNo(r.t) >= days[0] && dayNo(r.t) <= days[1]), n = mine.reduce((a, r) => a + (r.left[u.type] || 0), 0), b = document.getElementById('cgp-reb');
     b.disabled = !n;
-    b.dataset.type = u.type;
     b.dataset.n = String(n);
-    b.dataset.day = String(day);
-    b.textContent = 'Postavit zničené ' + rebName(day) + ' (' + fmt(n) + ')';
-    const seen = JSON.stringify([rebMonth, day, recs.length, lostList(recs.filter((r) => dayNo(r.t) === day))]); // psaní do počtu kalendář nepřekresluje
-    if (seen !== rebSeen) { rebSeen = seen; rebuildCal(recs, day); }
+    b.dataset.days = days.join(':');
+    b.textContent = 'Postavit zničené ' + (days[0] === days[1] ? rebName(days[0]) : 'za ' + rebCount(days)) + ' (' + fmt(n) + ')';
+    const seen = JSON.stringify([rebMonth, days, recs.length, lostList(mine)]); // psaní do počtu kalendář nepřekresluje
+    if (seen !== rebSeen) { rebSeen = seen; rebuildCal(recs, days); }
   }
 
   // 4090689 → „4,09M“ (stejné značky jako hra: K, M, B, T)
@@ -4356,7 +4381,7 @@
   }
 
   // ---------- Rádce růstu: sběr dat ze stránek ----------
-  // Jen čtení stránky (pravidlo 7). Volá se jen se zapnutým rádcem; klíče cgplus:radce:* nejsou v zálohách, dají se znovu sebrat.
+  // Jen čtení stránky (pravidlo 7). Volá se jen se zapnutým rádcem; klíče cgplus:radce:* nejsou v zálohách, dají se znovu sebrat (kromě radce:skip = vynechané planety, volba hráče).
   const RADCE_KEY = (p) => 'cgplus:radce:' + p + ':' + UNI;
   const pageText = (cont) => (cont && cont.textContent ? cont.textContent : '').replace(/\s+/g, ' ');
 
@@ -4558,7 +4583,7 @@
     let known = planetLinks().map((a) => ({ id: planetIdOf(a), name: (a.querySelector('.truncate')?.textContent || '').trim(), coord: coordKey(a.textContent) })).filter((p) => p.id);
     if (!known.length) known = Object.keys(loadPlanets()).map((id) => ({ id, name: '', coord: '' }));
     const raw = (k) => { try { return JSON.parse(localStorage.getItem(RADCE_KEY(k)) || 'null'); } catch (e) { return null; } };
-    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now(), style: radceCfg(SETTINGS).style,
+    return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), skip: raw('skip'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now(), style: radceCfg(SETTINGS).style,
       icon: Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), !!a.querySelector(ICON_BUILD)])) }, now);
   }
   // Kapsle, okno i boční widget chtějí totéž: spočítat jednou, výsledek platí 15 s.
@@ -4567,7 +4592,7 @@
     const now = nowAbs();
     if (fresh || !radceMemo || !(now - radceMemo.now < 15000)) {
       const st = radceState(now);
-      radceDup = radceDupOf(st.planets.concat(st.missing || []));
+      radceDup = radceDupOf(st.every);
       radceMemo = { now, st, out: radceNow(st) };
     }
     return radceMemo;
@@ -4724,8 +4749,38 @@
       }));
       return r;
     };
+    // které planety rádce počítá (1.58.0): klik planetu vynechá nebo vrátí, uloží se a hned přepočítá
+    let plOpen = false; // rozbalený seznam má zůstat i po překreslení
+    const planetRow = () => {
+      const all = st.every, off = all.filter((p) => p.skip);
+      if (all.length < 2) return null;
+      const d = el('details', 'cgp-rd-pl'), r = el('div', 'cgp-rd-st');
+      const sm = el('summary', '', off.length ? 'Počítám ' + (all.length - off.length) + ' z ' + all.length + ' planet. Vynechané: ' + off.map((p) => radceShort(p.name)).join(', ') : 'Počítám všechny planety (' + all.length + '). Vynechat některou');
+      sm.setAttribute('data-k', 'pl');
+      d.open = plOpen;
+      d.addEventListener('toggle', () => { plOpen = d.open; });
+      r.setAttribute('role', 'group');
+      r.setAttribute('aria-label', 'Planety, se kterými rádce počítá');
+      r.append(...all.map((p) => {
+        const b = el('button', 'cgp-btn', (p.skip ? '' : '✓ ') + radceShort(p.name));
+        b.type = 'button';
+        b.title = p.skip ? 'Vynechaná. Klik: zase počítat.' : 'Počítá se. Klik: vynechat.';
+        b.setAttribute('data-k', 'pl' + p.id);
+        b.setAttribute('aria-pressed', String(!p.skip));
+        b.addEventListener('click', () => run(() => {
+          const o = loadObj(RADCE_KEY('skip'));
+          if (p.skip) delete o[p.id]; else o[p.id] = 1;
+          saveObj(RADCE_KEY('skip'), o);
+          compute();
+          redrawSide();
+        }));
+        return b;
+      }));
+      d.append(sm, r);
+      return d;
+    };
     const partsA = (now) => {
-      const kids = [radceHead('▶ Rádce růstu · plán na 7 dní'), styleRow()];
+      const kids = [radceHead('▶ Rádce růstu · plán na 7 dní'), styleRow(), planetRow()];
       // každá část a každý řádek zvlášť přes run(): vadný krok se jen vynechá, zbytek panelu se vykreslí
       const { fresh, idle } = idleOf(now);
       if (idle.length) run(() => {
@@ -4807,11 +4862,11 @@
     const AX_TICKS = [[0, 'teď'], [15, '15 min'], [60, '1 h'], [360, '6 h'], [1440, '1 den'], [4320, '3 dny'], [RADCE_AXIS_MAX, '7 dní']];
     const partsB = (now) => {
       const ax = radceAxis(st, out.items);
-      const kids = [radceHead('Rádce růstu'), styleRow()];
+      const kids = [radceHead('Rádce růstu'), styleRow(), planetRow()];
       run(() => {
         const sum = el('div', 'cgp-rd-sum'), big = el('b');
         if (ax.ready) big.append(el('em', '', planetN(ax.ready)), ' stavět teď.');
-        else big.append(st.planets.length ? 'Teď nemůže stavět žádná planeta.' : 'Rádce zatím nemá data. Otevři Budovy planety.');
+        else big.append(st.planets.length ? 'Teď nemůže stavět žádná planeta.' : out.todo[0] === RADCE_NONE ? RADCE_NONE + '.' : 'Rádce zatím nemá data. Otevři Budovy planety.');
         if (ax.nextMin > 0) big.append(' Další ' + radceWait(ax.nextMin) + '.');
         sum.append(big);
         const pts = radceLanes(st, sim, out.items, 24).pts;
@@ -9385,7 +9440,7 @@
       radce: () => {
         if (!RADCE_ON) return { num: () => 'vyp.', rows: () => [note('Zapni Rádce růstu v ⚙ Nastavení.')] };
         const { st, out } = radceCalc();
-        if (!st.planets.length) return { num: () => '?', rows: () => [note('Rádce zatím nemá data. Otevři Budovy planety.')] };
+        if (!st.planets.length) return { num: () => '?', rows: () => [note(out.todo[0] === RADCE_NONE ? RADCE_NONE + '. Vrátíš je v okně rádce.' : 'Rádce zatím nemá data. Otevři Budovy planety.')] };
         const ax = radceAxis(st, out.items);
         const C = { go: '#e3b341', soon: '#3fb950', wait: '#3fb950', busy: '#58a6ff', none: '#8b949e', old: '#8b949e' };
         const bare = (min) => radceWait(min).replace(/^za /, ''), me = String(activePlanet().id), here = (r) => r.kind === 'go' && String(r.pid) === me;
