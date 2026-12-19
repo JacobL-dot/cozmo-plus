@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.55.0
+// @version      1.56.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -3635,6 +3635,8 @@
     setInterval(() => { if (!document.hidden) fn(); }, ms);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) fn(); });
   };
+  // zápis stejné hodnoty by prohlížeč nutil stránku zbytečně přepočítat
+  const put = (n, p, v) => { if (n[p] !== v) n[p] = v; };
   const nowAbs = () => { try { return getServerNow().getTime(); } catch (e) { return Date.now(); } }; // eslint-disable-line no-undef
 
   // Impérium → Fronty: konec běžící položky stavby, loděnice a obrany u každé planety, výzkum pro účet.
@@ -4559,6 +4561,17 @@
     return radceStateOf({ b: raw('b'), e: raw('e'), r: raw('r'), m: raw('m'), a: raw('a'), c: raw('c'), pl: loadPlanets(), tm: loadTimers(), known, days: loadStats().days, today: statToday(), dev: Date.now(), style: radceCfg(SETTINGS).style,
       icon: Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), !!a.querySelector(ICON_BUILD)])) }, now);
   }
+  // Kapsle, okno i boční widget chtějí totéž: spočítat jednou, výsledek platí 15 s.
+  let radceMemo = null;
+  const radceCalc = (fresh) => {
+    const now = nowAbs();
+    if (fresh || !radceMemo || !(now - radceMemo.now < 15000)) {
+      const st = radceState(now);
+      radceDup = radceDupOf(st.planets.concat(st.missing || []));
+      radceMemo = { now, st, out: radceNow(st) };
+    }
+    return radceMemo;
+  };
   const radceLabel = (a) => {
     if (!a) return '';
     const L = a.L > 0 ? ' ' + a.L : '';
@@ -4633,7 +4646,7 @@
     cap.setAttribute('aria-haspopup', 'dialog');
     const fl = tb.querySelector('.fl');
     if (fl) fl.before(cap); else tb.append(cap);
-    let st = null, out = { items: [], todo: [] }, sim = { steps: [], curve: [] }, wrap = null, box = null;
+    let st = null, out = { items: [], todo: [] }, sim = null, wrap = null, box = null;
     const pick = () => radcePick(out.items);
     // planety s čerstvými daty a z nich ty, kde nic nestaví (stejné pro kapsli i panel)
     const idleOf = (now) => {
@@ -4855,6 +4868,7 @@
       return kids;
     };
     const fill = () => {
+      if (!sim) sim = st.planets.length ? radceSim(st) : { steps: [], curve: [] }; // plán na 7 dní je drahý a potřebuje ho jen otevřené okno
       const now = nowAbs(), act = document.activeElement;
       const keep = act && box.contains(act) ? act.getAttribute('data-k') : null;
       box.replaceChildren(...(B ? partsB(now) : partsA(now)).filter(Boolean));
@@ -4877,10 +4891,8 @@
     };
     cap.addEventListener('click', () => run(open));
     const compute = () => {
-      st = radceState(nowAbs());
-      radceDup = radceDupOf(st.planets.concat(st.missing || []));
-      out = radceNow(st);
-      sim = st.planets.length ? radceSim(st) : { steps: [], curve: [] };
+      ({ st, out } = radceCalc(true));
+      sim = null;
       paintCap();
       if (wrap && wrap.isConnected) fill();
     };
@@ -6377,21 +6389,21 @@
     const mine = planetLinks().map((a) => ({ c: coordKey(a.textContent), n: a.querySelector('.truncate')?.textContent.trim() || '' }));
     return Object.assign((to) => nearFly(to, mine, speed, fleetK(), galN()), { ship, speed });
   };
-  const flyTime = (to) => {
-    const near = flyNear(), { ship, speed } = near, f = near(to);
+  const flyTime = (to, near = flyNear()) => {
+    const { ship, speed } = near, f = near(to);
     const t = el('span', 'cgp-ptime', f ? '✈ ' + fmtDur(f.sec / 3600) : speed ? '' : '✈ ?');
     t.title = f ? CG_U[ship][8] + ' z ' + f.n + ' [' + f.c + '], rychlost 100 %. Loď změníš v Nastavení → Galaxie a piráti.' : 'Neznám rychlost lodi ' + CG_U[ship][8] + '. Otevři jednou stránku Flotila.';
     return t;
   };
   // Stránka Piráti: doba letu vedle „10 systémů“ (hra má řádek dvakrát, pro telefon a pro počítač)
   function pirateTimes() {
-    redrawPirates = () => document.querySelectorAll('.pirate-row').forEach((row) => {
+    redrawPirates = () => { const near = flyNear(); document.querySelectorAll('.pirate-row').forEach((row) => {
       const c = coordKey(row.querySelector('a[href*="galaxy?galaxy="]')?.textContent || '');
       row.querySelectorAll('.cgp-ptime').forEach((x) => x.remove());
       if (!c) return;
-      const t = flyTime(c);
+      const t = flyTime(c, near);
       if (t.textContent) row.querySelectorAll('[class*="bi-reception-"]').forEach((i) => i.nextElementSibling?.after(t.cloneNode(true)));
-    });
+    }); };
     redrawPirates();
     addEventListener('storage', (e) => { if (e.key === SET_KEY) redrawPirates(); }); // změna v jiné kartě
   }
@@ -7372,12 +7384,16 @@
   }
 
   // Řádek lišty událostí: kam letí, kdy dopadne, jaké lodě
-  // Lištu čte hodně míst, některá pro každý cíl zvlášť (Piráti: 25 cílů × 38 řádků = 30 ms). Řádky stačí rozebrat jednou za 1,5 s.
+  // Lištu čte hodně míst, některá pro každý cíl zvlášť (Piráti: 25 cílů × 38 řádků = 30 ms). Nejvýš jednou za 1,5 s se podívá,
+  // jestli má lišta jiné řádky nebo časy; beze změny platí minulé rozebrání (nejdéle 15 s).
   // Výsledek je společný: volající ho smí jen číst.
   let fleetMemo = null;
   const fleetRows = () => {
     const t = performance.now();
-    if (!fleetMemo || t - fleetMemo.t > 1500) fleetMemo = { t, rows: [...document.querySelectorAll('#fleet-bar .fleet-row')].flatMap((r) => readFleet(r)).filter(Boolean) };
+    if (fleetMemo && t - fleetMemo.t <= 1500) return fleetMemo.rows;
+    const els = [...document.querySelectorAll('#fleet-bar .fleet-row')], ends = els.map((r) => r.querySelector('[data-target]')?.getAttribute('data-target')), m = fleetMemo;
+    const same = m && t - m.full < 15000 && els.length === m.els.length && els.every((r, i) => r === m.els[i] && ends[i] === m.ends[i]);
+    fleetMemo = { t, els, ends, full: same ? m.full : t, rows: same ? m.rows : els.flatMap((r) => readFleet(r)).filter(Boolean) };
     return fleetMemo.rows;
   };
   // Svaz ACS (ověřeno 19. 12. 2026): hlavička má čas dopadu a součet lodí všech hráčů, pod ní je v #acs-sub-… řádek každé flotily bez času.
@@ -7872,8 +7888,10 @@
 
     const fill = el('span', 'cgp-wt-fill');
     const tSpan = el('span', 'cgp-wt-t');
+    let btnWas = '';
     const btnState = (st, text, pct) => {
-      if (!on.btn) return;
+      if (!on.btn || (!st && !btnWas)) return; // v klidu nezapisovat (běží 5× za sekundu)
+      btnWas = st;
       send.classList.remove('cgp-wt-wait', 'cgp-wt-ready', 'cgp-wt-now', 'cgp-wt-late');
       if (!st) { send.classList.remove('cgp-wt-on'); fill.remove(); tSpan.remove(); return; }
       send.classList.add('cgp-wt-on', 'cgp-wt-' + st);
@@ -7925,7 +7943,7 @@
       const arr = fsec > 0 ? nowMs + fsec * 1000 : srvMs(document.getElementById('info-arrival')?.textContent || '');
       arrNow = arr;
       const kind = waveKind(ships, mission);
-      if (!fly.length || isNaN(arr)) { box.hidden = true; btnState(null); lastSec = null; return; }
+      if (!fly.length || isNaN(arr)) { put(box, 'hidden', true); btnState(null); lastSec = null; return; }
       const cx = kind + (kind === 'ni' && fly.some((w) => w.kind === 'sb') ? '-pred' : '');
       if (cx !== ctx) {
         ctx = cx;
@@ -7934,7 +7952,7 @@
         if (exact === null) { man.value = own ? String(gap) : ''; man.className = 'cgp-wt-man' + (own ? ' on' : ''); }
       }
       const aim = waveAim(kind, fly, gap, exact);
-      if (!aim) { box.hidden = true; btnState(null); lastSec = null; return; }
+      if (!aim) { put(box, 'hidden', true); btnState(null); lastSec = null; return; }
       box.hidden = false;
       const [w0, w1] = waveWindow(aim);
       const inWin = arr >= w0 && arr < w1;
@@ -9176,20 +9194,20 @@
       if (!tb.isConnected) return;
       const off = loadSettings().off || {}; // přepínače lišty platí hned
       const atk = hostile.filter((f) => f.at > now).sort((a, b) => a.at - b.at);
-      pAtk.hidden = off.tb_atk === true || !atk.length;
+      put(pAtk, 'hidden', off.tb_atk === true || !atk.length);
       if (atk.length) pAtk.textContent = '⚠ Útok na ' + (names[atk[0].to] || '[' + atk[0].to + ']') + ' za ' + fmtLeft((atk[0].at - now) / 1000) + (atk.length > 1 ? ' (+' + (atk.length - 1) + ')' : '');
       const nx = ownNext(rows, mine, now);
-      pFl.hidden = off.tb_fleet === true || !nx;
+      put(pFl, 'hidden', off.tb_fleet === true || !nx);
       if (nx) {
         pFl.textContent = '✈ ' + (nx.back ? 'návrat' : 'přílet') + ' za ' + fmtLeft((nx.at - now) / 1000);
-        pFl.title = 'Nejbližší ' + (nx.back ? 'návrat' : 'přílet') + ' tvé flotily: [' + nx.from + '] → [' + nx.to + ']' + (nx.mission ? ' · ' + nx.mission : '') + '. Klik ukáže lištu flotil.';
+        put(pFl, 'title', 'Nejbližší ' + (nx.back ? 'návrat' : 'přílet') + ' tvé flotily: [' + nx.from + '] → [' + nx.to + ']' + (nx.mission ? ' · ' + nx.mission : '') + '. Klik ukáže lištu flotil.');
       }
-      pSnd.hidden = off.tb_snd === true;
-      pSnd.textContent = wc.sound ? '🔊 ' + TONES[wc.tone][0] + ' ' + wc.vol + ' %' : '🔇 Zvuk vypnutý';
+      put(pSnd, 'hidden', off.tb_snd === true);
+      put(pSnd, 'textContent', wc.sound ? '🔊 ' + TONES[wc.tone][0] + ' ' + wc.vol + ' %' : '🔇 Zvuk vypnutý');
       pSnd.classList.toggle('off', !wc.sound);
-      pDc.hidden = off.tb_dc === true || !wc.hook;
-      pUpd.hidden = off.tb_upd === true || !updNewer();
-      if (!pUpd.hidden) pUpd.textContent = '⬆ Nová verze ' + updState.ver;
+      put(pDc, 'hidden', off.tb_dc === true || !wc.hook);
+      put(pUpd, 'hidden', off.tb_upd === true || !updNewer());
+      if (!pUpd.hidden) put(pUpd, 'textContent', '⬆ Nová verze ' + updState.ver);
     };
     tick();
     setInterval(tick, 1000); // jen čte stránku a hodiny, nic neposílá
@@ -9366,10 +9384,9 @@
       },
       radce: () => {
         if (!RADCE_ON) return { num: () => 'vyp.', rows: () => [note('Zapni Rádce růstu v ⚙ Nastavení.')] };
-        const st = radceState(nowAbs());
-        radceDup = radceDupOf(st.planets.concat(st.missing || []));
+        const { st, out } = radceCalc();
         if (!st.planets.length) return { num: () => '?', rows: () => [note('Rádce zatím nemá data. Otevři Budovy planety.')] };
-        const ax = radceAxis(st, radceNow(st).items);
+        const ax = radceAxis(st, out.items);
         const C = { go: '#e3b341', soon: '#3fb950', wait: '#3fb950', busy: '#58a6ff', none: '#8b949e', old: '#8b949e' };
         const bare = (min) => radceWait(min).replace(/^za /, ''), me = String(activePlanet().id), here = (r) => r.kind === 'go' && String(r.pid) === me;
         return {
@@ -9796,7 +9813,7 @@
       const now = nowAbs(); // hodiny hry: odpočet sedí s hrou, i když jdou hodiny počítače jinak
       document.querySelectorAll('.cgp-side [data-at],.cgp-wgp [data-at]').forEach((s) => {
         const at = Number(s.dataset.at);
-        s.textContent = at > now ? s.dataset.pre + fmtLeft((at - now) / 1000) : 'teď';
+        put(s, 'textContent', at > now ? s.dataset.pre + fmtLeft((at - now) / 1000) : 'teď');
       });
     };
     const place = () => {
@@ -9861,9 +9878,13 @@
       if (menu && !menu.el.contains(e.target) && !menu.from.contains(e.target)) closeMenu();
       if (peek && peek.pin && !peek.el.contains(e.target) && !e.target.closest?.('.cgp-wgi')) closePeek();
     });
+    let drawT = 0;
     addEventListener('storage', (e) => {
       if (e.key === SIDE_KEY) cfg = sideCfg(loadObj(SIDE_KEY)); // rozvržení změnila jiná karta: nepřepsat ho starým
-      if (!document.hidden && e.key && /^cgplus:/.test(e.key)) draw();
+      if (e.key && /^cgplus:(timers|radce):/.test(e.key)) radceMemo = null;
+      if (document.hidden || !e.key || !/^cgplus:/.test(e.key)) return;
+      clearTimeout(drawT); // jiná karta po načtení zapíše víc klíčů naráz: překreslit jednou
+      drawT = setTimeout(draw, 200);
     });
     every(1000, tick); // jen odpočty z dat na stránce
     every(30000, draw); // nové výpočty z uložených dat, žádný dotaz na server

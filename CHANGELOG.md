@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.56.0 – 2026-12-19
+- **Rychlost:** start doplňku na stránce je zhruba 2 až 3× rychlejší (Flotila ze 112–153 ms na 37–56 ms, Budovy ze 130–231 ms na 48–98 ms). Měřeno ve hře s rádcem zapnutým.
+- **Rádce počítá plán na 7 dní, až když otevřeš okno.** Dřív ho počítal při každém načtení stránky a pak každou minutu. Kapsle nahoře a boční widget teď sdílí jeden výpočet.
+- **Méně práce v klidu:** lištu flotil doplněk rozebírá jen při změně. Horní kapsle, widgety a odpočet vln zapisují do stránky jen to, co se změnilo.
+- **Víc karet naráz:** když jiná karta uloží nová data, boční panely se překreslí jednou, ne za každý údaj zvlášť.
+
 ## 1.55.0 – 2026-12-19
 - **Rádce: celá fronta budov.** Rádce teď u každé planety řekne, co všechno zadat po sobě a na jakou úroveň, třeba „Loděnice na 16 (3 úrovně), Důl na kov 51“. Vejde se do 10 míst ve frontě a počítá jen se surovinami, které na planetě leží teď.
 - **Rádce: přidat do běžící fronty.** Když planeta staví, ale ve frontě je místo a suroviny stačí, rádce poradí, co přidat. Frontu zná z Impéria a z Budov.
