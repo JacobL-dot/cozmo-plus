@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.59.0
+// @version      1.60.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -728,10 +728,42 @@
   // 70 % = Wiki → Piráti a bojová zpráva „Lodě 70,0%“ (Atlas, 20. 12. 2026; dřív 65 %). U základny platí vždy plná míra.
   // shortcut: nad 60 pirátů za den míra klesá a při události trosek roste; kdyby to vadilo, číst ji z poslední bojové zprávy.
   // units.recycler = nosnost jednoho recyklátoru (ze stránky Flotila)
-  const debrisRec = (spy, units, extra = 0) => {
-    const debris = spy ? (spy.deb > 0 ? spy.deb : 0) + ((spy.pir || spy.post) && spy.fleet > 0 ? spy.fleet * 0.7 : 0) : 0;
+  // me = { fleet, tech } první vlny: když jde bitva spočítat, jsou v troskách i moje ztracené lodě a vrátí se sure: true
+  const debrisRec = (spy, units, extra = 0, me = null) => {
+    const npc = !!spy && (spy.pir || spy.post);
+    const b = npc && me ? battleDebris(spy.api, me.fleet, me.tech) : null;
+    const debris = spy ? (spy.deb > 0 ? spy.deb : 0) + (b !== null ? b : npc && spy.fleet > 0 ? spy.fleet * 0.7 : 0) : 0;
     const cap = units && units.recycler > 0 ? units.recycler : 0;
-    return { debris, n: debris > 0 && cap ? Math.ceil(debris * (1 + extra / 100) / cap) : 0 };
+    return { debris, n: debris > 0 && cap ? Math.ceil(debris * (1 + extra / 100) / cap) : 0, ...(b !== null ? { sure: true } : {}) };
+  };
+  // API klíč ze špionáže („coords;g:s:p|číslo;hodnota|…“, čísla ze simulátoru hry) → jednotky a technologie obránce.
+  // null = nejde z něj počítat: chybí technologie (málo sond), neznámá loď nebo chytré zaměřování (602).
+  const API_UNIT = { 1: 'small_cargo', 2: 'large_cargo', 3: 'colony_ship', 4: 'recycler', 5: 'espionage_probe', 6: 'solar_satellite', 7: 'light_fighter', 8: 'heavy_fighter', 9: 'cruiser', 10: 'battleship', 11: 'battlecruiser', 12: 'bomber', 13: 'destroyer', 14: 'death_star', 15: 'reaper', 16: 'pathfinder', 17: 'prospector',
+    101: 'rocket_launcher', 102: 'light_laser', 103: 'heavy_laser', 104: 'ion_cannon', 105: 'gauss_cannon', 106: 'plasma_turret', 107: 'small_shield_dome', 108: 'large_shield_dome', 109: 'emp_shield_dome' };
+  const API_TECH = { 202: 'laser', 203: 'ion', 205: 'plasma', 209: 'weapons', 210: 'shield', 211: 'armour' };
+  const API_CMD = { 604: 'light_fighter', 605: 'heavy_fighter', 606: 'cruiser', 607: 'battleship', 608: 'battlecruiser', 609: 'bomber', 610: 'destroyer', 611: 'death_star', 612: 'reaper' };
+  const parseApi = (api) => {
+    if (typeof api !== 'string' || !/^coords;/.test(api)) return null;
+    const fleet = {}, tech = { commanders: {}, ship_research: {} };
+    for (const seg of api.split('|').slice(1)) {
+      const [id, n] = seg.split(';').map(Number);
+      if (!(id > 0) || !(n > 0)) continue;
+      if (API_UNIT[id]) fleet[API_UNIT[id]] = n;
+      else if (id < 200 || id === 602) return null;
+      else if (API_TECH[id]) tech[API_TECH[id]] = n;
+      else if (API_CMD[id]) tech.commanders[API_CMD[id]] = n;
+      else if (id > 700 && API_UNIT[id - 700]) tech.ship_research[API_UNIT[id - 700]] = n;
+    }
+    return Object.keys(fleet).length && (tech.weapons || tech.shield || tech.armour) ? { fleet, tech } : null;
+  };
+  // Trosky z bitvy: 70 % ceny zničených lodí obou stran (ověřeno na 3 bitvách 20. 12. 2026). null = nejde spočítat.
+  // shortcut: trosky z obrany nepočítá (30 %, část se opraví); piráti na základně obranu nemají.
+  const battleDebris = (api, fleet, tech) => {
+    const d = parseApi(api);
+    if (!d || !fleet || !Object.keys(fleet).length || Object.keys(fleet).some((k) => !CG_U[k]) || !tech || !(tech.weapons > 0) || tech.smart_targeting) return null;
+    const r = cgBattle(fleet, d.fleet, tech, d.tech, CG_K);
+    const cost = (side) => Object.entries(side).reduce((s, [k, o]) => s + (CG_DEF.includes(k) ? 0 : o.lost * (CG_U[k][4] + CG_U[k][5] + CG_U[k][6])), 0);
+    return 0.7 * (cost(r.att) + cost(r.def));
   };
   // gal = počet galaxií: galaxie jsou do kruhu (z 5 do 1 je 1 skok, ověřeno doba letu 7. 12. 2026); 0 = neznám, bez kruhu.
   // Systémy taky: ze 83 do 480 je to 102 systémů, ne 397 (Atlas, výpočet hry 16. 12. 2026).
@@ -2280,7 +2312,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -6916,6 +6948,7 @@
       ageDate,
       pir: !!d.querySelector('.col-player [data-tooltip="Pirátská planeta"]'),
       post: !!d.querySelector('.col-player .bi-flag-fill'), // základna: nemá suroviny, a tedy ani míru kořisti
+      api: /[?&]def_api=([^&#]+)/.exec(d.querySelector('a[href*="combat-simulator"]')?.getAttribute('href') || '')?.[1] || '',
       pa: pirAge(d),
       pAt: srvNow(), // věk platí k tomuto okamžiku
       king: /Pirátský král|\bKrál [IVX]+\b/.test(d.textContent || ''),
@@ -7217,8 +7250,11 @@
     saveObj(PIRT_KEY, db);
   }
   // Kdy pirát na `c` zmizí: { tiers, from, to, per } (ms ve stejném měřítku jako srvMs) nebo null. gone = pirát ze zprávy tam už není.
+  // Moje bojové technologie: zapíše je stránka Simulátor (simButtons). Flotila f musí být první vlna bez ACS, jinak null.
+  const TECH_KEY = 'cgplus:mytech:' + UNI;
+  const meIn = (f, c) => (f && f.atk && !f.back && !/ACS/.test(f.mission) && !attackStatus(c).back ? { fleet: f.shipN, tech: loadObj(TECH_KEY) } : null);
   // Základna: není co uloupit, výdělek jsou jen trosky z pirátů (aspoň = bez trosek z mých ztrát, ty předem neznám)
-  const postText = (spy, units) => { const d = debrisRec(spy, units, SHIP_EXTRA); return 'základna: kořist 0' + (d.debris > 0 ? ' · trosky aspoň ~' + short(d.debris) + (d.n ? ' → ' + fmt(d.n) + ' recyklátorů' : '') : ''); };
+  const postText = (spy, units, me) => { const d = debrisRec(spy, units, SHIP_EXTRA, me); return 'základna: kořist 0' + (d.debris > 0 ? ' · trosky ' + (d.sure ? 's tvými ztrátami' : 'aspoň') + ' ~' + short(d.debris) + (d.n ? ' → ' + fmt(d.n) + ' recyklátorů' : '') : ''); };
   const PIR_GONE = { gone: true, tiers: [], from: 0, to: 0, per: [] };
   const GONE_TXT = 'Pirát z této zprávy už na pozici není. Pošli novou sondu.';
   function pirateInfo(c, spy) {
@@ -7337,6 +7373,7 @@
   }
 
   // Zprávy → Špionáž: poslední špionáž každého cíle (pro Flotilu)
+  const apiText = (x) => { try { return decodeURIComponent(x).slice(0, 600); } catch (e) { return ''; } };
   function saveSpy(list) {
     const db = loadObj(SPYDB_KEY);
     list.forEach((r) => {
@@ -7347,7 +7384,7 @@
       const old = db[c] && db[c].t === r.ageDate ? db[c] : {}; // stejná zpráva: nechat, co o ní víme navíc
       const age = r.pa >= 0 && r.pAt >= 0 ? { pa: r.pa, pAt: r.pAt } : { pa: old.pa >= 0 && old.pa !== null ? old.pa : null, pAt: old.pAt || null };
       if (pirOld(t, age.pAt, age.pa)) old.dead = true; // na pozici už stojí jiný pirát
-      db[c] = { t: r.ageDate, res: r.res, rate: r.rate, fleet: r.fleet, def: r.def, pir: r.pir || !!old.pir, ...(r.post ? { post: true } : {}), ...age, king: r.king, deb: r.debris > 0 ? r.debris : 0, ...(old.dead ? { dead: true } : {}), ...(old.del ? { del: true } : {}), ...(old.hit ? { hit: old.hit } : {}) };
+      db[c] = { t: r.ageDate, res: r.res, rate: r.rate, fleet: r.fleet, def: r.def, pir: r.pir || !!old.pir, ...(r.post ? { post: true } : {}), ...((r.pir || r.post) && r.api ? { api: apiText(r.api) } : {}), ...age, king: r.king, deb: r.debris > 0 ? r.debris : 0, ...(old.dead ? { dead: true } : {}), ...(old.del ? { del: true } : {}), ...(old.hit ? { hit: old.hit } : {}) };
     });
     const keys = Object.keys(db).filter((k) => db[k] && typeof db[k].t === 'string' && !isNaN(srvMs(db[k].t)))
       .sort((a, b) => srvMs(db[b].t) - srvMs(db[a].t));
@@ -7696,7 +7733,7 @@
       const sNow = srvNow();
       head.append(spyOk
         ? el('span', 'cgp-mut', 'špionáž ' + (isNaN(sNow) ? '' : 'před ' + fmtDur(Math.max(0, sNow - srvMs(spy.t)) / 3600000) + ' · ') + short(spy.res) + ' · kořist ' + pct(spy.rate))
-        : el('span', 'cgp-mut', post ? postText(spy, units) : spy && spy.res === 0 ? 'Podle špionáže je cíl prázdný.' : 'Špionáž cíle neznám: pošli sondu a otevři Oznámení → Špionáž.'));
+        : el('span', 'cgp-mut', post ? postText(spy, units, meIn(out[0], c)) : spy && spy.res === 0 ? 'Podle špionáže je cíl prázdný.' : 'Špionáž cíle neznám: pošli sondu a otevři Oznámení → Špionáž.'));
       const kids = [head];
       if (pi && pi.gone) kids.push(el('div', 'cgp-full', GONE_TXT));
       else if (pi) kids.push(el('div', pirCls(pi, sNow) || 'cgp-mut', 'Pirát ' + pirLabel(pi) + ': ' + leftText(pi, sNow) + ' (odlet ' + hms(pi.from) + '–' + hms(pi.to) + ', čas hry)'));
@@ -7861,18 +7898,19 @@
         need = w.need;
         sub.push('vlna ' + wave + ': kořist ' + short(w.loot));
         plan.forEach((p, i) => { if (p.sent && p.over >= 1000) sub.push('vlna ' + (i + 1) + ' unese ' + capText(swc[i]) + ', zbyde ' + short(p.over)); });
-      } else sub.push(first.post ? (spy && spy.post ? postText(spy, units) : 'základna nemá kořist, trosky neznám (chybí špionáž)') : spy && spy.res === 0 ? 'podle špionáže je cíl prázdný' : spyOk ? 'nosnost lodí neznám' : 'špionáž neznám');
+      } else sub.push(first.post ? (spy && spy.post ? postText(spy, units, meIn(first, c)) : 'základna nemá kořist, trosky neznám (chybí špionáž)') : spy && spy.res === 0 ? 'podle špionáže je cíl prázdný' : spyOk ? 'nosnost lodí neznám' : 'špionáž neznám');
       const pi = pirateInfo(c, spy);
       if (pi) sub.push('pirát ' + leftText(pi, sNow));
       // trosky: ty ze zprávy + odhad z flotily piráta × 70 %; u hráče jen trosky ze zprávy
-      const rec = spyOk || (spy && spy.post) ? debrisRec(spy, units, SHIP_EXTRA).n : 0;
+      const recD = spyOk || (spy && spy.post) ? debrisRec(spy, units, SHIP_EXTRA, meIn(first, c)) : { n: 0 };
+      const rec = recD.n;
       info.append(el('div', 'cgp-mut sm', sub.join(' · ')));
       const btns = el('div', 'cgp-atk-bs');
       const stock = loadObj(SHIPS_KEY)[planet];
       const have = (k) => (okShips(stock) && typeof stock.n[k] === 'number' ? stock.n[k] : -1);
       btns.append(
         ...(first.post ? [] : CARGO_SHIPS).map((k) => btn('+ ' + CARGO_CS[k], need[k] || 0, have(k), href(c, 'attack', k, need[k] || 0, planet), '#58a6ff', 'Otevře Útok na [' + c + ']' + (need[k] ? ' s ' + fmt(need[k]) + ' ' + CARGO_CS[k] + ' pro vlnu ' + wave : ' (počet lodí doplníš sám)') + '. Odešleš sám.')),
-        btn('♻ Recykl.', rec, have('recycler'), href(c, 'harvest', 'recycler', rec, planet), '#a371f7', 'Otevře Sběr trosek na [' + c + ']' + (rec ? ' s ' + fmt(rec) + ' recyklátory. Odhad: trosky ze zprávy + flotila pirátů × 70 %. Tvoje zničené lodě trosky ještě zvýší.' : ' (počet doplníš sám, trosky zatím neznám).') + ' Odešleš sám.'),
+        btn('♻ Recykl.', rec, have('recycler'), href(c, 'harvest', 'recycler', rec, planet), '#a371f7', 'Otevře Sběr trosek na [' + c + ']' + (rec ? ' s ' + fmt(rec) + ' recyklátory. Odhad: trosky ze zprávy + flotila pirátů × 70 %. ' + (recD.sure ? 'Tvoje ztráty jsou započítané podle výpočtu boje.' : 'Tvoje zničené lodě trosky ještě zvýší.' + (loadObj(TECH_KEY).weapons > 0 ? '' : ' Otevři jednou Simulátor, doplněk si zapíše tvoje technologie a ztráty započítá.')) : ' (počet doplníš sám, trosky zatím neznám).') + ' Odešleš sám.'),
       );
       row.append(info, btns);
       cell.append(row);
@@ -8122,6 +8160,9 @@
   };
   function simButtons() {
     if (typeof window.loadFromPlanetForSlot !== 'function' || typeof window.renderResults !== 'function') return;
+    try { // tvoje technologie, které si hra píše do stránky pro tlačítko „Z planety“
+      if (PLAYER_TECH.weapons > 0) saveObj(TECH_KEY, { ...PLAYER_TECH, commanders: PLAYER_COMMANDERS, ship_research: PLAYER_SHIP_RESEARCH }); // eslint-disable-line no-undef
+    } catch (e) { /* hra proměnné nemá: trosky zůstanou „aspoň“ */ }
     const CAL_KEY = 'cgplus:simcal:' + UNI;
     const SURE_KEY = 'cgplus:simsure:' + UNI; // { off: true } = jistá výhra vypnutá (výchozí zapnutá)
     const PICK_KEY = 'cgplus:simpick:' + UNI; // { ship, mode } = poslední volba u 🧮 Spočítat
@@ -8856,7 +8897,7 @@
         const first = waves[0];
         const from = first.from;
         const sec = c.recV ? flightSec(cgDist(xyz(from), xyz(to), galN()), c.recV, fleetK()) : 1020;
-        const deb = debrisRec(spyDb[to], units, SHIP_EXTRA);
+        const deb = debrisRec(spyDb[to], units, SHIP_EXTRA, meIn(first, to));
         const recsGo = rows.filter((f) => isRec(f) && !f.back && f.to === to);
         const mine = new Set(ep[to]); // vracející se flotila ze staršího útoku na stejný cíl se nepočítá
         const recsBack = rows.filter((f) => isRec(f) && f.back && f.to === to && !goIds.has(f.id) && mine.has(f.id)); // už sbírají / vracejí se
@@ -9047,7 +9088,7 @@
       const to = ['target-galaxy', 'target-system', 'target-position'].map((id) => document.getElementById(id)?.value || '').join(':');
       const at = srvMs(document.getElementById('info-arrival')?.textContent || '');
       const from = coordKey(activePlanet().label);
-      return /attack|outpost/.test(mission) && /^[1-9]\d*:\d+:\d+$/.test(to) && at > t && from ? { to, from, at } : null;
+      return /attack|outpost/.test(mission) && /^[1-9]\d*:\d+:\d+$/.test(to) && at > t && from ? { to, from, at, mission } : null;
     };
     if (send) {
       send.before(brief);
@@ -9072,11 +9113,12 @@
         return;
       }
       const sec = c.recV ? flightSec(cgDist(xyz(b.from), xyz(b.to), galN()), c.recV, fleetK()) : 1020;
-      const deb = debrisRec(loadObj(SPYDB_KEY)[b.to], loadObj(UNITS_KEY), SHIP_EXTRA);
+      const sel = typeof window.getSelectedShips === 'function' ? window.getSelectedShips() : null; // lodě, které právě vybíráš
+      const deb = debrisRec(loadObj(SPYDB_KEY)[b.to], loadObj(UNITS_KEY), SHIP_EXTRA, sel && !/acs/.test(b.mission) ? { fleet: sel, tech: loadObj(TECH_KEY) } : null);
       const sendAt = recPlan(b.at, t, sec, c.lead).sendAt;
       bTitle.textContent = '♻ Recyklátory pro tento útok';
       bBig.textContent = (deb.n ? fmt(deb.n) + ' ks' : 'počet ?') + ' · let ' + left(sec * 1000) + ' · poslat v ' + clock(sendAt);
-      bSub.textContent = 'dorazí ' + clock(sendAt + sec * 1000) + ', ' + Math.round((sendAt + sec * 1000 - b.at) / 1000) + ' s po bitvě · ' + (deb.debris > 0 ? 'trosky ~' + short(deb.debris) : 'trosky neznám (chybí špionáž cíle)') + (c.recV ? '' : ' · doba letu odhadem');
+      bSub.textContent = 'dorazí ' + clock(sendAt + sec * 1000) + ', ' + Math.round((sendAt + sec * 1000 - b.at) / 1000) + ' s po bitvě · ' + (deb.debris > 0 ? 'trosky ' + (deb.sure ? 's tvými ztrátami ' : '') + '~' + short(deb.debris) : 'trosky neznám (chybí špionáž cíle)') + (c.recV ? '' : ' · doba letu odhadem');
     };
     tick();
     setInterval(tick, 1000); // jen přepočet času z lišty a ze stránky, nic nenačítá

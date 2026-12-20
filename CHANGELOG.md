@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.60.0 – 2026-12-20
+- **Recyklátory počítají i s tvými ztrátami.** U pirátů a základen doplněk spočítá bitvu předem a k troskám z pirátů přidá 70 % ceny lodí, které ztratíš. Platí pro Letící útoky, hlídání recyklátorů i okno před odesláním.
+- Potřebuje k tomu špionáž s technologiemi pirátů a tvoje technologie. Ty si zapíše, když otevřeš Simulátor. Když něco chybí, ukáže dál nejmenší počet („aspoň“).
+
 ## 1.59.0 – 2026-12-20
 - **Základny (událost Kontrola základen).** Doplněk pozná misi Základna. Let na základnu ukáže jako útok: v Letících útocích, v odpočtu vlny, v bočním widgetu a v hlídání recyklátorů.
 - **Základna nemá kořist, jen trosky.** Místo nákladních lodí doplněk ukáže, kolik trosek zbude a kolik recyklátorů poslat. Počítá to ze špionáže základny.

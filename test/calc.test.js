@@ -656,6 +656,28 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
 }
 
 // Hlídka útoků (1.22.0)
+// Trosky i z vlastních ztrát (1.60.0)
+{
+  const { parseApi, battleDebris, debrisRec, cgBattle } = require('../cozmo-plus.user.js');
+  const api = 'coords;1:2:3|9;1000|13;50|209;10|210;9|211;8|212;3|713;5';
+  const tech = { weapons: 12, shield: 12, armour: 12 };
+  assert.deepStrictEqual(parseApi(api), { fleet: { cruiser: 1000, destroyer: 50 }, tech: { commanders: {}, ship_research: { destroyer: 5 }, weapons: 10, shield: 9, armour: 8 } });
+  assert.strictEqual(parseApi('coords;1:2:3|9;1000'), null, 'bez technologií pirátů nehádat');
+  assert.strictEqual(parseApi(api + '|18;5'), null, 'neznámá loď');
+  assert.strictEqual(parseApi(api + '|602;13'), null, 'chytré zaměřování');
+  assert.strictEqual(parseApi(undefined), null);
+  const p = parseApi(api), r = cgBattle({ battleship: 900 }, p.fleet, tech, p.tech, 10);
+  assert.ok(r.winner === 'A' && r.lossA.total > 0, 'vyhraju, ale se ztrátami');
+  const all = 0.7 * (r.lossA.total + r.lossD.total);
+  assert.ok(Math.abs(battleDebris(api, { battleship: 900 }, tech) - all) < 1);
+  const spy = { post: true, fleet: r.lossD.total, deb: 1000, api };
+  const a = debrisRec(spy, { recycler: 20000 }), b = debrisRec(spy, { recycler: 20000 }, 0, { fleet: { battleship: 900 }, tech });
+  assert.ok(b.sure && !a.sure && b.n > a.n && b.n === Math.ceil((all + 1000) / 20000), 'recyklátory i na moje ztráty');
+  const bad = [{ fleet: { battleship: 900 }, tech: {} }, { fleet: {}, tech }, { fleet: { nova_lod: 5 }, tech }, { fleet: { battleship: 900 }, tech: { ...tech, smart_targeting: 'cruiser' } }, null];
+  bad.forEach((me) => assert.deepStrictEqual(debrisRec(spy, { recycler: 20000 }, 0, me), a, 'bez dat zůstane nejmenší odhad'));
+  assert.deepStrictEqual(debrisRec({ deb: 5, pir: false, fleet: 9, api }, {}, 0, { fleet: { battleship: 900 }, tech }), { debris: 5, n: 0 }, 'hráče nepočítá');
+  assert.ok(battleDebris(api, { light_fighter: 5 }, tech) < 0.7 * r.lossD.total, 'po prohře nejsou trosky z celé flotily pirátů');
+}
 // Kontrola základen (1.59.0): tři řádky lišty na jednu flotilu
 {
   const { outposts, sideFleets, ownNext } = require('../cozmo-plus.user.js');
