@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.59.0 – 2026-12-20
+- **Základny (událost Kontrola základen).** Doplněk pozná misi Základna. Let na základnu ukáže jako útok: v Letících útocích, v odpočtu vlny, v bočním widgetu a v hlídání recyklátorů.
+- **Základna nemá kořist, jen trosky.** Místo nákladních lodí doplněk ukáže, kolik trosek zbude a kolik recyklátorů poslat. Počítá to ze špionáže základny.
+- Flotila, která na základně stojí, má v bočním widgetu „drží do“ s časem konce. Další flotila na tvou základnu je posila, ne útok.
+- **Oprava: trosky z pirátů jsou 70 %, ne 65 %.** Doplněk proto radil o 7 % méně recyklátorů, než bylo potřeba.
+
 ## 1.58.0 – 2026-12-19
 - **Rádce: vynechat planetu.** V okně rádce rozklikni „Počítám všechny planety“ a klikni na planetu, kterou nechceš. Rádce ji přestane radit v okně, v horní liště i ve widgetu a nepočítá s ní ani v plánu na 7 dní. Dalším klikem ji vrátíš.
 - Vynechané planety si doplněk pamatuje pro každý server zvlášť. Jsou i v záloze.

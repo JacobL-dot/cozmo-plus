@@ -630,8 +630,9 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   // flightSec proti hře (Aurora 22. 11. 2026, 100 %): [vzdálenost, rychlost, sekundy ve hře]
   [[1045, 18785, 525], [4315, 18785, 1063], [7355, 18785, 1388], [20000, 18785, 2287], [4315, 1364, 3940], [1045, 1364, 1940]]
     .forEach(([d, v, s]) => assert.ok(Math.abs(flightSec(d, v) - s) <= 1, d + '/' + v + ': ' + flightSec(d, v) + ' ≠ ' + s));
-  // debrisRec: pirát = trosky ze zprávy + flotila × 65 %; hráč = jen trosky ze zprávy; bez nosnosti nic
-  assert.deepStrictEqual(debrisRec({ deb: 100000, pir: true, fleet: 3000000 }, { recycler: 48392 }), { debris: 2050000, n: 43 });
+  // debrisRec: pirát i základna = trosky ze zprávy + flotila × 70 %; hráč = jen trosky ze zprávy; bez nosnosti nic
+  assert.deepStrictEqual(debrisRec({ deb: 100000, pir: true, fleet: 3000000 }, { recycler: 48392 }), { debris: 2200000, n: 46 });
+  assert.deepStrictEqual(debrisRec({ deb: 100000, pir: false, post: true, fleet: 3000000 }, { recycler: 48392 }), { debris: 2200000, n: 46 }, 'základna jako pirát');
   assert.deepStrictEqual(debrisRec({ deb: 100000, pir: false, fleet: 3000000 }, { recycler: 48392 }), { debris: 100000, n: 3 });
   assert.deepStrictEqual(debrisRec(undefined, { recycler: 48392 }), { debris: 0, n: 0 });
   assert.strictEqual(debrisRec({ deb: 5000 }, {}).n, 0);
@@ -655,6 +656,21 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
 }
 
 // Hlídka útoků (1.22.0)
+// Kontrola základen (1.59.0): tři řádky lišty na jednu flotilu
+{
+  const { outposts, sideFleets, ownNext } = require('../cozmo-plus.user.js');
+  const mine = new Set(['1:1:1']), f = (id, at, x) => ({ id, from: '1:1:1', to: '1:2:3', mission: 'Základna', post: true, stay: false, back: false, atk: false, n: 10, at, ...x });
+  const three = (id, at) => [f(id, at), f(id, 900, { stay: true }), f(id, 950, { back: true })];
+  const fly = outposts(three('a', 100));
+  assert.deepStrictEqual(fly.map((x) => [x.at, x.atk]), [[100, true], [950, true]], 'letí: konec držení se neukáže jako další útok');
+  assert.deepStrictEqual(sideFleets(fly, mine, 50).map((x) => [x.mission, x.leg, x.grp, x.at]), [['Základna', 'dopad', 'atk', 100]]);
+  const held = outposts([...three('a', 100).slice(1), ...three('b', 300)]);
+  assert.deepStrictEqual(held.filter((x) => x.atk && !x.back).length, 0, 'posila na drženou základnu není útok');
+  assert.deepStrictEqual(sideFleets(held, mine, 200).map((x) => [x.leg, x.at]).sort((x, y) => x[1] - y[1]), [['dopad', 300], ['drží do', 900]]);
+  assert.strictEqual(ownNext(outposts(three('a', 100).slice(1)), mine, 200).at, 950, 'konec držení není přílet');
+  const other = [{ id: 'z', atk: true, at: 5 }];
+  assert.strictEqual(outposts(other)[0], other[0], 'jiné mise beze změny');
+}
 const { incomingAttacks, newAttacks, watchCfg, discordBody, DISCORD_RE, TONES } = require('../cozmo-plus.user.js');
 {
   const mine = new Set(['8:449:10', '8:449:9']);
