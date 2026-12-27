@@ -1,5 +1,16 @@
 # Changelog – CozmoGame Plus
 
+## 1.61.0 – 2026-12-27
+- **Simulátor: jedna lišta nad útočníkem a obráncem.** Vedle 🧮 Spočítat, výběru lodí a cíle jsou i tlačítka hry Simulovat bitvu, Odeslat útok a Sběr trosek. Výsledek je hned pod nimi. Klikáš vždy ty.
+- **Srozumitelnější názvy.** Lodě: „Nejlepší kombinace lodí“, „Nejlepší jeden typ lodi“ nebo „Jen Reaper“ a další. Cíl: „Nejmenší ztráty“, „Nejlevnější i s palivem“, „Nejméně poslaných lodí“.
+- **Nejlepší volba zkouší i kombinace lodí.** Dřív „Nejlepší“ porovnávala jen jednotlivé typy a celou flotilu, takže ztráty mohly vyjít zbytečně vysoké.
+- **Změna výzkumů se přepočítá.** Když v simulátoru přepíšeš výzkum nebo velitele, výsledek se sám přepočítá a napíše, že jde o ručně změněné hodnoty. Dřív je 🧮 Spočítat vrátilo zpátky. Skutečné vrátí tlačítko Z planety.
+- **Společný útok:** počítá se útočník, kterého máš právě otevřeného.
+- **Rychlejší a přesnější výpočet.** Nejpomalejší případy trvaly přes sekundu, teď asi desetinu. Ve výsledku nezůstávají zbytečné lodě typu „1× Křižník“ a přesnost se neučí z malých bitev, kde rozhoduje náhoda.
+- **Volné suroviny na notebooku a telefonu:** řádek „volné“ pod surovinami je vidět vždy a vejde se i na malou obrazovku. „?“ znamená, že doplněk na tomhle zařízení frontu ještě nezná: otevři Budovy a Výzkum.
+- **Oprava stránky Piráti:** doba letu a velikost piráta fungují i po Načíst další, filtru a řazení. Drobné piráty doplněk pozná podle štítku (t).
+- **Oprava:** nesmyslně vysoká úroveň výzkumu lodi (překlep nebo vadný API klíč) už nezasekne stránku.
+
 ## 1.60.0 – 2026-12-20
 - **Recyklátory počítají i s tvými ztrátami.** U pirátů a základen doplněk spočítá bitvu předem a k troskám z pirátů přidá 70 % ceny lodí, které ztratíš. Platí pro Letící útoky, hlídání recyklátorů i okno před odesláním.
 - Potřebuje k tomu špionáž s technologiemi pirátů a tvoje technologie. Ty si zapíše, když otevřeš Simulátor. Když něco chybí, ukáže dál nejmenší počet („aspoň“).

@@ -357,6 +357,8 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   assert.strictEqual(+cgResearch(10).toFixed(4), 0.075);
   assert.strictEqual(+cgResearch(11).toFixed(4), 0.09);
   assert.strictEqual(+cgResearch(21).toFixed(4), 0.275);
+  for (let i = 1, sum = 0; i <= 200; i++) { sum += 0.005 * Math.ceil(i / 5); assert.ok(Math.abs(cgResearch(i) - sum) < 1e-9, 'výzkum lodi ' + i); }
+  assert.ok([1e12, Infinity].every((x) => cgResearch(x) === cgResearch(1e6)) && [NaN, -5].every((x) => cgResearch(x) === 0), 'nesmyslná úroveň nezasekne kartu (dřív smyčka po úrovních)');
   const tech = { weapons: 15, shield: 15, armour: 16, laser: 19, ion: 15, plasma: 12, commanders: {}, ship_research: { battleship: 11, death_star: 10, light_fighter: 10 } };
   const r = (x) => Math.round(x);
   const bs = cgStats('battleship', tech);
@@ -390,8 +392,8 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   // lodě na planetě kupole nekryjí
   assert.strictEqual(cgBattle({ light_fighter: 1e6 }, { small_cargo: 1000, large_shield_dome: 1 }, {}, {}, 10).def.small_cargo.left, 0);
   // 40 skutečných bitev po kolech (jen u autora: obsahují jeho flotilu a obranu, na GitHub nejdou)
-  const bojeF = require('path').join(__dirname, '../navrhy/boje-skutecne.json');
-  if (require('fs').existsSync(bojeF)) {
+  for (const bojeF of ['boje-skutecne.json', 'boje-2026-12-27.json'].map((f) => require('path').join(__dirname, '../navrhy', f))) {
+    if (!require('fs').existsSync(bojeF)) continue;
     const boje = JSON.parse(require('fs').readFileSync(bojeF, 'utf8'));
     for (const [i, b] of boje.entries()) {
       const n0 = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v[0]]));
@@ -427,6 +429,27 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   // k = 10 (40 skutečných bitev); změní se, jen když aspoň 5 záznamů ukáže, že nesedí
   const { cgFitK } = require('../cozmo-plus.user.js');
   assert.strictEqual(cgFitK([]).k, 10);
+  { // malé bitvy a chytré zaměřování se do učení neberou, i kdyby seděly špatně
+    const bad = { a: { battleship: 5000 }, df: { cruiser: 9000 }, ta: { weapons: 5 }, td: {}, gl: 9e9, gd: 1e6 };
+    assert.strictEqual(cgFitK(Array(6).fill({ ...bad, ta: { weapons: 5, smart_targeting: 'battleship' } })).n, 0);
+    assert.strictEqual(cgFitK(Array(6).fill({ ...bad, df: { cruiser: 40 } })).n, 0);
+    assert.strictEqual(cgFitK(Array(6).fill(bad)).n, 6);
+  }
+  { // mix: ztráty nejvýš o 5 % (nebo 0,1 % ztrát nepřítele) nad nejmenšími, které hledání našlo; „nejlevnější“ nesmí narazit na strop bitev
+    const { cgBest, cgMix } = require('../cozmo-plus.user.js');
+    const av = { light_fighter: 1500000, cruiser: 400000, battleship: 2800000, battlecruiser: 2400000, bomber: 76000, destroyer: 2000000, reaper: 2700000, pathfinder: 250000 };
+    const t = { weapons: 20, shield: 20, armour: 20 }, wave = { light_fighter: 3400000, heavy_fighter: 2200000, cruiser: 1100000, battleship: 870000, battlecruiser: 390000, bomber: 245000, destroyer: 265000, reaper: 103000 };
+    const go = (mode, foe) => { const p = cgBest(av, foe, t, t, 10, () => 0, mode, true); return [p[0], cgMix(av, foe, t, t, 10, () => 0, mode, p.map((x) => x.fleet), true)]; };
+    const [one, mix] = go('loss', wave); // 0,615; se sečteným pásmem 0,632
+    assert.ok(mix.res.lossA.msu < 0.62 * one.res.lossA.msu, 'proti pestré vlně mix výrazně sníží ztráty');
+{ // „1× Bitevní křižník“ navíc při stejných ztrátách
+      const a2 = { cruiser: 10422, battleship: 14160, battlecruiser: 6569, destroyer: 18538, reaper: 13116, pathfinder: 12618 }, d2 = { small_cargo: 3583, light_fighter: 4800, cruiser: 1300, destroyer: 5769, rocket_launcher: 180 };
+      const f = cgMix(a2, d2, t, t, 10, () => 0, 'loss', cgBest(a2, d2, t, t, 10, () => 0, 'loss', true).map((x) => x.fleet), true).fleet;
+      assert.ok(Object.values(f).every((n) => n > 10), 'v mixu nezůstane jedna zbytečná loď: ' + JSON.stringify(f));
+    }
+    const wall = { rocket_launcher: 500000, light_laser: 500000, heavy_laser: 200000, ion_cannon: 100000, gauss_cannon: 50000, plasma_turret: 30000 };
+    assert.ok(go('cheap', wall)[1].evals < 4000, 'hledání nešlape na místě (dřív 5 237 bitev, jinde až strop 20 000)');
+  }
   // 10 simulací ze hry (22. 11. 2026): lodě, obrana, kupole, rychlopalba, malá bitva, mix s malými skupinami
   // (cíl = náhodná jednotka, ne skupina). Vítěz musí sedět vždy, ztráty útočníka (kde jsou aspoň 1 % bitvy) nejvýš ±5 %.
   const hra = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'sim-hra.json'), 'utf8')).list;
@@ -2016,6 +2039,15 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(queueHold(fq, 8).unknown, [], 'výzkum je jeden pro účet: planeta v něm nic nemá');
   assert.deepStrictEqual(queueHold(fq, 9).unknown, ['Budovy']);
   assert.deepStrictEqual(queueHold({}, '').unknown, ['Budovy', 'Výzkum']);
+  // řádek „volné“: neznámá fronta se přizná, prázdná je vidět, stará prázdná je jen přibližně
+  const { freeMark } = require('../cozmo-plus.user.js'), z = { n: 0 }, m = 6e4;
+  assert.strictEqual(freeMark(queueHold({}, 7), m), '?', 'notebook nebo telefon frontu ještě nečetl');
+  assert.strictEqual(freeMark(queueHold({ 7: { research: z, tr: m } }, 7), m), '?', 'Budovy neznám');
+  assert.strictEqual(freeMark(queueHold({ 7: { building: z, tb: m, research: z, tr: m } }, 7), 2 * m), '', 'nic nečeká');
+  assert.strictEqual(freeMark(queueHold({ 7: { building: z, tb: m, research: z, tr: m } }, 7), 12 * m), '≈', 'prázdná, ale čtená před 11 min');
+  assert.strictEqual(freeMark(queueHold({ 7: { building: { n: 2 }, tb: m, eb: 60 * m, research: z, tr: m } }, 7), 30 * m), '', 'čeká se do konce běžící stavby');
+  assert.strictEqual(freeMark(queueHold({ 7: { building: { n: 2 }, tb: m, eb: 60 * m } }, 7), 2 * m), '≈', 'Výzkum neznám');
+  assert.strictEqual(freeMark(queueHold({ 7: { building: { n: 0, miss: 1 }, tb: m, research: z, tr: m } }, 7), 2 * m), '?', 'čeká něco, co neumím spočítat');
   assert.strictEqual(waitFor({ metal: 100 }, { metal: -50 }, { metal: { cap: 120, rate: 10 } }, { metal: 50 }).hours, Infinity, 'cena a fronta se do skladu nevejdou');
   assert.strictEqual(waitFor({ metal: 60 }, { metal: -50 }, { metal: { cap: 120, rate: 10 } }, { metal: 50 }).hours, 11);
   // 1.46.0: volné suroviny, do kdy platí přečtená fronta, Max v Loděnici

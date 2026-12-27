@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.60.0
+// @version      1.61.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -385,6 +385,10 @@
     }
     return out;
   };
+  // Řádek „volné“ v horní liště: '?' = frontu neznám (tenhle prohlížeč ji ještě nečetl), '≈' = nemusí sedět, '' = sedí.
+  // Prázdná fronta čtená před víc než 10 minutami je ≈: mohl jsi do ní něco přidat na jiném zařízení.
+  const freeMark = (h, now) => (!h.n && (h.unknown.length || h.miss) ? '?'
+    : h.miss > 0 || h.unknown.length > 0 || now > h.until || (!h.n && now - Math.min(...h.ages) > 6e5) ? '≈' : '');
   // cost = co kupuju: u těchto surovin i záporné číslo (kolik chybí už na frontu), ostatní nákup neomezí
   const afterHold = (live, keep, cost) => Object.fromEntries(RES.map((r) => {
     const v = (Number(live && live[r]) || 0) - keep[r];
@@ -429,6 +433,7 @@
     emp_shield_dome: ['ion', 1, 20000, 400000, 50000, 80000, 15000, 1, 'EMP kupole'],
   };
   const CG_DEF = ['rocket_launcher', 'light_laser', 'heavy_laser', 'ion_cannon', 'gauss_cannon', 'plasma_turret', 'small_shield_dome', 'large_shield_dome', 'emp_shield_dome'];
+  const CG_DEF_SET = new Set(CG_DEF);
   const CG_RF = {
     small_cargo: { espionage_probe: 5, solar_satellite: 5 }, large_cargo: { espionage_probe: 5, solar_satellite: 5 },
     colony_ship: { espionage_probe: 5, solar_satellite: 5 }, recycler: { espionage_probe: 5, solar_satellite: 5 },
@@ -445,7 +450,8 @@
     ion_cannon: { bomber: 6, reaper: 3 }, gauss_cannon: { battleship: 5, destroyer: 4 }, plasma_turret: { death_star: 2, reaper: 2 },
   };
   // Výzkum lodi (štít, trup): v bloku 5 úrovní stejný přírůstek, další blok o 0,5 % víc (úr. 10 = 7,5 %, 11 = 9 %, 21 = 27,5 %).
-  const cgResearch = (level) => { let s = 0; for (let i = 1; i <= level; i++) s += 0.005 * Math.ceil(i / 5); return s; };
+  // Součet 0,5 % × zaokr. nahoru (úroveň / 5) přes všechny úrovně, vzorcem: smyčka by u překlepu nebo podvrženého API klíče zasekla kartu.
+  const cgResearch = (level) => { const n = Math.max(0, Math.min(1e6, Math.floor(level) || 0)), q = Math.floor(n / 5); return 0.005 * (q + 1) * (2.5 * q + n % 5); };
   // Vlastnosti jednotky s výzkumy (tvar attackerTech ze simulátoru hry); sedí na „Vylepšeno“ v detailu lodi.
   const cgStats = (k, tech) => {
     const u = CG_U[k];
@@ -469,57 +475,64 @@
   // ma = násobič palby útočníka (0,8 = o 20 % slabší; rezerva pro „jistou výhru“).
   // Víc hráčů na straně (ACS, 1.53.0): att i def může být [{ fleet, tech }], každý má vlastní technologie. Ověřeno na skutečném útoku dvou
   // hráčů s Hvězdami smrti (19. 12. 2026): ztráty po kolech sedí do 1 %. perA = ztráty útočníků po hráčích.
-  const cgBattle = (att, def, techA, techD, k = 1, ma = 1) => {
-    const mk = (x, tech, m = 1) => (Array.isArray(x) ? x : [{ fleet: x, tech }]).flatMap((p, i) => one(p.fleet, p.tech, m).map((g) => ({ ...g, p: i })));
-    const one = (fleet, tech, m) => Object.entries(fleet || {}).filter(([k, n]) => CG_U[k] && Number(n) > 0).map(([k, n]) => {
-      const st = cgStats(k, tech);
-      return { k, n0: Number(n), n: Number(n), hp: Number(n) * st.h, a: st.a * m, s: st.s, h: st.h, dome: !!CG_U[k][7], defense: CG_DEF.includes(k) };
-    });
+  // memo = Map(technologie → vlastnosti jednotek) jednoho hledání (cgBest, cgMix): tisíce bitev se stejnými technologiemi je nepočítají znovu.
+  const cgBattle = (att, def, techA, techD, k = 1, ma = 1, memo = new Map()) => {
+    const stats = (t, tech) => {
+      let m = memo.get(tech);
+      if (!m) memo.set(tech, m = {});
+      return m[t] || (m[t] = cgStats(t, tech));
+    };
+    const mk = (x, tech, m) => {
+      const side = [];
+      (Array.isArray(x) ? x : [{ fleet: x, tech }]).forEach((p, i) => {
+        for (const t in p.fleet || {}) {
+          const n = Number(p.fleet[t]);
+          if (!CG_U[t] || !(n > 0)) continue;
+          const st = stats(t, p.tech);
+          side.push({ k: t, n0: n, n, hp: n * st.h, a: st.a * m, s: st.s, h: st.h, dome: !!CG_U[t][7], defense: CG_DEF_SET.has(t), rf: CG_RF[t] || {}, dmg: 0, absorb: 0, p: i });
+        }
+      });
+      return side;
+    };
     const A = mk(att, techA, ma);
-    const D = mk(def, techD);
+    const D = mk(def, techD, 1);
     const live = (side) => side.filter((g) => g.n >= 0.5);
-    const fire = (shooters, side) => {
-      const targets = live(side);
-      const others = targets.some((g) => !g.dome);
-      const aimable = targets.filter((g) => !g.dome || !others); // kupole jsou cílem, jen když nezbyla jiná jednotka
+    const fire = (shooters, targets) => {
+      let others = false, domes = false, domeMin = 0, ws = 0;
+      for (const g of targets) { g.dmg = 0; if (g.dome) domes = true; else others = true; }
+      const aimable = domes && others ? targets.filter((g) => !g.dome) : targets; // kupole jsou cílem, jen když nezbyla jiná jednotka
       // Střela slabší než 1 % štítu stojící kupole se o ni zastaví a na ostatní obranu se nedostane (dvě skutečné bitvy
       // s kupolemi, 17. 12. 2026: stíhačky na obranu nestřílely vůbec; odchylka klesla ze 7 % a 25 % pod 1 %).
-      const domeMin = others ? 0.01 * Math.max(0, ...targets.filter((g) => g.dome).map((g) => g.s)) : 0;
-      const dmg = new Map(targets.map((g) => [g, 0]));
-      if (!aimable.length) return dmg;
-      shooters.forEach((s) => {
-        if (s.dome || s.a <= 0) return;
-        const rf = CG_RF[s.k] || {};
-        // cíl = náhodná jednotka (váha = počet kusů ve skupině); ověřeno 22. 11. 2026: malé skupiny palbu neodvedou
-        const ws = aimable.reduce((x, t) => x + t.n, 0) || 1;
-        const pAvg = aimable.reduce((x, t) => x + t.n * (rf[t.k] > 1 ? 1 - 1 / rf[t.k] : 0), 0) / ws;
-        const shots = s.n / (1 - Math.min(0.97, pAvg));
-        aimable.forEach((t) => { if (s.a >= 0.01 * t.s && (!t.defense || s.a >= domeMin)) dmg.set(t, dmg.get(t) + shots * s.a * t.n / ws); });
-      });
-      const domes = targets.filter((g) => g.dome);
-      if (domes.length && others) {
-        const aimed = targets.filter((g) => g.defense && !g.dome).reduce((x, g) => x + dmg.get(g), 0);
-        const pool = domes.reduce((x, d) => x + d.n * d.s + d.hp, 0);
-        const take = Math.min(aimed, pool);
-        if (aimed > 0) targets.filter((g) => g.defense && !g.dome).forEach((g) => dmg.set(g, dmg.get(g) * (1 - take / aimed)));
-        domes.forEach((d) => { d.absorb = take * (d.n * d.s + d.hp) / pool; });
+      if (domes && others) for (const g of targets) if (g.dome) domeMin = Math.max(domeMin, 0.01 * g.s);
+      // cíl = náhodná jednotka (váha = počet kusů ve skupině); ověřeno 22. 11. 2026: malé skupiny palbu neodvedou
+      for (const t of aimable) ws += t.n;
+      for (const s of shooters) {
+        if (s.dome || s.a <= 0) continue;
+        let again = 0;
+        for (const t of aimable) { const r = s.rf[t.k]; if (r > 1) again += t.n * (1 - 1 / r); }
+        const shots = s.n / (1 - Math.min(0.97, again / ws));
+        for (const t of aimable) if (s.a >= 0.01 * t.s && (!t.defense || s.a >= domeMin)) t.dmg += shots * s.a * t.n / ws;
       }
-      return dmg;
+      if (domes && others) {
+        let aimed = 0, pool = 0;
+        for (const g of targets) { if (g.dome) pool += g.n * g.s + g.hp; else if (g.defense) aimed += g.dmg; }
+        const take = Math.min(aimed, pool);
+        for (const g of targets) { if (g.dome) g.absorb = take * (g.n * g.s + g.hp) / pool; else if (g.defense && aimed > 0) g.dmg *= 1 - take / aimed; }
+      }
     };
     let rounds = 0;
     for (let r = 1; r <= 6; r++) {
-      if (!live(A).length || !live(D).length) break;
+      const a = live(A), d = live(D);
+      if (!a.length || !d.length) break;
       rounds = r;
-      const toD = fire(live(A), D);
-      const toA = fire(live(D), A);
-      [[D, toD], [A, toA]].forEach(([side, dmg]) => side.forEach((g) => {
-        if (g.absorb) { g.n = Math.max(0, g.n - g.absorb / (g.s + g.h)); g.hp = g.n * g.h; g.absorb = 0; return; }
-        const raw = dmg.get(g) || 0;
-        if (!raw) return;
-        const hull = (raw - Math.min(g.n * g.s, 0.9 * raw)) * k;
-        g.hp = Math.max(0, g.hp - hull);
+      fire(a, d);
+      fire(d, a);
+      for (const side of [d, a]) for (const g of side) {
+        if (g.absorb) { g.n = Math.max(0, g.n - g.absorb / (g.s + g.h)); g.hp = g.n * g.h; g.absorb = 0; continue; }
+        if (!g.dmg) continue;
+        g.hp = Math.max(0, g.hp - (g.dmg - Math.min(g.n * g.s, 0.9 * g.dmg)) * k);
         g.n = g.hp / g.h;
-      }));
+      }
     }
     const sum = (side) => {
       const out = {}, per = [];
@@ -551,7 +564,10 @@
   const CG_K = 10;
   const cgFitK = (list) => {
     // nejvýš posledních 30 (záznam to tak ukládá; strop i pro data ze zálohy)
-    const rec = (Array.isArray(list) ? list.slice(-30) : []).filter((c) => c && c.a && c.df && c.ta && c.gl >= 0 && c.gd >= 0 && c.gl + c.gd > 0);
+    // malá bitva (náhoda) a chytré zaměřování (výpočet ho neumí) nesedí nikdy; učit se z nich by přesný výpočet jen zkazilo
+    const cnt = (f) => Object.values(f).reduce((x, n) => x + (Number(n) || 0), 0);
+    const rec = (Array.isArray(list) ? list.slice(-30) : []).filter((c) => c && c.a && c.df && c.ta && c.gl >= 0 && c.gd >= 0 && c.gl + c.gd > 0
+      && Math.min(cnt(c.a), cnt(c.df)) >= 100 && !c.ta.smart_targeting && !(c.td && c.td.smart_targeting));
     if (!rec.length) return { k: CG_K, n: 0, err: null };
     const errs = (k) => rec.map((c) => {
       const r = cgBattle(c.a, c.df, c.ta, c.td || {}, k);
@@ -578,12 +594,13 @@
     const att = (f) => (allies.length ? [{ fleet: f, tech: techA }, ...allies] : f); // allies = další útočníci svazu [{ fleet, tech }], jejich flotila se nemění
     const combat = SIM_COMBAT.filter((t) => Number(avail[t]) > 0);
     const plans = [];
+    const memo = new Map();
     const cost = (f) => Object.entries(f).reduce((x, [t, n]) => x + n * (CG_U[t][4] + CG_U[t][5] + CG_U[t][6]), 0);
     const count = (f) => Object.values(f).reduce((x, n) => x + n, 0);
     const run = (fleet) => {
-      const res = cgBattle(att(fleet), def, techA, techD, k);
+      const res = cgBattle(att(fleet), def, techA, techD, k, 1, memo);
       const fuel = fuelMsu(fleet);
-      const ok = res.winner === 'A' && (!sure || cgBattle(att(fleet), def, techA, techD, k, CG_SURE).winner === 'A');
+      const ok = res.winner === 'A' && (!sure || cgBattle(att(fleet), def, techA, techD, k, CG_SURE, memo).winner === 'A');
       return { fleet, res, fuel, ok, score: res.lossA.msu + fuel };
     };
     const pick = (c) => {
@@ -618,7 +635,7 @@
   // Cíl jako u cgBest: 'loss' = nejdřív nejmenší ztráty, pak v pásmu +5 % co nejméně lodí a nejmenší palivo;
   // 'cheap' = ztráty + palivo, pak v pásmu +10 % nejlevnější; 'few' = nejméně lodí. Mix nikdy nevyjde hůř než nejlepší start
   // v hlavní veličině (ztráty / ztráty + palivo / počet lodí).
-  // shortcut: najde velmi dobrý mix, ne zaručeně nejlepší ze všech kombinací; strop 20000 bitev (obvykle desítky ms, nejvýš asi půl sekundy).
+  // shortcut: najde velmi dobrý mix, ne zaručeně nejlepší ze všech kombinací; strop 20000 bitev (obvykle 1000–4000, desítky ms).
   const cgMix = (avail, def, techA, techD, k = CG_K, fuelMsu = () => 0, mode = 'loss', starts = [], sure = false, allies = []) => {
     const att = (f) => (allies.length ? [{ fleet: f, tech: techA }, ...allies] : f);
     const pool = SIM_COMBAT.filter((t) => Number(avail[t]) > 0);
@@ -626,18 +643,18 @@
     const one = (t) => CG_U[t][4] + CG_U[t][5] + CG_U[t][6];
     const cost = (f) => pool.reduce((x, t) => x + (f[t] || 0) * one(t), 0);
     const count = (f) => pool.reduce((x, t) => x + (f[t] || 0), 0);
-    const memo = new Map();
+    const memo = new Map(), seen = new Map();
     let evals = 0;
     const run = (f) => {
       const key = pool.map((t) => f[t] || 0).join(',');
-      if (memo.has(key)) return memo.get(key);
+      if (seen.has(key)) return seen.get(key);
       if (++evals > 20000) return null;
       const fleet = Object.fromEntries(pool.filter((t) => f[t] > 0).map((t) => [t, f[t]]));
-      const res = cgBattle(att(fleet), def, techA, techD, k);
+      const res = cgBattle(att(fleet), def, techA, techD, k, 1, memo);
       const fuel = fuelMsu(fleet);
-      const ok = res.winner === 'A' && (!sure || cgBattle(att(fleet), def, techA, techD, k, CG_SURE).winner === 'A');
+      const ok = res.winner === 'A' && (!sure || cgBattle(att(fleet), def, techA, techD, k, CG_SURE, memo).winner === 'A');
       const r = { fleet, res, fuel, ok, score: res.lossA.msu + fuel, cost: cost(fleet), count: count(fleet) };
-      memo.set(key, r);
+      seen.set(key, r);
       return r;
     };
     const win = (x) => x.ok;
@@ -661,7 +678,7 @@
               if (!pool.some((t) => f[t] > 0)) break;
               const c = run(f);
               if (!c) return cur; // strop bitev
-              if (!ok(c) || obj(c) >= obj(cur)) break;
+              if (!ok(c) || obj(c) >= obj(cur) * (1 - 1e-4)) break; // zlepšení pod setinu procenta za krok nestojí
               cur = c;
               again = true;
             }
@@ -674,7 +691,7 @@
     // i celá flotila a celá flotila bez jednoho typu: odtud najde mixy, ke kterým se od malých plánů nedostane
     [null, ...(pool.length > 1 ? pool : [])].forEach((skip) => st.push(Object.fromEntries(pool.filter((t) => t !== skip).map((t) => [t, Number(avail[t])]))));
     const bestOf = (list, obj) => list.filter(Boolean).sort((x, y) => obj(x) - obj(y))[0] || null;
-    let r;
+    let r, fits = win;
     if (mode === 'few') {
       const o = (x) => x.count + x.cost * 1e-12;
       r = bestOf(st.map((s) => descend(s, o, win)), o);
@@ -685,12 +702,16 @@
       if (!r1) return null;
       // pásmo pro levnější flotilu, ale nikdy horší než nejlepší start (jinak by mix prohrál s jedním typem lodi)
       const startVal = Math.min(...st.map(run).filter((x) => x && win(x)).map(val));
-      const lim = Math.min(startVal, val(r1) * (mode === 'cheap' ? 1.1 : 1.05) + r1.res.lossD.msu * (mode === 'cheap' ? 0.002 : 0.001));
+      const band = mode === 'cheap' ? [0.1, 0.002] : [0.05, 0.001]; // jako u cgBest: větší z obou, ne součet (dřív vyšly ztráty až o 12 % nad minimem)
+      const lim = Math.min(startVal, val(r1) + Math.max(val(r1) * band[0], r1.res.lossD.msu * band[1]));
       // loss: počet lodí rozhoduje; palivo jen při shodě (fuel / (fuel + 1) < 1 nepřebije ani 1 loď)
       const o2 = mode === 'cheap' ? (x) => x.cost : (x) => x.count + x.fuel / (x.fuel + 1);
       // lokální hledání nemusí dojít k menšímu startu (krok je zlomek dostupných lodí) → vezmi i start ze stejného pásma
-      r = bestOf([descend(r1.fleet, o2, (x) => win(x) && val(x) <= lim) || r1, ...st.map(run).filter((x) => x && win(x) && val(x) <= lim)], o2);
+      fits = (x) => win(x) && val(x) <= lim;
+      r = bestOf([descend(r1.fleet, o2, fits) || r1, ...st.map(run).filter((x) => x && fits(x))], o2);
     }
+    // typ, bez kterého to vyjde stejně, pryč (jinak by v mixu zůstávalo „1× Křižník“)
+    if (r) for (const t of pool) if (r.fleet[t] && r.count > r.fleet[t]) { const c = run({ ...r.fleet, [t]: 0 }); if (c && fits(c)) r = c; }
     return r && { type: 'mix', label: 'nejefektivnější mix', fleet: r.fleet, res: r.res, fuel: r.fuel, score: r.score, evals };
   };
 
@@ -2312,7 +2333,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, freeMark, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2376,6 +2397,7 @@
     .cgp-a-loot{color:var(--c-danger,#f85149);border-color:rgba(248,81,73,.5)!important}
     .cgp-a-y{color:var(--c-warning,#e3b341);border-color:rgba(227,179,65,.5)!important}
     .cgp-sim-offrow>span:not(:has(.cgp-sim-on)){opacity:.4}
+    .cgp-sim-box{font-size:14px;line-height:20px}.cgp-sim-out,.cgp-sim-acc{flex:0 0 100%}.cgp-sim-out{order:1}.cgp-sim-out:empty{display:none}.cgp-sim-acc{order:2}
     .cgp-sim-l{position:relative}.cgp-flying{border-color:rgba(63,185,80,.8)!important;background:rgba(63,185,80,.12)!important}
     .cgp-flown{border-color:rgba(88,166,255,.7)!important}.cgp-fly.cgp-fly-back{background:#58a6ff}
     .cgp-recb{border:1px solid rgba(163,113,247,.45);background:rgba(163,113,247,.08);border-radius:8px;padding:8px 10px;margin:0 0 10px;font-size:12px;color:#c9d1d9}
@@ -2983,6 +3005,7 @@
       .cgp-recb{order:-1;flex:1 0 100%}
       .cgp-sim-on,.cgp-sim-sure{width:24px!important;height:24px!important}
       .cgp-sim-clr{min-width:44px;min-height:44px}
+      .cgp-sim-row,.cgp-sim-f{width:100%}.cgp-sim-f>span{flex:0 0 40px}.cgp-sim-f>select{flex:1;min-width:0}.cgp-sim-row>button,.cgp-sim-f>select{min-height:40px}.cgp-sim-row>button{flex:1}
     }
     /* Plán planety (1.9.0): 📋 u planety a okno jako Todolist v OGLight */
     .cgp-tdl-host{position:relative}
@@ -3225,7 +3248,7 @@
         ['waves', 'Letící útoky a vlny', 'Buňka Letící útoky, + MT / VT / PF, ♻, co letí na cíl, vlny ve zprávách.'],
         ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
         ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
-        ['sim', 'Simulátor', '🧮 Spočítat a výběr lodi dole pod loďmi útočníka: nejlepší flotila podle ztrát a paliva. Simuluješ ty.'],
+        ['sim', 'Simulátor', 'Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat, výběr lodí a cíle, Simulovat a Odeslat útok. Simuluješ ty.'],
         ['split', 'Rozdělení po boji', 'Simulátory → Rozdělení po boji: tlačítko „+ Přidat hráče“ pro člověka, který nebojoval, ale má dostat podíl ze zisku. Ve zprávách z boje odkaz „Rozdělit“.', 'ACS svaz aliance spojenec'],
         ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.']]],
       ['Sledování flotil', [
@@ -3268,7 +3291,7 @@
         ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']]],
       ['Na všech stránkách', [
         ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, piráti s historií útoků, štítky. Čárka v hlavičce zmenší widget na ikonu, menu ⋯ ho přesune nebo schová.'],
-        ['free', 'Volné suroviny', 'Horní lišta: pod kovem, krystalem a deuteriem je, kolik zbývá bez fronty budov a výzkumu. Frontu čte, když otevřeš Budovy a Výzkum.', 'rezervace zbytek'],
+        ['free', 'Volné suroviny', 'Horní lišta: pod kovem, krystalem a deuteriem je, kolik zbývá bez fronty budov a výzkumu. Frontu čte, když otevřeš Budovy a Výzkum, na každém zařízení zvlášť. „?“ = tady ji ještě nezná.', 'rezervace zbytek'],
         ['keys', 'Klávesové zkratky', 'B V L O F P G I, ? nápověda.'],
         ['clock', 'Čas serveru česky', 'Datum a čas v horní liště.']]]] },
     { i: '⚙', n: 'Kurz, záloha, verze', s: [['', [
@@ -4189,25 +4212,30 @@
     h.miss ? h.miss + ' položek fronty neumím spočítat.' : '', h.unknown.length ? 'Frontu neznám celou: otevři ' + h.unknown.join(' a ') + '.' : '',
     Date.now() > h.until ? 'Frontu jsem četl před ' + fmtDur((Date.now() - Math.min(...h.ages)) / 3.6e6) + ' a další položka už mohla začít: otevři Budovy a Výzkum, ať je číslo čerstvé.' : ''].filter(Boolean).join(' ');
 
-  // Horní lišta hry: pod množstvím řádek „volné“ = co je na planetě bez toho, co čeká ve frontě (1.46.0, přání hráče). Prázdná fronta = lišta beze změny.
+  // Horní lišta hry: pod množstvím řádek „volné“ = co je na planetě bez toho, co čeká ve frontě (1.46.0, přání hráče).
+  // Řádek je vidět vždycky: bez něj nešlo poznat, jestli nic nečeká, nebo jestli notebook či telefon frontu nezná.
   // Podrobnosti jsou v bublině hry (šablona data-tip-tpl, hra z ní bublinu skládá každou sekundu).
   function freeBar() {
     const tpl = new Map(), full = (n) => (typeof window.fmtFull === 'function' ? window.fmtFull(n) : fmt(n));
     const draw = () => {
-      const live = liveRes(), h = holdNow(), about = h.miss > 0 || h.unknown.length > 0 || Date.now() > h.until;
+      const live = liveRes(), h = holdNow(), mark = freeMark(h, Date.now());
       for (const r of RES) {
         const val = document.getElementById('resource-' + r), tip = val && val.closest('[data-tip-tpl]');
         if (!val || live[r] == null) continue;
         if (tip && !tpl.has(r)) tpl.set(r, tip.getAttribute('data-tip-tpl'));
         let row = val.parentElement.querySelector('.cgp-free');
-        if (!h.n) { if (row) { row.remove(); if (tip) tip.setAttribute('data-tip-tpl', tpl.get(r)); } continue; }
         if (!row) { row = el('span'); val.parentElement.append(row); }
         const left = live[r] - h.keep[r];
         row.className = 'cgp-free' + (left < 0 ? ' no' : '');
-        row.replaceChildren(el('i', '', (left < 0 ? 'chybí' : 'volné') + (about ? ' ≈ ' : ' ')), short(Math.abs(left)));
+        // malý notebook má na text jen 59 px, telefon 84–92 px: raději kratší text než uříznuté číslo (celé je v bublině)
+        const num = mark === '?' ? '?' : short(Math.abs(left)), num1 = num.replace(/(,\d)\d+/, '$1'), ca = mark === '≈' ? '≈ ' : '', word = (left < 0 ? 'chybí ' : 'volné ') + ca, sign = ca + (left < 0 ? '−' : '');
+        for (const [w, v] of [[word, num], [word, num1], [sign, num1], [sign, num.replace(/,\d+/, '')]]) {
+          row.replaceChildren(el('i', '', w), v);
+          if (row.scrollWidth <= row.clientWidth) break;
+        }
         const line = (k, v) => '<span class="tooltip-stats-label">' + k + '</span><span class="tooltip-stats-value">' + v + '</span>';
-        if (tip) tip.setAttribute('data-tip-tpl', tpl.get(r) + '<div class="tooltip-title">Fronta</div><div class="tooltip-stats">' + line('Čeká (' + h.what.join(', ') + ')', full(h.keep[r])) + line(left < 0 ? 'Chybí' : 'Volné', full(Math.abs(left))) + '</div>'
-          + (about ? '<div class="tooltip-stats-label">≈ Číslo nemusí být přesné.<br>Otevři Budovy a Výzkum.</div>' : ''));
+        if (tip) tip.setAttribute('data-tip-tpl', tpl.get(r) + '<div class="tooltip-title">Fronta</div>' + (mark === '?' ? '' : '<div class="tooltip-stats">' + line(h.n ? 'Čeká (' + h.what.join(', ') + ')' : 'Čeká', full(h.keep[r])) + line(left < 0 ? 'Chybí' : 'Volné', full(Math.abs(left))) + '</div>')
+          + (mark ? '<div class="tooltip-stats-label">' + (mark === '?' ? 'Frontu na tomhle zařízení neznám.' : '≈ Číslo nemusí být přesné.') + '<br>Otevři ' + (h.unknown.join(' a ') || 'Budovy a Výzkum') + '.</div>' : ''));
       }
     };
     draw();
@@ -6496,7 +6524,13 @@
     t.title = f ? CG_U[ship][8] + ' z ' + f.n + ' [' + f.c + '], rychlost 100 %. Loď změníš v Nastavení → Galaxie a piráti.' : 'Neznám rychlost lodi ' + CG_U[ship][8] + '. Otevři jednou stránku Flotila.';
     return t;
   };
-  // Stránka Piráti: doba letu vedle „10 systémů“ (hra má řádek dvakrát, pro telefon a pro počítač)
+  // Stránka Piráti: filtr, řazení a „Načíst další“ mění řádky bez nového načtení stránky (hra 26. 12. 2026) → fn znovu
+  const onPirateList = (fn) => {
+    fn();
+    const list = document.getElementById('pirate-list'); // bez pirátů v dosahu není
+    if (list) new MutationObserver(fn).observe(list, { childList: true });
+  };
+  // Stránka Piráti: doba letu vedle „10 systémů“
   function pirateTimes() {
     redrawPirates = () => { const near = flyNear(); document.querySelectorAll('.pirate-row').forEach((row) => {
       const c = coordKey(row.querySelector('a[href*="galaxy?galaxy="]')?.textContent || '');
@@ -6505,7 +6539,7 @@
       const t = flyTime(c, near);
       if (t.textContent) row.querySelectorAll('[class*="bi-reception-"]').forEach((i) => i.nextElementSibling?.after(t.cloneNode(true)));
     }); };
-    redrawPirates();
+    onPirateList(redrawPirates);
     addEventListener('storage', (e) => { if (e.key === SET_KEY) redrawPirates(); }); // změna v jiné kartě
   }
 
@@ -7238,13 +7272,13 @@
     });
     if (Object.keys(out).length) saveObj(LIFE_KEY, { ...out, t: Date.now() });
   }
-  // Piráti: kdo je Drobný (t) – data-tiny u řádku
+  // Piráti: kdo je Drobný – štítek „(t)“ za jménem (data-tiny už v řádku není, ověřeno ve hře 27. 12. 2026)
   function savePirateTiers() {
     const db = loadObj(PIRT_KEY);
     const now = srvNow() || Date.now();
     document.querySelectorAll('.pirate-row').forEach((r) => {
       const c = coordKey(r.querySelector('a[href*="galaxy?galaxy="]')?.textContent || '');
-      if (c && (r.dataset.tiny === '1' || r.dataset.tiny === '0')) db[c] = { tiny: r.dataset.tiny === '1', t: now };
+      if (c) db[c] = { tiny: [...r.querySelectorAll('span')].some((x) => x.textContent.trim() === '(t)'), t: now };
     });
     Object.keys(db).forEach((k) => { if (!db[k] || !(now - db[k].t < 6 * 3600000)) delete db[k]; }); // pirát žije nejvýš pár hodin
     saveObj(PIRT_KEY, db);
@@ -7608,7 +7642,7 @@
       const t = flyBadge(a, c);
       a.setAttribute('data-tooltip', a.dataset.cgpTip + (t ? ' · ' + t : ''));
     });
-    draw();
+    onPirateList(draw);
     every(15000, draw); // jen přepočet z lišty na stránce
   }
 
@@ -8137,7 +8171,7 @@
   }
 
   // ---------- N16: Simulátor – 🧮 Spočítat a výběr lodi (1.16.0) ----------
-  // Dole pod loďmi útočníka: 🧮 Spočítat + výběr „⭐ Nejlepší / typ lodi“, odpověď a krátký návod.
+  // Jedna lišta nad oběma panely: 🧮 Spočítat + výběr lodí a cíle, vedle toho tlačítka hry (Simulovat, Odeslat útok, Sběr trosek).
   // Výpočet boje i paliva běží jen v prohlížeči (cgBest, cgFuel); vyplnění je jako tlačítko hry „Z planety“.
   // Simulaci (dotaz na server) spouští vždy hráč tlačítkem hry; doplněk jen přečte výsledek, který hra vykreslí (pravidlo 7).
   const FUEL_KEY = 'cgplus:fuelf:' + UNI;
@@ -8161,7 +8195,7 @@
   function simButtons() {
     if (typeof window.loadFromPlanetForSlot !== 'function' || typeof window.renderResults !== 'function') return;
     try { // tvoje technologie, které si hra píše do stránky pro tlačítko „Z planety“
-      if (PLAYER_TECH.weapons > 0) saveObj(TECH_KEY, { ...PLAYER_TECH, commanders: PLAYER_COMMANDERS, ship_research: PLAYER_SHIP_RESEARCH }); // eslint-disable-line no-undef
+      saveObj(TECH_KEY, { ...PLAYER_TECH, commanders: PLAYER_COMMANDERS, ship_research: PLAYER_SHIP_RESEARCH }); // eslint-disable-line no-undef
     } catch (e) { /* hra proměnné nemá: trosky zůstanou „aspoň“ */ }
     const CAL_KEY = 'cgplus:simcal:' + UNI;
     const SURE_KEY = 'cgplus:simsure:' + UNI; // { off: true } = jistá výhra vypnutá (výchozí zapnutá)
@@ -8189,15 +8223,19 @@
       const to = coordsOf(api && api.value) || (ds && coordsOf([ds.dataset.targetGalaxy, ds.dataset.targetSystem, ds.dataset.targetPosition].join(':')));
       return from && to ? cgDist(from, to, galN()) : null;
     };
-    const compute = (slot) => {
-      const out = slot.querySelector('.cgp-sim-out');
-      const want = slot.querySelector('.cgp-sim-sel').value;
+    const LEVELS = '[data-field],[data-ship-research],[data-commander]'; // výzkumy a velitelé ve formuláři hry
+    let ui = null; // ovládání v liště: { sel, mode, sure, out }
+    const compute = () => {
+      // svaz ACS: počítá se útočník, kterého máš právě otevřeného (ostatní hra skrývá)
+      const slots = [...document.querySelectorAll('[data-atk-slot]')], slot = slots.find((x) => !x.classList.contains('hidden')) || slots[0];
+      if (!slot) return;
+      const { out } = ui, want = ui.sel.value;
       let warn = ''; // odškrtnutý obránce zůstává odškrtnutý i pro další cíl: výsledek to musí říct
-      const say = (html) => { out.replaceChildren(); const d = el('div', 'cgp-sim-ans'); d.innerHTML = warn + html; out.append(d); };
+      const say = (html) => { out.replaceChildren(); const d = el('div', 'cgp-sim-ans'); d.innerHTML = warn + (slots.length > 1 ? '<b>Útočník ' + (slots.indexOf(slot) + 1) + ':</b> ' : '') + html; out.append(d); };
       if (typeof window.collectInput !== 'function') return;
       const before = window.collectInput();
       // svaz ACS: každý slot je jeden hráč. První útočník jsi ty, flotily ostatních se nemění.
-      const me = [...document.querySelectorAll('[data-atk-slot]')].indexOf(slot), units = (...l) => shipsAdd(l.map((o) => Object.fromEntries(Object.entries(o || {}).map(([t, n]) => [t, Number(n) || 0]))));
+      const me = slots.indexOf(slot), units = (...l) => shipsAdd(l.map((o) => Object.fromEntries(Object.entries(o || {}).map(([t, n]) => [t, Number(n) || 0]))));
       const defs = before.defenders ? before.defenders.map((p) => ({ fleet: units(p.fleet, p.defense), tech: p.tech || {} })) : [{ fleet: units(before.defenderFleet, before.defenderDefense), tech: before.defenderTech || {} }];
       const allies = (before.attackers || []).filter((p, i) => i !== me).map((p) => ({ fleet: units(p.fleet), tech: p.tech || {} })).filter((p) => Object.values(p.fleet).some((n) => n > 0));
       const def = units(...defs.map((p) => p.fleet)), was = shipsOf(slot);
@@ -8209,37 +8247,44 @@
       if (alien.length) warn += '<b class="cgp-full">⚠ Obránce má jednotky, které výpočet nezná. Výsledek ber jako odhad.</b><br>';
       if (!Object.keys(def).length) { say('U obránce máš odškrtnuté všechny jednotky.'); return; }
       if (me > 0 && !Object.keys(was).length) { say('U spojence nejdřív vyplň, kolik lodí má. Spočítám, kolik jich stačí poslat.'); return; }
-      if (me <= 0) window.loadFromPlanetForSlot(slot, 'attacker'); // dostupné lodě a výzkumy jako „Z planety“; spojenec má svoje
+      let edited = false;
+      if (me <= 0) { // dostupné lodě a výzkumy přihlášeného hráče jako „Z planety“; spojenec má svoje
+        const mine = [...slot.querySelectorAll(LEVELS)].filter((x) => x.value !== '' && x.value === x.cgpTyped); // co hráč přepsal ručně, platí
+        window.loadFromPlanetForSlot(slot, 'attacker');
+        mine.forEach((x) => { if (x.value !== x.cgpTyped) { edited = true; x.value = x.cgpTyped; } });
+      }
       const avail = shipsOf(slot);
       SIM_COMBAT.forEach((t) => { if (isOff('a', t)) delete avail[t]; });
       const now = window.collectInput(), techA = (now.attackers ? (now.attackers[me] || {}).tech : now.attackerTech) || {};
-      if ([techA, ...allies.map((p) => p.tech)].some((t) => !(Number(t.weapons) > 0))) warn += '<b class="cgp-full">⚠ Některý útočník má Technologii zbraní 0. Vyplň jeho technologie, jinak výsledek nesedí.</b><br>';
+      if (edited) warn += '<span class="text-accent-yellow">Počítám s výzkumy, které máš ručně změněné. Svoje skutečné vrátíš tlačítkem Z planety.</span><br>';
+      // moje úroveň 0 je skutečná (začátečník), u spojence jde nejspíš o nevyplněné pole
+      if ([...(me > 0 ? [techA] : []), ...allies.map((p) => p.tech)].some((t) => !(Number(t.weapons) > 0))) warn += '<b class="cgp-full">⚠ Některý spojenec má Technologii zbraní 0. Vyplň jeho technologie, jinak výsledek nesedí.</b><br>';
       if ([techA, ...allies.map((p) => p.tech), ...defs.map((p) => p.tech)].some((t) => t.smart_targeting)) warn += '<b class="cgp-full">⚠ Chytré zaměřování výpočet neumí. Výsledek ověř tlačítkem Simulovat.</b><br>';
       const dist = me > 0 ? null : distance(); // odkud letí spojenec, nevím
-      const f = fuelF();
+      const f = fuelF(), fNote = loadObj(FUEL_KEY).f ? '' : ' (odhad, zpřesní se výběrem lodí a cíle ve Flotile)'; // výchozí úspora paliva nemusí odpovídat výzkumům hráče
       const speeds = loadObj(SPEED_KEY);
       const fuelOf = (fleet) => (dist ? cgFuel(fleet, dist, f, 100, speeds) : 0);
-      const mode = slot.querySelector('.cgp-sim-mode').value;
+      const mode = ui.mode.value;
       const fuelMsu = (fleet) => msu({ deuterium: fuelOf(fleet) });
-      const sure = slot.querySelector('.cgp-sim-sure').checked;
+      const sure = ui.sure.checked;
       const plans = cgBest(avail, defs, techA, {}, fit().k, fuelMsu, mode, sure, allies);
-      const p = want === 'best' ? plans[0] : want === 'mix' ? (plans.length ? cgMix(avail, defs, techA, {}, fit().k, fuelMsu, mode, plans.map((x) => x.fleet), sure, allies) : null) : plans.find((x) => x.type === want);
+      const single = plans.find((x) => x.type !== 'all');
+      const p = want === 'best' ? (plans.length ? cgMix(avail, defs, techA, {}, fit().k, fuelMsu, mode, plans.map((x) => x.fleet), sure, allies) || plans[0] : null) : want === 'one' ? single : plans.find((x) => x.type === want);
       const how = sure ? ' jistě (i s o 20 % slabší palbou)' : '';
       if (!p) {
         setFleet(slot, was);
-        const name = want === 'best' || want === 'mix' ? '' : CG_U[want][8];
-        say(want === 'best' || want === 'mix' ? 'Podle výpočtu nevyhraje' + how + ' ani celá flotila.' : isOff('a', want) ? 'Loď ' + name + ' máš vypnutou (zaškrtávátko v tabulce lodí).' : avail[want] ? 'Ani všech ' + fmt(avail[want]) + ' lodí typu ' + name + ' nevyhraje' + how + '.' : 'Loď ' + name + ' na této planetě nemáš.');
+        const name = CG_U[want] ? CG_U[want][8] : '';
+        say(want === 'best' ? 'Podle výpočtu nevyhraje' + how + ' ani celá flotila.' : want === 'one' ? 'Žádný typ lodi sám nevyhraje' + how + '.' : isOff('a', want) ? 'Loď ' + name + ' máš vypnutou (zaškrtávátko v tabulce lodí).' : avail[want] ? 'Ani všech ' + fmt(avail[want]) + ' lodí typu ' + name + ' nevyhraje' + how + '.' : 'Loď ' + name + ' na této planetě nemáš.');
         return;
       }
       setFleet(slot, p.fleet);
       // výpočet je průměr: u pár kusů rozhoduje náhoda (velké bitvy sedí na procento)
       const cnt = (o) => Object.values(o).reduce((s, n) => s + Number(n), 0);
       if (Math.min([p, ...allies].reduce((s, x) => s + cnt(x.fleet), 0), cnt(def)) < 100) warn += '<span class="text-accent-yellow">Malá bitva: hodně dělá náhoda. Ověř ji tlačítkem Simulovat.</span><br>';
-      // u mixu srovnání s nejlepší flotilou z jednoho typu lodi (stejný cíl)
-      const single = want === 'mix' ? plans.find((x) => x.type !== 'all') : null;
-      const cmp = single ? '<br><span class="text-dark-400">Nejlepší jeden typ (' + CG_U[single.type][8] + '): ztráty ~' + num(single.res.lossA.msu) + ' MSU · palivo ' + (dist ? '~' + num(fuelOf(single.fleet)) + ' deut.' : '?') + '</span>' : '';
-      say('<b>' + fleetText(p.fleet) + '</b> stačí na ' + (sure ? 'jistou výhru (vyhraje i s o 20 % slabší palbou)' : 'výhru (v průměru – hra může skončit remízou)') + (allies.length ? ' i s flotilou spojenců' : '') + '.<br><span class="text-dark-400">Ztráty ~' + num(p.res.perA[0].msu) + ' MSU' + (allies.length ? ' · spojenci ~' + num(p.res.lossA.msu - p.res.perA[0].msu) + ' MSU' : '') + ' · palivo ' +
-        (dist ? '~' + num(fuelOf(p.fleet)) + ' deut.' : 'neznám (chybí souřadnice cíle)') + ' · kol: ' + p.res.rounds + ' · vyplněno ✓</span>' + cmp);
+      // u kombinace lodí srovnání s nejlepší flotilou z jednoho typu (stejný cíl)
+      const cmp = single && Object.keys(p.fleet).length > 1 ? '<br><span class="text-dark-300">Jen jeden typ (' + CG_U[single.type][8] + '): ztráty ~' + num(single.res.lossA.msu) + ' MSU · palivo ' + (dist ? '~' + num(fuelOf(single.fleet)) + ' deut.' : '?') + '</span>' : '';
+      say('<b>' + fleetText(p.fleet) + '</b> stačí na ' + (sure ? 'jistou výhru (vyhraje i s o 20 % slabší palbou)' : 'výhru (v průměru – hra může skončit remízou)') + (allies.length ? ' i s flotilou spojenců' : '') + '.<br><span class="text-dark-200">Ztráty ~' + num(p.res.perA[0].msu) + ' MSU' + (allies.length ? ' · spojenci ~' + num(p.res.lossA.msu - p.res.perA[0].msu) + ' MSU' : '') + ' · palivo ' +
+        (dist ? '~' + num(fuelOf(p.fleet)) + ' deut.' + fNote : 'neznám (chybí souřadnice cíle)') + ' · kol: ' + p.res.rounds + ' · vyplněno ✓</span>' + cmp);
     };
 
     const clearOut = () => document.querySelectorAll('.cgp-sim-out').forEach((x) => x.replaceChildren());
@@ -8293,55 +8338,84 @@
       row.prepend(cb); // před ikonu, ne do ní: klik na ikonu hry vyplní plný počet lodí z planety
     });
     const decorate = (slot) => {
-      if (!slot || slot.querySelector('.cgp-sim-box')) return;
       if (![...slot.querySelectorAll('button')].some((x) => /loadFromPlanetForSlot/.test(x.getAttribute('onclick') || ''))) return;
-      const box = el('div', 'px-3 py-2.5 border-t border-dark-600 text-sm text-dark-200 cgp-sim-box');
+      addClear(slot, 'data-ship', clearOut);
+      addChecks(slot, 'a', clearOut);
+    };
+    const addBar = () => {
+      const grid = document.getElementById('attacker-slots')?.parentElement?.parentElement;
+      if (!grid) return;
+      // lišta hry zespodu (Simulovat, Odeslat útok, Sběr trosek) se přesune celá i se svými tlačítky; kdyby ji hra změnila, vznikne vlastní
+      const own = document.getElementById('btn-simulate')?.parentElement?.parentElement;
+      const bar = own && !own.contains(grid) ? own : el('div', 'mt-3 lg:mt-4 border border-dark-500 rounded bg-dark-800 px-3 py-3 flex flex-wrap items-center justify-between gap-3');
+      bar.classList.add('cgp-sim-box');
+      grid.before(bar);
       const calc = el('button', 'px-3 py-1.5 bg-dark-600 text-dark-200 border border-dark-500 rounded text-sm font-semibold hover:bg-dark-500 transition-colors');
       calc.type = 'button';
       calc.textContent = '🧮 Spočítat';
+      calc.style.wordSpacing = '4px';
       calc.title = 'Spočítá v prohlížeči, kolik lodí stačí na výhru s nejmenšími ztrátami a palivem. Nic neposílá.';
-      calc.addEventListener('click', () => compute(slot));
+      let timer = 0;
+      const go = (wait = 30) => { // „Počítám“ se stihne vykreslit dřív, než výpočet na chvíli zabere stránku
+        clearTimeout(timer);
+        out.replaceChildren(el('div', 'cgp-sim-ans', 'Počítám…'));
+        timer = setTimeout(() => {
+          try { compute(); } catch (e) { console.warn('[CozmoGame Plus]', e); out.replaceChildren(el('div', 'cgp-sim-ans', 'Výpočet se nepovedl. Zkus stránku načíst znovu.')); }
+        }, wait);
+      };
+      calc.addEventListener('click', () => go());
+      // změna výzkumu nebo velitele (útočník i obránce): hotový výsledek už neplatí, přepočítat, až hráč dopíše
+      // na document, ne na panely: hra tam nejdřív zkrátí číslo na maximum pole a platí až to zkrácené
+      ['input', 'change'].forEach((type) => document.addEventListener(type, (ev) => {
+        const f = ev.target;
+        if (!grid.contains(f) || !f.matches(LEVELS)) return;
+        const v = f.value || (type === 'change' ? '0' : ''); // opuštěné prázdné pole: hra do něj hned doplní 0
+        if (type === 'change' && v === f.cgpTyped) return;
+        f.cgpTyped = v;
+        if (out.firstChild && v !== '') go(500);
+      }));
+      // Načíst a Z planety přepíšou výzkumy i lodě najednou: starý výsledek pryč
+      grid.addEventListener('click', (ev) => { if (/load(SpyApi|FromPlanet)ForSlot/.test(ev.target.closest('button')?.getAttribute('onclick') || '')) { clearTimeout(timer); clearOut(); } });
       const sel = el('select', 'px-2 py-1.5 bg-dark-600 text-dark-200 border border-dark-500 rounded text-sm cgp-sim-sel');
-      sel.setAttribute('aria-label', 'Typ lodi');
-      sel.append(new Option('⭐ Nejlepší', 'best'), new Option('🧩 Nejefektivnější mix', 'mix'), ...SIM_COMBAT.map((t) => new Option(CG_U[t][8], t)));
+      sel.append(new Option('Nejlepší kombinace lodí', 'best'), new Option('Nejlepší jeden typ lodi', 'one'), ...SIM_COMBAT.map((t) => new Option('Jen ' + CG_U[t][8], t)));
+      sel.title = 'Nejlepší kombinace lodí: vyzkouší i víc typů najednou.\nNejlepší jeden typ lodi: vybere ho za tebe.\nJen …: spočítá, kolik lodí toho typu stačí.';
       const mode = el('select', 'px-2 py-1.5 bg-dark-600 text-dark-200 border border-dark-500 rounded text-sm cgp-sim-mode');
-      mode.setAttribute('aria-label', 'Co je nejdůležitější');
-      mode.append(new Option('🛡 Nejmenší ztráty + nejméně lodí', 'loss'), new Option('💰 Nejlevnější výhra', 'cheap'), new Option('⚡ Nejméně lodí', 'few'));
-      mode.title = 'Nejmenší ztráty + nejméně lodí: co nejméně zničených lodí; ze flotil se ztrátami nejvýš o 5 % vyššími ta s nejméně loďmi.\nNejlevnější výhra: nejmenší součet ztrát a paliva.\nNejméně lodí: nejmenší počet lodí, který ještě vyhraje.';
-      // poslední volba typu lodi a cíle (1.24.0); neznámá hodnota (stará záloha, zmizelá loď) → výchozí
+      mode.append(new Option('Nejmenší ztráty', 'loss'), new Option('Nejlevnější i s palivem', 'cheap'), new Option('Nejméně poslaných lodí', 'few'));
+      mode.title = 'Nejmenší ztráty: co nejméně zničených lodí; ze flotil se ztrátami nejvýš o 5 % vyššími ta s nejméně loďmi.\nNejlevnější i s palivem: nejmenší součet ztrát a paliva.\nNejméně poslaných lodí: nejmenší počet lodí, který ještě vyhraje.';
+      // poslední volba typu lodi a cíle (1.24.0); neznámá hodnota (stará záloha, dřívější „mix“, zmizelá loď) → výchozí
       const pick = loadObj(PICK_KEY);
       [[sel, pick.ship], [mode, pick.mode]].forEach(([x, v]) => { if (typeof v === 'string' && [...x.options].some((o) => o.value === v)) x.value = v; });
       [sel, mode].forEach((x) => x.addEventListener('change', () => {
         saveObj(PICK_KEY, { ship: sel.value, mode: mode.value });
-        if (slot.querySelector('.cgp-sim-ans')) compute(slot);
+        if (out.firstChild) go();
       }));
-      const row = el('div', 'flex items-center gap-2 flex-wrap');
+      const row = el('div', 'flex items-center gap-2 flex-wrap cgp-sim-row');
       const sure = el('input', 'bg-dark-900 border border-dark-500 rounded text-accent-blue focus:ring-1 focus:ring-accent-blue cgp-sim-sure');
       sure.type = 'checkbox';
       sure.checked = loadObj(SURE_KEY).off !== true;
-      sure.addEventListener('change', () => { saveObj(SURE_KEY, sure.checked ? {} : { off: true }); if (slot.querySelector('.cgp-sim-ans')) compute(slot); });
+      sure.addEventListener('change', () => { saveObj(SURE_KEY, sure.checked ? {} : { off: true }); if (out.firstChild) go(); });
       const sureL = el('label', 'inline-flex items-center gap-1.5 cursor-pointer text-sm text-dark-200');
       sureL.title = 'Zaškrtnuto: flotila musí nepřítele zničit úplně i se smůlou v kostkách (vyhraje i s o 20 % slabší palbou). Bez zaškrtnutí stačí výhra v průměru – hra pak může skončit remízou.';
-      sureL.append(sure, el('span', '', '✔ Jistá výhra'));
-      row.append(calc, sel, mode, sureL);
+      sureL.append(sure, el('span', '', 'Jistá výhra'));
+      const field = (text, x) => { const l = el('label', 'inline-flex items-center gap-1.5 text-sm text-dark-300 cgp-sim-f'); l.append(el('span', '', text), x); return l; };
+      row.append(calc, field('Lodě:', sel), field('Cíl:', mode), sureL);
       const out = el('div', 'cgp-sim-out');
-      out.style.margin = '8px 0';
       out.setAttribute('aria-live', 'polite');
-      const acc = el('div', 'text-xs text-dark-400 cgp-sim-acc', accText());
-      box.append(el('div', 'font-semibold text-dark-100 mb-2', '🧮 Nejlepší flotila'), row, out, acc);
-      slot.append(box);
-      addClear(slot, 'data-ship', clearOut);
-      addChecks(slot, 'a', clearOut);
+      ui = { sel, mode, sure, out };
+      bar.prepend(row);
+      bar.append(out, el('div', 'text-xs text-dark-300 cgp-sim-acc', accText()));
     };
     const decorateAll = () => {
       document.querySelectorAll('[data-atk-slot]').forEach(decorate);
       document.querySelectorAll('[data-def-slot]').forEach((s) => { addClear(s, 'data-ship', clearOut); addClear(s, 'data-defense', clearOut); addChecks(s, 'd', clearOut); });
     };
     decorateAll();
+    if (document.querySelector('.cgp-sim-on[data-side="a"]')) addBar();
     // nový útočník / obránce (svaz) nebo překreslený slot; tikání hodin (jen text) se přeskočí
-    new MutationObserver((muts) => {
+    const slotObs = new MutationObserver((muts) => {
       if (muts.some((m) => [...m.addedNodes].some((n) => n.nodeType === 1))) decorateAll();
-    }).observe(document.body, { childList: true, subtree: true });
+    });
+    ['attacker-slots', 'defender-slots'].map((id) => document.getElementById(id)).filter(Boolean).forEach((x) => slotObs.observe(x, { childList: true, subtree: true }));
 
     const orig = window.renderResults;
     window.renderResults = function (d) {
@@ -8448,6 +8522,15 @@
     } else {
       all[here] = { ...(all[here] || {}), building: need[here] || zero, tb: t, eb: end };
     }
+    saveObj(FSQ_KEY, all);
+  }
+
+  // Přehled: „Fronta je prázdná“ u staveb (ikona bi-inbox) = na planetě nic nečeká, i když Budovy na tomhle zařízení ještě nikdo neotevřel
+  function scanOverview() {
+    const here = activePlanet().id;
+    if (!here || !document.querySelector('main h2 .bi-building')?.closest('h2').nextElementSibling?.querySelector('.bi-inbox')) return;
+    const all = loadObj(FSQ_KEY);
+    all[here] = { ...(all[here] || {}), building: { metal: 0, crystal: 0, deuterium: 0, n: 0, miss: 0 }, tb: Date.now(), eb: 0 };
     saveObj(FSQ_KEY, all);
   }
 
@@ -10019,6 +10102,7 @@
   // fronta dřív než detail: Max ji odečítá
   if (PAGE === 'buildings' && (isOn('fsq') || isOn('detail') || isOn('free'))) run(() => scanQueue('building'));
   if ((PAGE === 'researches' || PAGE === 'researches/ships') && (isOn('fsq') || isOn('detail') || isOn('free'))) run(() => scanQueue('research'));
+  if (PAGE === '' && inGame && (isOn('fsq') || isOn('free'))) run(scanOverview);
   if (inGame && isOn('free')) run(freeBar);
   if (PAGE === 'buildings' && isOn('detail')) run(buildings);
   if ((PAGE === 'researches' || PAGE === 'researches/ships') && isOn('detail')) run(researches);
@@ -10044,7 +10128,7 @@
   if (PAGE === 'fleet' && (isOn('stats') || isOn('side'))) run(recordFuel);
   if (inGame && isOn('stats')) run(statsCard); // až po importStats, ať karta ukazuje čerstvá data
   if (PAGE === 'fleet' && isOn('waves')) run(saveFleetPage);
-  if (PAGE === 'pirates' && isOn('waves')) run(savePirateTiers);
+  if (PAGE === 'pirates' && isOn('waves')) run(() => onPirateList(savePirateTiers));
   if (PAGE === 'wiki' && isOn('waves')) run(savePirateLife);
   if (PAGE === 'fleet' && isOn('waves')) run(fleetTarget);
   if (PAGE === 'combat-simulator' && isOn('sim')) run(simButtons);

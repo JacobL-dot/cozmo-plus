@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.60.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.61.0**.
 
 ## Instalace na telefon (Android)
 
@@ -48,7 +48,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Galaxie | Vlastní štítky s barvou na planetu nebo na všechny planety hráče, poznámky k hráčům, seznam štítků a poznámek, velcí a drobní piráti barvou s dobou letu z nejbližší planety, klik na planetu = špionáž nebo útok (volba v Nastavení), WASD |
 | Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
 | Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
-| Simulátor | Dole pod loďmi útočníka: 🧮 Spočítat + výběr lodi (i 🧩 nejefektivnější mix) a cíle (nejmenší ztráty / nejlevnější výhra / nejméně lodí); počítá z tvých výzkumů i palivo, simuluješ ty |
+| Simulátor | Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat + výběr lodí (nejlepší kombinace / jeden typ) a cíle (nejmenší ztráty / nejlevnější i s palivem / nejméně poslaných lodí), vedle Simulovat, Odeslat útok a Sběr trosek; počítá z tvých výzkumů i palivo, simuluješ ty |
 | Flotila – odeslání | Odpočet další vlny: osa dopadů, tabulka vln, odstup −3 … +3 / ručně, tlačítko Odeslat šedá → oranžová → zelená „teď“, pípání (klikáš ty) |
 | Flotila – hlavička | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář) |
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
