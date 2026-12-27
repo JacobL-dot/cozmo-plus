@@ -396,14 +396,8 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   assert.strictEqual(raidPlan({ ...x, mine: [x.mine[2]] }), null, 'nejde vyhrát');
   assert.strictEqual(raidPlan({ ...x, mine: [] }), null);
 
-  // skrytý pirát: záznam vyprší s jeho životem, vadná data nevadí
-  const { hidLive } = require('../cozmo-plus.user.js'), hn = Date.UTC(2026, 11, 27);
-  assert.deepStrictEqual(hidLive({ '1:2:3': hn - 1000, '1:2:4': hn - 30 * 864e5, '1:2:5': 'x', '1:2:6': hn + 9e9, '1:2:7': null }, hn), { '1:2:3': hn - 1000 });
-  assert.deepStrictEqual([hidLive(null, hn), hidLive([], hn)], [{}, {}]);
   const tiny = 'coords;1:2:3|1;30|7;300';
   assert.strictEqual(parseApi(tiny), null);
-  assert.deepStrictEqual(parseApi(tiny, true).fleet, { small_cargo: 30, light_fighter: 300 }, 'drobný pirát technologie nemá');
-  assert.strictEqual(parseApi('coords;1:2:3', true), null);
   assert.strictEqual(debrisRec({ pir: true, fleet: 1000 }, {}, 0, null, 0.2).debris, 200);
   const big = 'coords;1:2:3|7;5000|209;5';
   assert.ok(Math.abs(battleDebris(big, { battleship: 900 }, tech, 0.35) * 2 - battleDebris(big, { battleship: 900 }, tech)) < 1);
@@ -2696,3 +2690,19 @@ console.log('OK – všechny testy výpočtů prošly');
   assert.ok(debrisRec(spy, { recycler: 50000 }, 0, { fleet: x.fleet, tech }, 0.75).sure, 'trosky z téhle bitvy jdou spočítat přesně');
 }
 console.log('OK – hvězdné mapy: další krok, čas do konce, pirátské sloty, plán útoku na vlnu');
+
+// Převoz zadaných surovin (1.64.0)
+{
+  const { parseHaul, haulShips } = require('../cozmo-plus.user.js');
+  const ok = { '': 0, '0': 0, '500k': 5e5, '20M': 2e7, '1,5B': 1.5e9, '1.5b': 1.5e9, '0.125B': 1.25e8, '1.500M': 1.5e9, '2 mld': 2e9, '3 mil': 3e6, '38.587.723': 38587723, '1 000 000': 1e6, '1\u00a0000': 1000 };
+  for (const [t, n] of Object.entries(ok)) assert.strictEqual(parseHaul(t), n, 'množství „' + t + '“');
+  for (const t of ['abc', '-5', '5x', 'k', '1,5,3M', '1e9']) assert.ok(Number.isNaN(parseHaul(t)), '„' + t + '“ není množství');
+  assert.strictEqual(haulShips(1000000000, 15000, 500, 0).need, 66667);
+  assert.deepStrictEqual(haulShips(1000000000, 75000, 9000, 0), { need: 13334, n: 9000 }, 'na planetě jich tolik není');
+  assert.deepStrictEqual(haulShips(100000, 100000, 5, 0), { need: 1, n: 1 }, 'přesně jedna loď');
+  assert.deepStrictEqual(haulShips(100001, 100000, 5, 0), { need: 2, n: 2 });
+  assert.strictEqual(haulShips(100, 1, 1e6, 10).need, 110, 'Lodě navíc bez chyby zaokrouhlení');
+  assert.deepStrictEqual(haulShips(0, 15000, 10, 5), { need: 0, n: 0 });
+  assert.deepStrictEqual(haulShips(5, 0, 10, 0), { need: 0, n: 0 }, 'neznámá nosnost');
+}
+console.log('OK – převoz: zápis množství a přesný počet lodí');

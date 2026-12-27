@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.64.0 – 2026-12-28
+- **Flotila: ✎ Zadat suroviny.** Pod loděmi napíšeš, kolik kovu, krystalu a deuteria chceš poslat (jde i 500k, 20M nebo 1,5B), a vybereš, čím: malé a velké nákladní, recyklátory, Pathfinder nebo Prospektor. U každé lodi vidíš přesný počet. Když jeden typ nestačí, doplníš zbytek dalším. Náklad se vyplní i ve druhém kroku, odesíláš ty.
+- **Stránka Piráti bez žebříčku 💰 Nejvýnosnější vyšpehovaní piráti.** Všechno potřebné je ve zprávách ze špionáže. S ním zmizelo i tlačítko „Vyřadit piráta“ v okně falangy, které patřilo jen k němu. Doba letu u pirátů a widget Nejlepší piráti zůstávají.
+- **Oprava na telefonu: karta Nejlepší piráti s otevřenou Historií.** Nešla posunout prstem a klepnutí na den, útok nebo filtr nic neudělalo. Neviditelná plocha šipky pro další týden překrývala celou kartu. Stejná oprava platí i pro vyskočenou kartu v menším okně na počítači.
+- **Spodní lišta na telefonu:** tlačítko ⋯ je vždy vidět vpravo, dřív ho nová ikona Hvězdné mapy vytlačila za okraj. Ikony jsou blíž u sebe. Widget, který se nevejde, otevřeš i z nabídky ⋯.
+
 ## 1.63.0 – 2026-12-27
 - **Widget Hvězdné mapy v bočním panelu.** U každé otevřené mapy ukáže zbývající čas, zničené vlny a co je na řadě: přivolat, vyšpehovat, zaútočit, nebo za jak dlouho útok dopadne.
 - **Recyklátory k vlnám.** Widget řekne, kolik jich poslat a kdy, aby dorazily až po bitvě. Klik otevře Flotilu s vyplněným cílem i počtem, odesíláš ty.

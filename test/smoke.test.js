@@ -294,4 +294,6 @@ const techOf = (n) => ({ weapons: n, shield: n, armour: n, commanders: {}, ship_
   session[key] = old; const e = open('?def_api=jiny'); e.leave();
   assert.deepStrictEqual(Object.keys(session), [], 'vyčištěný formulář se nepamatuje');
 }
+// Zvětšená klikací plocha tlačítka (::after) musí držet u tlačítka i v kartě na telefonu, jinak překryje celou kartu (1.63.1)
+assert.ok(/^\s*\.cgp-wgx\{position:relative\}/m.test(src), 'cgp-wgx bez position: relative mimo boční panel');
 console.log('OK – stránka Simulátor: jedna lišta, 🧮 Spočítat, výzkumy různých hráčů, přepočet po změně, recyklátory a % trosek, návrat z Flotily');
