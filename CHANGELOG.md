@@ -1,5 +1,15 @@
 # Changelog – CozmoGame Plus
 
+## 1.62.0 – 2026-12-27
+- **💰 Žebříček pirátů na stránce Piráti.** Vyšpehované piráty seřadí podle čistého zisku za hodinu cesty, každého na jeden řádek. Po rozkliknutí ukáže, co poslat, kolik recyklátorů a odkud. ⚔ Simulovat otevře simulátor a útok rovnou spočítá, odesíláš ty.
+- **Vyřazení piráta:** ✕ v řádku, nebo tlačítko přímo v okně falangy, když na něj letí někdo jiný. Na jeho místo se posune další, vrátíš ho přes „Skrytí“.
+- **Simulátor: kolik recyklátorů poslat.** Počet se předvyplní i do Sběru trosek. Když jich na planetě máš málo, napíše, kolik chybí.
+- **Simulátor: kdy recyklátory poslat.** Porovná dobu letu útoku a recyklátorů a řekne, kdy je poslat, aby dorazily až po bitvě. Počítá i s tím, co už na cíl letí.
+- **Simulátor: čistý zisk.** Kořist + trosky − ztráty − palivo. Napíše i to, když flotila celou kořist neunese.
+- **Procento trosek samo podle pravidel hry:** piráti po denním limitu, bonus hvězdné mapy, událost. Čísla si čte ze stránek Piráti, Hvězdné mapy → Vlny a Události, když je otevřeš. Můžeš zvolit i vlastní, od 20 do 100 %. Se stejným procentem počítají i Letící útoky a hlídání recyklátorů.
+- **Simulátor si pamatuje rozdělanou práci.** Po návratu z Flotily obnoví lodě, cíl i výsledek (stejná karta, do 2 hodin).
+- **Upozornění na chybějící údaje:** obránce bez technologií nebo výzkumu lodí a pirát, který už mohl zmizet.
+
 ## 1.61.0 – 2026-12-27
 - **Simulátor: jedna lišta nad útočníkem a obráncem.** Vedle 🧮 Spočítat, výběru lodí a cíle jsou i tlačítka hry Simulovat bitvu, Odeslat útok a Sběr trosek. Výsledek je hned pod nimi. Klikáš vždy ty.
 - **Srozumitelnější názvy.** Lodě: „Nejlepší kombinace lodí“, „Nejlepší jeden typ lodi“ nebo „Jen Reaper“ a další. Cíl: „Nejmenší ztráty“, „Nejlevnější i s palivem“, „Nejméně poslaných lodí“.

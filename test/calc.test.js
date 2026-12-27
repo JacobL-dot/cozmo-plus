@@ -350,9 +350,81 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   assert.strictEqual(hasAcs('\n Útok\n ' + btn + '\n [8:449:10]', ['\n  \n', btn]), false);
 }
 
+// Podíl trosek, načasování recyklátorů a nejvýnosnější pirát (1.62.0)
+{
+  const { debPct, recWhen, raidPlan, parseApi, battleDebris, debrisRec, flightSec, cgDist } = require('../cozmo-plus.user.js');
+  const t = Date.UTC(2026, 11, 26, 23, 50), pir = (n, pct, at = t) => ({ pir: { n, lim: 60, pct, t: at } }), pct = (...x) => debPct(...x).pct;
+  assert.strictEqual(pct({}, '', '1:2:3', t), 70);
+  assert.strictEqual(pct(pir(32, 70), 'pir', 'x', t), 70);
+  // skutečné zprávy z 26. 12. 2026 23:53–23:58: 68, 66, 64, 62, 60 %
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map((h) => pct(pir(59, 70), 'pir', 'x', t, 0, h)), [70, 68, 66, 64, 62, 60]);
+  assert.deepStrictEqual([0, 1, 40].map((h) => pct(pir(62, 64), 'pir', 'x', t, 0, h)), [64, 62, 20], 'za limitem, nejmíň 20 %');
+  assert.strictEqual(pct(pir(62, 69), 'pir', 'x', t, 5), 64, 'stránka ukazuje i Bojovou analýzu, tu přičítá výpočet trosek');
+  assert.strictEqual(pct(pir(62, 64), 'pir', 'x', t + 11 * 60000), 70, 'po půlnoci UTC zase plné trosky');
+  assert.strictEqual(pct(pir(62, 64), '', 'x', t), 70, 'limit platí jen pro piráty');
+  assert.strictEqual(pct(pir(62, 64), 'post', 'x', t), 70, 'základna má vždy plnou míru');
+  const map = { map: { '4:100:16': [7, t], '4:74:16': [0, t] } };
+  assert.deepStrictEqual(['4:100:16', '4:74:16', '1:1:16'].map((c) => pct(map, 'ali', c, t)), [77, 70, 70]);
+  const ev = { ev: [[t - 1000, t + 36e5, 90]] };
+  assert.deepStrictEqual([pct(ev, '', 'x', t), pct(ev, '', 'x', t + 36e5), pct({ ...ev, ...map }, 'ali', '4:100:16', t), pct({ ...ev, ...pir(62, 64, t - 5 * 36e5) }, 'pir', 'x', t)], [90, 70, 97, 84], 'událost platí jen ve svém čase');
+  [{ pir: null }, { pir: { n: 'x' } }, { map: 5 }, { ev: 'x' }, { ev: [null, [1]] }, { pir: { n: 1e9, lim: 0, pct: 1e9, t } }].forEach((o) => ['', 'pir', 'ali'].forEach((k) => { const p = pct(o, k, 'x', t); assert.ok(p >= 20 && p <= 100, 'vadná data: ' + p); }));
+
+  // pomalý útok: recyklátory až po něm; rychlý útok: recyklátory můžou letět první. Vždy dorazí po bitvě.
+  const now = 1e9;
+  assert.deepStrictEqual(recWhen({ atk: 4000, rec: 1000, now }), { k: 'after', sec: 3010 });
+  assert.deepStrictEqual(recWhen({ atk: 600, rec: 1000, now }), { k: 'first', sec: 390 });
+  assert.deepStrictEqual(recWhen({ atk: 600, rec: 1000, now, flyRec: now + 900000 }), { k: 'atkBy', at: now + 290000, recAt: now + 900000 });
+  assert.strictEqual(recWhen({ atk: 600, rec: 1000, now, flyRec: now + 600000 }).k, 'late');
+  assert.strictEqual(recWhen({ atk: 600, rec: 1000, now, flyAtk: now + 2e6 }).at, now + 2e6 - 1e6 + 10000);
+  assert.strictEqual(recWhen({ atk: 600, rec: 1000, now, flyAtk: now + 5000 }).at, now, 'pozdě = hned');
+  assert.deepStrictEqual([1, -1].map((x) => recWhen({ now, flyAtk: now + 5000, flyRec: now + 5000 + x }).k), ['ok', 'early']);
+  assert.ok([{ atk: 0, rec: 5 }, { atk: 5, rec: 0 }, { atk: 0, rec: 0, flyAtk: now + 1 }].every((x) => recWhen({ now, ...x }) === null), 'neznámá rychlost = nic netvrdit');
+
+  // žebříček: nejbližší planeta, ze které to jde vyhrát; loď podle zisku za hodinu, ne podle nejmenších ztrát
+  const tech = { weapons: 20, shield: 20, armour: 20, hyperspace: 10, commanders: {}, ship_research: {} }, speeds = { battleship: 60000, death_star: 1364, recycler: 18000 };
+  const x = { def: { light_fighter: 200000, small_cargo: 30000 }, techD: {}, loot: 1e8, to: [1, 10, 5], tech, speeds, fk: 3, gal: 4, f: 0.7, rate: 70, k: 10,
+    mine: [{ id: 'daleko', c: [2, 10, 5], ships: { battleship: 500000, death_star: 1000 } }, { id: 'blizko', c: [1, 12, 5], ships: { battleship: 500000, death_star: 1000, reaper: 9 } }, { id: 'slaba', c: [1, 11, 5], ships: { battleship: 1 } }] };
+  const b = raidPlan(x);
+  assert.strictEqual(b.from.id, 'blizko');
+  assert.deepStrictEqual([b.type, Object.keys(b.fleet)], ['battleship', ['battleship']], 'Hvězda smrti má menší ztráty, ale letí šestkrát déle');
+  assert.strictEqual(b.sec, flightSec(cgDist([1, 12, 5], [1, 10, 5], 4), 60000, 3));
+  const slow = flightSec(cgDist([1, 12, 5], [1, 10, 5], 4), 18000, 3);
+  assert.ok(Math.abs(b.perH - b.profit / (2 * slow / 3600)) < 1, 'hodinu určují pomalejší recyklátory');
+  assert.ok(b.rec > 0 && b.profit > 0 && b.profit < x.loot + b.debris);
+  assert.ok(Math.abs(raidPlan({ ...x, deb: 1e9 }).debris - b.debris - 1e9) < 1, 'trosky, které tam už leží, se přičtou');
+  assert.ok(raidPlan({ ...x, rate: 20 }).profit < b.profit, 'méně trosek = menší zisk');
+  assert.strictEqual(raidPlan({ ...x, mine: [x.mine[2]] }), null, 'nejde vyhrát');
+  assert.strictEqual(raidPlan({ ...x, mine: [] }), null);
+
+  // skrytý pirát: záznam vyprší s jeho životem, vadná data nevadí
+  const { hidLive } = require('../cozmo-plus.user.js'), hn = Date.UTC(2026, 11, 27);
+  assert.deepStrictEqual(hidLive({ '1:2:3': hn - 1000, '1:2:4': hn - 30 * 864e5, '1:2:5': 'x', '1:2:6': hn + 9e9, '1:2:7': null }, hn), { '1:2:3': hn - 1000 });
+  assert.deepStrictEqual([hidLive(null, hn), hidLive([], hn)], [{}, {}]);
+  const tiny = 'coords;1:2:3|1;30|7;300';
+  assert.strictEqual(parseApi(tiny), null);
+  assert.deepStrictEqual(parseApi(tiny, true).fleet, { small_cargo: 30, light_fighter: 300 }, 'drobný pirát technologie nemá');
+  assert.strictEqual(parseApi('coords;1:2:3', true), null);
+  assert.strictEqual(debrisRec({ pir: true, fleet: 1000 }, {}, 0, null, 0.2).debris, 200);
+  const big = 'coords;1:2:3|7;5000|209;5';
+  assert.ok(Math.abs(battleDebris(big, { battleship: 900 }, tech, 0.35) * 2 - battleDebris(big, { battleship: 900 }, tech)) < 1);
+}
+
 // Výpočet boje (1.16.0): vlastnosti jednotek podle vzorců z Wiki, ověřeno proti „Vylepšeno“ v detailu lodi 22. 11. 2026
 {
-  const { cgResearch, cgStats, cgBattle, cgBest } = require('../cozmo-plus.user.js');
+  const { cgResearch, cgStats, cgBattle, cgBest, simDebris, recCap } = require('../cozmo-plus.user.js');
+  // recyklátory: nosnost podle karty ve Flotile, trosky podle pravidel hry
+  assert.strictEqual(recCap({ hyperspace: 23, recycler_commander: 36, ship_research: { recycler: 19 } }), 98831);
+  assert.ok([undefined, {}, { ship_research: [] }, { hyperspace: -5, recycler_commander: 'x' }].every((t) => recCap(t) === 20000), 'bez výzkumů základní nosnost');
+  {
+    const r = { att: { cruiser: { lost: 10 } }, def: { battleship: { lost: 10 }, rocket_launcher: { lost: 100 }, small_shield_dome: { lost: 1 }, neznama: { lost: 5 } } };
+    const deb = (...a) => Math.round(simDebris(r, ...a)), cost = (k) => { const u = require('../cozmo-plus.user.js').CG_U[k]; return u[4] + u[5] + u[6]; };
+    const ships = 10 * (cost('cruiser') + cost('battleship')), rl = 100 * cost('rocket_launcher'), dome = cost('small_shield_dome');
+    assert.strictEqual(deb({}, {}, 70), Math.round(0.7 * ships + 0.3 * (rl * 0.5 + dome)), 'polovina obrany se obnoví, kupole ne');
+    assert.strictEqual(deb({}, {}, 100), Math.round(ships + 0.3 * (rl * 0.5 + dome)), '100 % z lodí');
+    assert.strictEqual(deb({}, {}, 70, true), Math.round(0.7 * ships + 0.3 * (rl + dome)), 'obrana pirátů se neobnoví');
+    assert.strictEqual(deb({ combat_analysis: 5 }, { defense_rebuild: 5, governor_defense_rebuild: 20 }, 70), Math.round(0.75 * ships + 0.35 * (rl * 0.34 + dome)), 'Bojová analýza a obnova obrany');
+    assert.strictEqual(deb({ combat_analysis: 5 }, {}, 100), Math.round(ships + 0.35 * (rl * 0.5 + dome)), 'z lodí nejvýš 100 %');
+  }
   // výzkum lodi: bloky po 5 úrovních
   assert.strictEqual(+cgResearch(10).toFixed(4), 0.075);
   assert.strictEqual(+cgResearch(11).toFixed(4), 0.09);

@@ -133,12 +133,12 @@ const simPage = (atk, def, over) => {
   const doc = Object.assign(node(), {
     head: node(), body: node(), documentElement: Object.assign(node(), { clientWidth: 1000 }), scripts: [], activeElement: null,
     createElement: () => {
-      const n = node(); let kids = [];
+      const n = Object.assign(node(), { content: node(), cloneNode: () => ({ innerHTML: n.innerHTML, querySelectorAll: () => [] }) }); let kids = [];
       n.append = (...a) => { a.forEach((x) => { if (x.option) { n.options.push(x); if (n.options.length === 1) n.value = x.value; } }); kids.push(...a); };
       n.options = []; n.replaceChildren = (...a) => { kids = a; }; Object.defineProperty(n, 'firstChild', { get: () => kids[0] || null });
       made.push(n); return n;
     }, createElementNS: () => node(), getElementById: (id) => ids[id] || null,
-    querySelector: (q) => (/buildings"\]$|cgp-sim-on/.test(q) ? node() : q === '[data-def-slot]' ? def : null),
+    querySelector: (q) => (/buildings"\]$|cgp-sim-on/.test(q) ? node() : q === '[data-def-slot]' ? def : q === '[data-atk-slot]' ? atk[0] : null),
     querySelectorAll: (q) => (q === '[data-atk-slot]' ? atk : q === '[data-def-slot]' ? [def] : q === '.cgp-sim-out' ? made.filter((n) => n === bars[1]) : []),
   });
   const win = {
@@ -156,7 +156,7 @@ const simPage = (atk, def, over) => {
   vm.runInContext(src, win, { filename: 'cozmo-plus.user.js' });
   timers.length = 0;
   const wait = (ms) => timers.splice(0).filter((x) => x[1] === ms).forEach(([f]) => f());
-  return { warnings, store, before, bar, bars, grid, doc, timers, wait, calc: () => { made.find((n) => n.textContent === '🧮 Spočítat').on.click[0](); wait(30); }, text: () => (bars[1].firstChild ? bars[1].firstChild.innerHTML : '') };
+  return { win, made, warnings, store, before, bar, bars, grid, doc, timers, wait, calc: () => { made.find((n) => n.textContent === '🧮 Spočítat').on.click[0](); wait(30); }, text: () => (bars[1].firstChild ? bars[1].firstChild.innerHTML : '') };
 };
 const simInput = (k, v) => { const r = Object.assign(node(), { classList: { add() {}, remove() {}, toggle() {}, contains: () => false } }); return Object.assign(node(), { dataset: { ship: k }, value: String(v), closest: () => r }); };
 const simSlot = (hidden, inputs, own, levels = []) => Object.assign(node(), {
@@ -173,7 +173,7 @@ const techOf = (n) => ({ weapons: n, shield: n, armour: n, commanders: {}, ship_
     collectInput: () => ({ attackers: [{ fleet: {}, tech }, { fleet: { battleship: 9000, cruiser: 9000 }, tech }], defenders: [{ fleet: { light_fighter: 5000 }, defense: {}, tech: {} }] }),
   });
   assert.deepStrictEqual(g.before, [g.bar], 'lišta hry se přesune nad oba panely');
-  assert.strictEqual(g.bars.length, 3, 'v liště je ovládání, výsledek a přesnost');
+  assert.strictEqual(g.bars.length, 4, 'v liště je ovládání, výsledek, kdy poslat recyklátory a přesnost');
   mine.forEach((x) => { x.value = '9000'; });
   g.calc();
   assert.deepStrictEqual(g.warnings, [], 'stránka Simulátor: ' + g.warnings.join(' | '));
@@ -187,7 +187,7 @@ const techOf = (n) => ({ weapons: n, shield: n, armour: n, commanders: {}, ship_
   const player = (n) => {
     const ship = simInput('battleship', 0), lv = Object.assign(node(), { value: '0', matches: (q) => /data-field/.test(q) }), tech = techOf(n);
     const g = simPage([simSlot(false, [ship], true, [lv])], simSlot(false, [simInput('light_fighter', 20000)], false), {
-      PLAYER_TECH: tech, PLAYER_COMMANDERS: [], PLAYER_SHIP_RESEARCH: [], // hráč bez velitelů: hra pošle prázdné pole
+      lastAttackerRecyclers: 0, PLAYER_TECH: tech, PLAYER_COMMANDERS: [], PLAYER_SHIP_RESEARCH: [], // hráč bez velitelů: hra pošle prázdné pole
       loadFromPlanetForSlot: () => { ship.value = '50000'; lv.value = String(n); },
       collectInput: () => ({ attackerFleet: { battleship: Number(ship.value) }, attackerTech: techOf(Number(lv.value)), defenderFleet: { light_fighter: 20000, battleship: 1500 }, defenderDefense: {}, defenderTech: techOf(10) }),
     });
@@ -215,11 +215,83 @@ const techOf = (n) => ({ weapons: n, shield: n, armour: n, commanders: {}, ship_
   assert.strictEqual(p.losses(), res[0], 'smazané a opuštěné pole = 0, přepočítá se');
   p.type(99); p.leave(); p.g.wait(500);
   assert.strictEqual(p.lv.value, '50', 'číslo nad maximem: platí to, na které ho zkrátí hra');
+  // recyklátory a % trosek: vyšší procento = víc recyklátorů, počet dostane i tlačítko hry „Sběr trosek“
+  const rec = () => Number(/([\d.\s\u00a0]+)× Recyklátor/.exec(p.g.text())[1].replace(/\D/g, '')), deb = p.g.made.find((n) => n.options && n.options.some((o) => o.value === '95'));
+  assert.strictEqual(deb.value, 'auto');
+  assert.ok(/při 70 % z lodí/.test(p.g.text()) && /💰 (Zisk|Prodělek)|chybí souřadnice/.test(p.g.text()), 'bez dalších údajů platí 70 %');
+  const at70 = rec();
+  assert.ok(at70 > 0 && p.g.win.lastAttackerRecyclers === at70, 'počet i pro tlačítko Sběr trosek: ' + at70 + ' / ' + p.g.win.lastAttackerRecyclers);
+  deb.value = '100'; deb.on.change[0](); p.g.wait(30);
+  assert.ok(Math.abs(rec() / at70 - 100 / 70) < 0.02 && /při 100 %/.test(p.g.text()), '100 % trosek: ' + rec() + ' proti ' + at70);
+  assert.strictEqual(JSON.parse(p.g.store['cgplus:simpick:aurora']).deb, '100', 'volba se pamatuje');
   p.type(25); p.lv.value = '10'; // tlačítko hry „Z planety“
   p.g.grid.on.click[0]({ target: { closest: () => ({ getAttribute: () => 'loadFromPlanetForSlot(x)' }) } });
   assert.strictEqual(p.g.text(), '', 'starý výsledek zmizí');
+  assert.strictEqual(p.g.win.lastAttackerRecyclers, 0, 'a s ním i počet recyklátorů');
   p.g.calc();
   assert.strictEqual(p.losses(), res[1], 'po „Z planety“ platí zase skutečné výzkumy');
   assert.deepStrictEqual(p.g.warnings, []);
 }
-console.log('OK – stránka Simulátor: jedna lišta, 🧮 Spočítat, výzkumy různých hráčů a přepočet po změně');
+// Málo recyklátorů na planetě, Bojová analýza a otevření ze žebříčku pirátů
+{
+  const open = (over, ca = 0) => {
+    const ship = simInput('battleship', 0), tech = { ...techOf(10), combat_analysis: ca };
+    return simPage([simSlot(false, [ship], true)], simSlot(false, [simInput('light_fighter', 20000)], false), {
+      lastAttackerRecyclers: 0, PLAYER_TECH: tech, PLAYER_COMMANDERS: [], PLAYER_SHIP_RESEARCH: [], loadFromPlanetForSlot: () => { ship.value = '50000'; },
+      collectInput: () => ({ attackerFleet: { battleship: Number(ship.value) }, attackerTech: tech, defenderFleet: { light_fighter: 20000 }, defenderDefense: {}, defenderTech: techOf(10) }), ...over,
+    });
+  };
+  const rec = (g) => Number(/([\d.\s\u00a0]+)× Recyklátor/.exec(g.text())[1].replace(/\D/g, ''));
+  const few = open({ PLANET_SHIPS: { recycler: 1 } }); few.calc();
+  assert.ok(rec(few) > 1 && few.win.lastAttackerRecyclers === 1 && /máš jen 1 recyklátorů, chybí/.test(few.text()), 'tlačítko dostane jen to, co na planetě je: ' + few.text());
+  const none = open({ PLANET_SHIPS: { recycler: 0 } }); none.calc();
+  assert.ok(rec(none) === rec(few) && none.win.lastAttackerRecyclers === 0, 'potřebný počet zůstane vidět i bez recyklátorů');
+  const g = open({}, 5); g.calc();
+  const auto = rec(g), deb = g.made.find((n) => n.options && n.options.some((o) => o.value === '95'));
+  assert.ok(/při 75 % z lodí/.test(g.text()) && deb.options[0].text === 'Auto (75 %)', 'procento i s Bojovou analýzou jako ve hře');
+  deb.value = '75'; deb.on.change[0](); g.wait(30);
+  assert.strictEqual(rec(g), auto, 'ručně zvolených 75 % je konečné číslo, analýza se nepřičte podruhé');
+  const urls = [], l = open({ location: { pathname: '/aurora/combat-simulator', href: '', search: '?planet=1', hash: '#cgp-lod=battleship' }, history: { state: null, replaceState: (a, b, u) => urls.push(u) } });
+  assert.deepStrictEqual(urls, ['/aurora/combat-simulator?planet=1'], 'značka z adresy zmizí, návrat zpět pak obnoví rozdělanou práci');
+  assert.ok(!('cgplus:simpick:aurora' in l.store), 'uložená volba hráče se nezmění');
+  [few, none, g, l].forEach((x) => assert.deepStrictEqual(x.warnings, []));
+}
+// Odchod do Flotily a zpět: formulář, cíl, výsledek i počet recyklátorů se vrátí. Jiný cíl, jiný den nebo prázdný formulář ne.
+{
+  const session = {}, tech = techOf(10);
+  const open = (search = '') => {
+    const ship = simInput('battleship', 0), foe = simInput('light_fighter', 0), lv = Object.assign(node(), { value: '10', matches: () => true }), ev = {}, got = [];
+    const def = simSlot(false, [foe], false);
+    const g = simPage([simSlot(false, [ship], true, [lv])], def, {
+      lastAttackerRecyclers: 0, PLAYER_TECH: tech, PLAYER_COMMANDERS: [], PLAYER_SHIP_RESEARCH: [], SHARED_SIM: null, location: { pathname: '/aurora/combat-simulator', href: '', search },
+      sessionStorage: { getItem: (k) => (k in session ? session[k] : null), setItem: (k, v) => { session[k] = String(v); }, removeItem: (k) => { delete session[k]; } },
+      addEventListener: (t, f) => { ev[t] = f; }, loadFromPlanetForSlot: () => { ship.value = '50000'; lv.value = '10'; },
+      collectInput: () => ({ attackerFleet: Number(ship.value) ? { battleship: Number(ship.value) } : {}, attackerTech: techOf(Number(lv.value)), defenderFleet: Number(foe.value) ? { light_fighter: Number(foe.value) } : {}, defenderDefense: {}, defenderTech: techOf(10) }),
+      restoreSimInput: (i) => { got.push(i); ship.value = String(i.attackerFleet.battleship); foe.value = String(i.defenderFleet.light_fighter); lv.value = String(i.attackerTech.weapons); },
+    });
+    return { g, ship, foe, lv, def, got, leave: () => ev.pagehide() };
+  };
+  const a = open('?def_api=x&planet=1');
+  assert.strictEqual(a.got.length, 0, 'poprvé není co vracet');
+  a.foe.value = '20000'; Object.assign(a.def.dataset, { targetGalaxy: '4', targetSystem: '72', targetPosition: '3' });
+  a.lv.value = '15'; a.g.doc.on.input.forEach((f) => f({ target: a.lv, type: 'input' }));
+  a.g.calc(); a.leave();
+  const n = a.g.win.lastAttackerRecyclers;
+  assert.ok(n > 0);
+  for (const q of ['', '?planet=1', '?def_api=x']) {
+    const b = open(q);
+    assert.deepStrictEqual([b.ship.value, b.foe.value, b.lv.value, b.g.win.lastAttackerRecyclers, b.def.dataset.targetSystem], [a.ship.value, '20000', '15', n, '72'], 'vrátí se vše: ' + q);
+    assert.ok(b.g.text().includes(a.g.text()), 'i s výsledkem');
+    b.g.calc();
+    assert.strictEqual(b.lv.value, '15', 'ručně změněný výzkum platí i po návratu');
+    assert.deepStrictEqual(b.g.warnings, []);
+  }
+  assert.strictEqual(open('?def_api=jiny').got.length, 0, 'jiný cíl začíná znovu');
+  const key = Object.keys(session)[0], old = session[key];
+  session[key] = JSON.stringify({ ...JSON.parse(old), t: Date.now() - 3 * 3600000 });
+  assert.strictEqual(open().got.length, 0, 'po dvou hodinách už ne');
+  for (const bad of ['{', 'null', '[]', '{"t":1e99}']) { session[key] = bad; const c = open(); assert.strictEqual(c.got.length, 0); assert.deepStrictEqual(c.g.warnings, []); }
+  session[key] = old; const e = open('?def_api=jiny'); e.leave();
+  assert.deepStrictEqual(Object.keys(session), [], 'vyčištěný formulář se nepamatuje');
+}
+console.log('OK – stránka Simulátor: jedna lišta, 🧮 Spočítat, výzkumy různých hráčů, přepočet po změně, recyklátory a % trosek, návrat z Flotily');
