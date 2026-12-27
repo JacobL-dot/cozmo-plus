@@ -2166,7 +2166,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual(mem(good), { min: ['exp'], f: { fl: 'atk', ps: 'fly', q: '' }, fold: ['a'], atk: { k: { at: 1 } } });
   assert.deepStrictEqual(sideFull(JSON.parse(JSON.stringify(sideFull(good)))), sideFull(good), 'uložit a načíst nic neztratí');
   {
-    const c = sideFull({ l: ['utok', 'radce', 'exp'], r: ['pirati'], v: 3, min: ['radce', 'pirati'] });
+    const c = sideFull({ l: ['utok', 'radce', 'exp'], r: ['pirati'], v: 4, min: ['radce', 'pirati'] });
     const mv = (...a) => { const x = sideMove(c, ...a); return [x.l.join(), x.r.join(), x.min.join()]; };
     assert.deepStrictEqual(mv('utok', 'l', 3, false), ['radce,exp,utok', 'pirati', 'radce,pirati'], 'dolů v jednom sloupci');
     assert.deepStrictEqual(mv('exp', 'l', 0, false), ['exp,utok,radce', 'pirati', 'radce,pirati'], 'nahoru');
@@ -2177,22 +2177,23 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
     assert.deepStrictEqual([c.l.join(), c.min.join()], ['utok,radce,exp', 'radce,pirati'], 'původní rozvržení se nemění');
   }
   assert.deepStrictEqual([1, 1800000, 1800001, 5 * 3600000, 50 * 3600000].map((x) => sideSpan(x) / 3600000), [0.5, 0.5, 1, 8, 72], 'osa: nejbližší hezký čas');
-  assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'pirati', 'stitky'], v: 3 }, 'výchozí rozvržení');
-  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['radce', 'stitky'], v: 3 }, 'rozvržení z 1.31: nové bloky se ukážou');
-  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: [], v: 3 }), { l: ['exp'], r: [], v: 3 }, 'schovaný blok zůstane schovaný');
+  assert.deepStrictEqual(sideCfg({}), { l: ['utok', 'radce', 'flotily', 'exp'], r: ['fronty', 'mapy', 'pirati', 'stitky'], v: 4 }, 'výchozí rozvržení');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['radce'] }), { l: ['utok', 'exp'], r: ['mapy', 'radce', 'stitky'], v: 4 }, 'rozvržení z 1.31: nové bloky se ukážou');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: [], v: 4 }), { l: ['exp'], r: [], v: 4 }, 'schovaný blok zůstane schovaný');
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['fronty', 'pirati'], v: 3 }).r, ['fronty', 'mapy', 'pirati'], 'rozvržení z 1.62: Hvězdné mapy přibudou nad piráty');
   {
     const { sideTags, tagClean } = require('../cozmo-plus.user.js');
     const st = tagClean({ tags: [{ id: 'a', n: 'Farma', c: '#22c55e' }, { id: 'b', n: 'Nic', c: '#f85149' }], planet: { '4:79:10': { t: ['a'], o: 'x Iron', n: 'Haven' }, '4:79:4': { t: ['a'], o: '12', n: 'Kolonie' } }, player: { 7: { t: ['a'], n: 'Fotr' } } });
     assert.deepStrictEqual(sideTags(st).map((g) => [g.t.id, g.rows]), [['a', [{ c: '4:79:4', n: 'Kolonie', who: '' }, { c: '4:79:10', n: 'Haven', who: 'Iron' }, { c: '', n: 'Fotr', who: '' }]]]);
   }
-  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['utok', 'stitky'], 'útoky jdou dát vpravo');
-  assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'pirati', 'stitky']);
+  assert.deepStrictEqual(sideCfg({ l: ['exp'], r: ['utok'], v: 2 }).r, ['mapy', 'utok', 'stitky'], 'útoky jdou dát vpravo');
+  assert.deepStrictEqual(sideCfg(null).r, ['fronty', 'mapy', 'pirati', 'stitky']);
   const { sideSize, sideDock } = require('../cozmo-plus.user.js');
   assert.deepStrictEqual([['', '', 375], ['', '', 1023], ['', '', 1024], ['mini', '', 900], ['', 'full', 800], ['', '', NaN]].map((x) => sideDock(...x)), [true, true, false, false, false, false], 'lišta dole jen na úzké obrazovce bez místa vedle hry');
   assert.deepStrictEqual([356, 262, 261, 164, 150, 149, 79, 34, 33, 0, NaN].map((x) => sideSize(x).m), ['full', 'full', 'small', 'small', 'small', 'mini', 'mini', 'mini', '', '', ''], 'velikost panelu podle místa');
   for (let x = 34; x < 600; x++) assert.ok(sideSize(x).w > 0 && sideSize(x).w <= x - 4, 'panel se vejde vedle hry: ' + x);
-  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['pirati', 'stitky'], v: 3 }, 'jen známé bloky, každý jednou');
-  assert.deepStrictEqual(sideCfg({ l: [], r: [], v: 2 }), { l: [], r: [], v: 3 }, 'všechno schované zůstane schované');
+  assert.deepStrictEqual(sideCfg({ l: ['exp', 'xss', 'exp', '__proto__'], r: ['exp', 'pirati'], v: 2 }), { l: ['exp'], r: ['mapy', 'pirati', 'stitky'], v: 4 }, 'jen známé bloky, každý jednou');
+  assert.deepStrictEqual(sideCfg({ l: [], r: [], v: 2 }), { l: [], r: [], v: 4 }, 'všechno schované zůstane schované');
   const mine = new Set(['4:83:6']);
   const rows = [
     { id: '1', from: '4:83:6', to: '4:80:13', at: 500, back: false, mission: 'Útok', atk: true },
@@ -2643,3 +2644,55 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
 }
 
 console.log('OK – všechny testy výpočtů prošly');
+
+// Hvězdné mapy (1.63.0): co udělat teď, kolik času zabere zbytek a pirátské sloty
+{
+  const { mapStep, mapNeed, pirSlots, debrisRec, raidPlan, parseApi } = require('../cozmo-plus.user.js');
+  const m = (w, o) => ({ n: 5, kill: 2, end: 1000, t: 100, w, ...o }), live = { i: 3, st: 'live', c: '4:95:16' }, at = (w, x, o) => mapStep(m(w, o), { now: 500, ...x });
+  assert.strictEqual(at(live, {}, { end: 500 }), 'end', 'mapa právě skončila');
+  assert.strictEqual(at(null), 'open', 'vlnu neznám');
+  assert.strictEqual(at({ i: 3, st: 'live', c: '' }), 'open', 'čekající vlna bez souřadnic');
+  assert.strictEqual(at({ i: 3, st: 'ready', c: '' }, { spied: true }), 'call');
+  assert.strictEqual(at(live), 'spy');
+  assert.strictEqual(at(live, { spied: true }), 'atk');
+  assert.strictEqual(at(live, { spied: true, atkAt: 600, hitAt: 600 }), 'fly');
+  assert.strictEqual(at(live, { spied: true, atkAt: 600, hitAt: 450 }), 'fly', 'další útok po prohrané první vlně');
+  assert.strictEqual(at(live, { spied: true, hitAt: 450 }), 'look', 'dopadl až po čtení stránky');
+  assert.strictEqual(at(live, { spied: true, hitAt: 90 }), 'atk', 'dopad před čtením stránky už stránka zná');
+  assert.strictEqual(at(live, { spied: true, hitAt: 600 }), 'atk', 'odvolaný útok');
+  assert.strictEqual(mapNeed(1, 60, 0), 60000, 'poslední vlna: stačí doletět');
+  assert.strictEqual(mapNeed(3, 60, 0), 5 * 60000, 'tam, zpět, tam, zpět, tam');
+  assert.strictEqual(mapNeed(3, 60, 0, 30000), 30000 + 4 * 60000, 'první už letí');
+  assert.strictEqual(mapNeed(3, 0, 0) + mapNeed(0, 60, 0) + mapNeed(2, NaN, 0), 0, 'bez doby letu žádný odhad');
+  // připomínka trosek: útok letí → dopadne → recyklátory ji vyřídí; stará karta prohlížeče ji nesmaže
+  {
+    const { recDue } = require('../cozmo-plus.user.js'), c = '4:95:16', H = 3600000;
+    const row = (at, o) => ({ to: c, from: '4:83:6', at, atk: false, back: false, mission: 'Sběr trosek', shipN: { recycler: 5 }, ...o }), atk = (at, o) => row(at, { atk: true, mission: 'Útok', shipN: { reaper: 9 }, ...o });
+    const due = (old, rows, now) => recDue(old, rows, now, () => 5, (f) => f.at - H), d = due({}, [atk(H)], 0);
+    assert.deepStrictEqual(d, { [c]: { at: H, n: 5, from: '4:83:6' } });
+    assert.deepStrictEqual(due(d, [], 1), d, 'karta se starou lištou útok neruší');
+    assert.deepStrictEqual(due(d, [atk(2, { back: true })], 1), {}, 'odvolaný útok');
+    assert.deepStrictEqual(due(d, [atk(3 * H, { back: true })], H + 1), d, 'po dopadu se flotila vrací, trosky zůstaly');
+    const now = 2 * H, done = due(d, [row(3 * H)], now);
+    assert.strictEqual(done[c].done, true, 'recyklátory letí');
+    assert.ok(!d[c].done, 'původní záznam se nemění, jinak by se změna neuložila');
+    assert.ok(!due(d, [row(H / 2)], 0)[c].done, 'recyklátory dřív než útok nic nesebraly');
+    assert.strictEqual(due(d, [row(3 * H, { back: true })], now)[c].done, true, 'recyklátory už se vracejí');
+    assert.deepStrictEqual(due(d, [], H + 25 * H), {}, 'po dni zmizí');
+    assert.deepStrictEqual(due({ x: null, y: { at: 'z' } }, [], 0), {}, 'rozbitá data');
+    assert.deepStrictEqual(due(null, [], 0), {});
+  }
+  const f = (to, t, o) => ({ atk: true, to, at: t, ...o }), pir = (c) => !/:16$/.test(c);
+  assert.deepStrictEqual(pirSlots([f('1:1:1', 20), f('1:1:1', 60, { back: true }), f('1:1:1', 40, { back: true }), f('1:2:2', 50, { back: true }), f('4:9:16', 30), f('1:3:3', 30, { ally: true }), f('1:4:4', 5, { back: true }), f('1:5:5', 30, { atk: false }), f('1:6:6', 30, { post: true })], pir, 10),
+    { n: 2, first: ['1:2:2', 50] }, 'dvě vlny na jednoho piráta = jeden slot, drží ho do posledního návratu');
+  assert.deepStrictEqual(pirSlots([], pir, 0), { n: 0, first: null });
+  // vlna mapy: technologie 25, výzkum lodí i velitelé; trosky i s mými ztrátami
+  const api = 'coords;4:95:16|7;1780|13;284|14;1|15;133|211;25|210;25|209;25|701;18|707;12|713;18|714;18|715;19|612;63|610;63|611;63|604;63', d = parseApi(api);
+  const weak = { weapons: 25, shield: 25, armour: 25, hyperspace: 20 }, tech = { ...weak, ship_research: { battleship: 18 }, commanders: { battleship: 63 } }, spy = { ali: true, fleet: 71e6, deb: 0, api };
+  assert.ok(debrisRec(spy, { recycler: 50000 }, 0, null, 0.75).n > 0, 'počet recyklátorů i bez mé flotily');
+  const plan = (tech) => raidPlan({ def: d.fleet, techD: d.tech, loot: 0, to: [4, 95, 16], mine: [{ c: [4, 83, 6], ships: { battleship: 50000, recycler: 9 } }], tech, speeds: { battleship: 30000, recycler: 20000 }, fk: 3, gal: 4, f: 1, rate: 75, k: 1, extra: 0 }), x = plan(tech);
+  assert.strictEqual(plan(weak), null, 'bitevník bez výzkumu a velitele neprorazí štít Hvězdy smrti (střela pod 1 % štítu)');
+  assert.ok(x && x.fleet.battleship > 0 && x.fleet.battleship <= 50000 && x.rec > 0 && x.sec > 0, 'plán útoku na vlnu');
+  assert.ok(debrisRec(spy, { recycler: 50000 }, 0, { fleet: x.fleet, tech }, 0.75).sure, 'trosky z téhle bitvy jdou spočítat přesně');
+}
+console.log('OK – hvězdné mapy: další krok, čas do konce, pirátské sloty, plán útoku na vlnu');

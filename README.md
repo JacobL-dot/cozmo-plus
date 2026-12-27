@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.62.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.63.0**.
 
 ## Instalace na telefon (Android)
 
@@ -47,6 +47,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Loděnice, Obrana | Cena × počet, doba, max kusů, náklad, ➕ Do plánu |
 | Galaxie | Vlastní štítky s barvou na planetu nebo na všechny planety hráče, poznámky k hráčům, seznam štítků a poznámek, velcí a drobní piráti barvou s dobou letu z nejbližší planety, klik na planetu = špionáž nebo útok (volba v Nastavení), WASD |
 | Piráti | 💰 Žebříček vyšpehovaných pirátů podle čistého zisku za hodinu cesty: jeden řádek na piráta, po rozkliknutí kolik čeho poslat, kolik recyklátorů a odkud; „Simulovat“ otevře simulátor a útok rovnou spočítá; ✕ v řádku nebo v okně falangy piráta skryje a posune se další, „Skrytí“ ho vrátí |
+| Hvězdné mapy | Stránka Vlny: karta u čekající vlny, kolik čeho poslat na jistou výhru a odkud, kolik recyklátorů a kdy, zisk a jestli mapu stihneš do konce; v inventáři upozorní, když mapu otevíráš z planety bez silné flotily; widget v bočním panelu: všechny otevřené mapy, co je na řadě, recyklátory, zapomenuté trosky, pirátské sloty a dnešní limit |
 | Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
 | Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
 | Simulátor | Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat + výběr lodí (nejlepší kombinace / jeden typ) a cíle (nejmenší ztráty / nejlevnější i s palivem / nejméně poslaných lodí), vedle Simulovat, Odeslat útok a Sběr trosek; počítá z tvých výzkumů i palivo a kolik recyklátorů poslat na trosky, počet předvyplní i do Sběru trosek; podíl trosek bere podle pravidel hry (piráti po denním limitu, bonus hvězdné mapy, událost), nebo si ho zvolíš; ukáže čistý zisk (kořist + trosky − ztráty − palivo), kdy poslat recyklátory, aby dorazily po bitvě, a co mu chybí; po návratu z Flotily (stejná karta, do 2 hodin) obnoví lodě, cíl i výsledek; simuluješ ty |
@@ -68,6 +69,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 - **Letící vlny:** lišta flotil (lodě v bublině). Vlna vezme nejvýš tolik, kolik lodě unesou; zbytek jde dalším vlnám.
 - **Špionáž pro Flotilu:** Oznámení → Špionáž. **Úroveň piráta (t):** stránka Piráti. **Životnost pirátů:** Wiki → Piráti.
 - **Podíl trosek:** Piráti (dnešní počet), Hvězdné mapy → Vlny (bonus mapy), Události. **Bojové lodě planet:** Impérium, Flotila a Simulátor.
+- **Hvězdné mapy:** Vlny (stav map), Oznámení → Špionáž (flotila vlny), Piráti (počet slotů a denní limit).
 - **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
 - **Rádce růstu:** Budovy každé planety (stačí jednou, kvůli cenám), Impérium (úrovně, suroviny, produkce, sklady, fronta a energie všech planet najednou, úrovně a fronta výzkumu), Výzkum (stačí jednou), Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“, stará data = „Otevři Impérium“.
 - **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).

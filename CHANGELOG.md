@@ -1,5 +1,14 @@
 # Changelog – CozmoGame Plus
 
+## 1.63.0 – 2026-12-27
+- **Widget Hvězdné mapy v bočním panelu.** U každé otevřené mapy ukáže zbývající čas, zničené vlny a co je na řadě: přivolat, vyšpehovat, zaútočit, nebo za jak dlouho útok dopadne.
+- **Recyklátory k vlnám.** Widget řekne, kolik jich poslat a kdy, aby dorazily až po bitvě. Klik otevře Flotilu s vyplněným cílem i počtem, odesíláš ty.
+- **Zapomenuté trosky.** Dokud na ně po útoku nepošleš recyklátory, widget je připomíná. Jdou i skrýt.
+- **Pirátské sloty a dnešní limit pirátů** ve stejném widgetu, i s časem, kdy se uvolní další slot.
+- **Stránka Vlny: karta u čekající vlny.** Kolik čeho poslat na jistou výhru, odkud, doba letu, zisk a recyklátory. ⚔ Simulovat otevře simulátor a útok rovnou spočítá.
+- **Stihneš mapu?** Karta porovná zbývající vlny a dobu letu s koncem mapy a včas varuje.
+- **Než mapu otevřeš:** v inventáři upozorní, když máš silnější flotilu na jiné planetě. Vlny se objeví kolem té, ze které mapu otevíráš.
+
 ## 1.62.0 – 2026-12-27
 - **💰 Žebříček pirátů na stránce Piráti.** Vyšpehované piráty seřadí podle čistého zisku za hodinu cesty, každého na jeden řádek. Po rozkliknutí ukáže, co poslat, kolik recyklátorů a odkud. ⚔ Simulovat otevře simulátor a útok rovnou spočítá, odesíláš ty.
 - **Vyřazení piráta:** ✕ v řádku, nebo tlačítko přímo v okně falangy, když na něj letí někdo jiný. Na jeho místo se posune další, vrátíš ho přes „Skrytí“.
