@@ -1,5 +1,12 @@
 # Changelog – CozmoGame Plus
 
+## 1.67.0 – 2026-12-28
+- **Kolik jsi za den vyrobil.** Statistiky mají novou část Lodě: graf po dnech (nahoru vyrobené, dolů zničené), zvlášť seznam zničených a vyrobených lodí, vyrobenou obranu a pod tím bilanci po typech. Platí pro den, týden, měsíc i vše.
+- **Vlastní období ve Statistikách.** Přetáhni myší nebo prstem přes sloupce a uvidíš součet za vybrané dny.
+- **Nový widget Zničené a vyrobené.** Posledních 7 dní v grafu a po kliknutí na den zvlášť zničené a vyrobené lodě. Zničené lodě se sem přesunuly z historie u Nejlepších pirátů.
+- **Loděnice:** kalendář zničených lodí ukazuje i to, kolik lodí jsi ve vybraných dnech vyrobil a jaký je rozdíl.
+- Počítá se, co objednáš v Loděnici a Obraně z tohoto prohlížeče od této verze, v den objednávky. Objednávka zrušená ve frontě se zatím neodečte.
+
 ## 1.66.0 – 2026-12-28
 - **Zničené lodě: vidíš celkové ztráty a hned vedle, jestli jsi v plusu, nebo v minusu.** Ztratíš 1 000 lodí, objednáš 1 100 a uvidíš „−1 000 (+100)“. Dřív se lodě navíc nikam nezapsaly. Počítají se i lodě objednané ten den dřív, než jsi o nějaké přišel. Platí v Loděnici pro vybrané dny, v Historii i ve Statistikách (den, týden, měsíc, vše), kde je nově i součet všech ztracených lodí. Počítají se objednávky od této verze.
 - **Doplněk méně zatěžuje počítač i telefon.** Když na stránce nic neděláš, přidává ke hře zhruba o polovinu méně práce než dřív. Stránky se na telefonu rozběhnou asi o pětinu až třetinu rychleji. Vzhled, animace i funkce zůstaly stejné.

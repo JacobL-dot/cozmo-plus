@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.66.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.67.0**.
 
 ## Instalace na telefon (Android)
 
@@ -60,7 +60,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
 | Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
 | Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |
-| Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě |
+| Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě. Část Lodě: graf vyrobených a zničených po dnech, oba seznamy zvlášť a bilance; víc dnů vybereš tažením přes sloupce |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Planetu, kterou nechceš počítat, v okně rádce odklikneš. Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
 
@@ -75,6 +75,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 - **Podíl trosek:** Piráti (dnešní počet), Hvězdné mapy → Vlny (bonus mapy), Události. **Bojové lodě planet:** Impérium, Flotila a Simulátor.
 - **Hvězdné mapy:** Vlny (stav map), Oznámení → Špionáž (flotila vlny), Piráti (počet slotů a denní limit).
 - **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
+- **Vyrobené lodě a obrana:** tvoje objednávky v Loděnici a Obraně z tohoto prohlížeče, v den objednávky (posledních 91 dní). Zrušenou objednávku neodečte.
 - **Rádce růstu:** Budovy každé planety (stačí jednou, kvůli cenám), Impérium (úrovně, suroviny, produkce, sklady, fronta a energie všech planet najednou, úrovně a fronta výzkumu), Výzkum (stačí jednou), Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“, stará data = „Otevři Impérium“.
 - **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).
 
