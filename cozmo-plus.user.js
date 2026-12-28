@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.67.0
+// @version      1.68.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1040,6 +1040,36 @@
   };
   const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
+  // Výroba dolů po dnech (1.68.0): o = { at: dopočítáno do, from: měří se od, days: { den serveru: [kov, krystal, deuterium] } }.
+  // Dopočítá čas od minula podle uložených zásob a výroby planet; plný sklad nevyrábí. off = hodiny serveru minus hodiny počítače.
+  const mineAdd = (old, recs, now, off) => {
+    const ok = old && old.at <= now && now - old.at < 60 * 864e5 && old.from <= now && old.days && typeof old.days === 'object';
+    const days = ok ? { ...old.days } : {};
+    for (let a = ok ? old.at : now; a < now;) {
+      const b = Math.min(now, (Math.floor((a + off) / 864e5) + 1) * 864e5 - off), d = srvStr(a + off).slice(0, 10), h = (t, r) => Math.max(0, t - r.t) / 36e5;
+      const was = Array.isArray(days[d]) ? days[d] : [0, 0, 0];
+      days[d] = ['metal', 'crystal', 'deuterium'].map((k, i) => Math.round((was[i] || 0) + recs.reduce((s, r) => s + projectStock(r.s[k], r.r[k], r.c[k], h(b, r)) - projectStock(r.s[k], r.r[k], r.c[k], h(a, r)), 0)));
+      a = b;
+    }
+    return { at: now, from: ok ? old.from : now, days };
+  };
+  // Výroba jednoho dne { metal, crystal, deuterium, est }. Co se ještě neměřilo, je odhad podle dnešní výroby za hodinu (est = true).
+  const mineOf = (o, rate, day, off) => {
+    const a = Date.parse(day + 'T00:00:00Z') - off, h = Math.max(0, Math.min(a + 864e5, o.from) - a) / 36e5, v = (o.days && o.days[day]) || [0, 0, 0], out = { est: h > 0 };
+    ['metal', 'crystal', 'deuterium'].forEach((k, i) => { out[k] = (v[i] || 0) + Math.max(0, rate[k] || 0) * h; });
+    return out;
+  };
+  // Den v MSU podle toho, odkud přišel zisk a kam odešel; net = součet dne z dayTotal + doly
+  const dayFlow = (d, { loss = 0, ally = [0, 0, 0] } = {}, mine = {}) => {
+    const f = { m: msu(mine), r: msu(d.r), h: msu(d.h), a: msu(d.a), e: msu(d.e), loss: d.r.loss + loss, f: msu({ deuterium: d.f.deuterium }), ally: msu({ metal: ally[0], crystal: ally[1], deuterium: ally[2] }) };
+    f.inc = f.m + f.r + f.h + f.a + f.e;
+    f.cost = f.loss + f.f + f.ally;
+    f.net = f.inc - f.cost;
+    return f;
+  };
+  // Změna proti předchozímu stejně dlouhému období v %. part = jaká část období už uběhla (dnešek ještě neskončil). null = není s čím porovnat.
+  const flowPct = (now, was, part) => (was && part > 0 ? Math.round((now / part - was) / Math.abs(was) * 100) : null);
+
   // Svoz na planetu: miss = co chybí {metal, crystal, deuterium}; sources = [{ id, avail }] (avail = co planeta může dát).
   // Bere nejdřív zdroj, který pokryje nejvíc, pak další (nejvýš max zdrojů). Vrátí { picks: [{ id, take }], left }.
   const haulPlan = (miss, sources, max) => {
@@ -1100,7 +1130,7 @@
   // had = doplněk už tu má data, takže nejde o novou instalaci.
   const helloKind = (ver, seen, had) => (!ver || seen === ver ? '' : seen === '0' || (!seen && !had) ? 'new' : !seen || verNewer(seen, ver) ? 'upd' : '');
   // Jedna až dvě věty o tom, co je nového. Test hlídá, že se při vydání nové verze přepsaly.
-  const NEWS = { v: '1.67.0', t: 'Nově vidíš, kolik lodí a obrany jsi za den vyrobil: ve Statistikách s grafem a bilancí a ve widgetu Zničené a vyrobené.' };
+  const NEWS = { v: '1.68.0', t: 'Statistiky ukazují zisk, ztráty, lodě i doly v jednom velkém okně a dny vybereš v kalendáři. Letový prostor má nový vzhled a letící útoky vidíš na každé stránce.' };
   const motMode = (v, reduced) => (['full', 'eco', 'off'].includes(v) ? v : reduced ? 'off' : 'full');
   // Lety z lišty jako úseky { s = start, go = dopad, back = návrat }. Start lišta nezná: tam a zpět je stejná doba, takže start = dopad − (návrat − dopad).
   // Kdo má jen jeden řádek (vracející se flotila, nepřítel), bere uloženou dobu, jinak čas, kdy ho doplněk viděl poprvé.
@@ -1156,6 +1186,23 @@
     });
     const sum = (a) => a.reduce((x, f) => x + f.n, 0);
     return { list: here.slice(0, max), more: sum(here.slice(max)), away: live.length - sum(here) };
+  };
+  // Strany mapy (0 vlevo, 1 vpravo): kdo už na mapě je, zůstane, nový jde tam, kde je míň letů. Rozdíl nad 2 se srovná.
+  const skySides = (was, list) => {
+    const side = new Map(), n = [0, 0], add = (id, s) => { side.set(id, s); n[s]++; };
+    list.forEach((f) => { if (was.has(f.id)) add(f.id, was.get(f.id)); });
+    list.forEach((f) => { if (!side.has(f.id)) add(f.id, n[0] > n[1] ? 1 : 0); });
+    for (let i = list.length - 1; i >= 0 && Math.abs(n[0] - n[1]) > 2; i--) {
+      const s = n[0] > n[1] ? 0 : 1;
+      if (side.get(list[i].id) === s) { n[s]--; add(list[i].id, 1 - s); }
+    }
+    return side;
+  };
+  // Popisky pod sebou: seřazené výšky ys posune tak, aby se nepřekrývaly (krok gap) a zůstaly mezi lo a hi
+  const skySpread = (ys, gap, lo, hi) => {
+    const out = [];
+    ys.forEach((y, i) => out.push(Math.max(y, i ? out[i - 1] + gap : lo)));
+    return out.map((y, i) => Math.min(y, hi - (out.length - 1 - i) * gap));
   };
   const MY_TIME = new Date().getTimezoneOffset() ? ' tvého času' : ''; // hra ukazuje UTC
   const atkKey = (f) => f.id || f.from + '>' + f.to + '@' + f.at;
@@ -2552,7 +2599,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { madeAdd, madeBal, rebuildPlus, queueTotal, valMoved, lastSec, icoKind, ICON, curKind, helloKind, NEWS, landRes, backPlan, queueAt, motMode, skyFlights, skyPick, skyPos, parseHaul, haulShips, recDue, mapStep, mapNeed, pirSlots, debPct, recWhen, raidPlan, simDebris, recCap, archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, freeMark, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { madeAdd, madeBal, rebuildPlus, queueTotal, valMoved, lastSec, icoKind, ICON, curKind, helloKind, NEWS, landRes, backPlan, queueAt, motMode, skyFlights, skyPick, skyPos, skySides, skySpread, mineAdd, mineOf, dayFlow, flowPct, parseHaul, haulShips, recDue, mapStep, mapNeed, pirSlots, debPct, recWhen, raidPlan, simDebris, recCap, archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, freeMark, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2630,6 +2677,7 @@
     .cgp-atkbar{margin-top:8px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:4px 8px 6px;font-size:11px;color:#c9d1d9}
     .cgp-atkbar-h{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:#8b949e;min-height:20px}.cgp-atkbar-h b{color:#f0f6fc}
     .cgp-atkbar-h input{width:46px;padding:0 3px;background:#161b22;border:1px solid #30363d;border-radius:4px;color:#f0f6fc;font-size:11px}
+    .cgp-atkbar-off{padding:0;border:0;background:none}.cgp-atkbar-off .cgp-atk-chip{margin-top:0}.cgp-atkbar-cs{display:flex;flex-wrap:wrap;gap:4px 6px;padding:2px 0}.cgp-atkbar-cs .cgp-atkbar-go{padding:0 2px;border:0}.cgp-atk-chip.cgp-atk-due{background:#3fb950;border-color:#3fb950;color:#0d1117}
     .cgp-atkbar-sc{position:relative;height:13px;margin:2px 140px 0 128px;font-size:10px;color:#8b949e}.cgp-atkbar-sc span{position:absolute;transform:translateX(-50%);white-space:nowrap}
     .cgp-atkbar-l{display:grid;grid-template-columns:120px 1fr 132px;gap:8px;align-items:center;height:26px}
     .cgp-atkbar-lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cgp-atkbar-lb b{color:#f0f6fc}
@@ -2735,9 +2783,9 @@
     .cgp-lost .cgp-pos{color:#3fb950}
     #cgp-rebw{position:relative;display:flex;gap:6px;margin:0 0 8px}#cgp-rebw[hidden],#cgp-rebp[hidden]{display:none}#info-box:has(#cgp-rebp:not([hidden])){overflow:visible;z-index:30}
     #cgp-rebd{width:40px;min-height:40px;border:1px solid #39424d;border-radius:8px;background:rgba(88,166,255,.12);font-size:16px;cursor:pointer}#cgp-rebd:hover,#cgp-rebd[aria-expanded=true]{background:#264f7d}
-    #cgp-rebp{position:absolute;z-index:40;top:calc(100% + 4px);right:0;width:max(100%,250px);box-sizing:border-box;box-shadow:0 12px 32px rgba(0,0,0,.6);padding:8px;border:1px solid #39424d;border-radius:8px;background:#0d1117;font-size:13px;color:#e6edf3}#cgp-rebp button{min-height:32px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums}#cgp-rebp button:hover:not(:disabled){background:#1f2630}#cgp-rebp button:disabled{opacity:.3;cursor:default}#cgp-rebp button:focus-visible,#cgp-rebw>button:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
+    #cgp-rebp{position:absolute;z-index:40;top:calc(100% + 4px);right:0;width:max(100%,250px);box-sizing:border-box;box-shadow:0 12px 32px rgba(0,0,0,.6);padding:8px;border:1px solid #39424d;border-radius:8px;background:#0d1117;font-size:13px;color:#e6edf3}:is(#cgp-rebp,#cgp-stcal) button{min-height:32px;border:1px solid transparent;border-radius:6px;background:none;color:inherit;cursor:pointer;font-variant-numeric:tabular-nums}:is(#cgp-rebp,#cgp-stcal) button:hover:not(:disabled){background:#1f2630}:is(#cgp-rebp,#cgp-stcal) button:disabled{opacity:.3;cursor:default}:is(#cgp-rebp,#cgp-stcal) button:focus-visible,#cgp-rebw>button:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
     .cgp-rebh{display:flex;justify-content:space-between;align-items:center}.cgp-rebh button{width:32px;font-size:18px}
-    .cgp-rebg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;user-select:none;touch-action:none}.cgp-rebg small,.cgp-rebl small{color:#8b949e}#cgp-rebp .cgp-rebg .has{color:#ff7b72;font-weight:700}#cgp-rebp .cgp-rebg [aria-pressed=true]{border-color:#58a6ff;background:rgba(88,166,255,.18)}
+    .cgp-rebg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;user-select:none;touch-action:none}.cgp-rebg small,.cgp-rebl small{color:#8b949e}#cgp-rebp .cgp-rebg .has{color:#ff7b72;font-weight:700}:is(#cgp-rebp,#cgp-stcal) .cgp-rebg [aria-pressed=true]{border-color:#58a6ff;background:rgba(88,166,255,.18)}
     .cgp-rebl{display:grid;gap:2px;margin-top:8px;padding-top:8px;border-top:1px solid #21262d}#cgp-rebp .cgp-rebl button{display:flex;justify-content:space-between;align-items:center;padding:0 8px;text-align:left}
     #cgp-reb{flex:1 1 0;min-width:0;min-height:40px;padding:6px 10px;border:1px solid #39424d;border-radius:8px;background:rgba(88,166,255,.12);color:#a5d6ff;font-size:13px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
     #cgp-reb:hover:not(:disabled){background:#264f7d;color:#fff}#cgp-reb:disabled{opacity:.55;cursor:default}
@@ -3107,6 +3155,13 @@
     .cgp-pop button.pri{border-color:var(--c-primary,#58a6ff);color:var(--c-primary,#58a6ff)}
     .cgp-help{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
     .cgp-help>div{background:var(--c-dark-800,#161b22);border:1px solid var(--c-dark-500,#30363d);border-radius:10px;padding:18px 22px;min-width:260px;max-width:calc(100vw - 32px)}
+    .cgp-err{background:radial-gradient(circle,rgba(120,16,20,.72),rgba(8,4,8,.95) 75%);cursor:pointer}
+    .cgp-help.cgp-err>div{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(680px,calc(100vw - 32px));padding:36px 24px 30px;text-align:center;background:#1a0d10;border:2px solid #f85149;border-radius:16px;box-shadow:0 0 90px rgba(248,81,73,.45);outline:none}
+    .cgp-err i{font-size:56px;line-height:1;color:#f85149}
+    .cgp-help.cgp-err h2{margin:0;font-size:14px;color:#ffb4ae}
+    .cgp-err p{margin:0;font-size:clamp(22px,5vw,32px);line-height:1.25;font-weight:700;color:#fff;text-wrap:balance;overflow-wrap:anywhere}
+    .cgp-err button{min-width:180px;min-height:48px;margin-top:8px;border:0;border-radius:10px;background:#f85149;color:#160305;font-size:16px;font-weight:700;cursor:pointer}
+    .cgp-err button:hover{background:#ff7b72}.cgp-err button:focus-visible{outline:3px solid #fff;outline-offset:3px}
     .cgp-help h2{margin:0 0 10px;font-size:15px;letter-spacing:.08em;text-transform:uppercase}
     .cgp-help dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0;font-size:13px}
     .cgp-waves{padding:6px 2px 8px;font-size:12.5px}
@@ -3132,7 +3187,8 @@
     .cgp-atk{margin-top:8px}
     .cgp-atk-h{display:flex;align-items:center;gap:8px}.cgp-atk-tg{margin-left:auto;background:none;border:0;color:#8b949e;cursor:pointer;font-size:11px;padding:0 4px}.cgp-atk-tg~.cgp-atk-tg{margin-left:0}.cgp-atk-tg:hover{color:#f0f6fc}
     .cgp-atk-chip{margin-top:8px;background:#161b22;border:1px solid #f85149;border-radius:12px;color:#f85149;cursor:pointer;font-size:12px;font-weight:600;padding:2px 10px;font-variant-numeric:tabular-nums}
-    .cgp-atk-cl{display:none}.cgp-atk.cgp-atk-min{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}.cgp-atk-min .cgp-atk-r{display:none}.cgp-atk-min .cgp-atk-cl{display:contents}.cgp-atk-min .page-hud-label{flex:none;margin:0 6px 0 0}
+    .cgp-atk-chip b{font-weight:inherit}#cgp-atk+*{margin-top:8px}@media(max-width:1023px){.cgp-atk-tg{min-height:36px;padding:0 10px}.cgp-atk-chip{min-height:36px;border-radius:18px;padding:2px 14px}}
+    .cgp-atk[hidden],.cgp-atk-chip[hidden]{display:none}.cgp-atk-cl{display:none}.cgp-atk.cgp-atk-min:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}.cgp-atk-min .cgp-atk-r{display:none}.cgp-atk-min .cgp-atk-cl{display:contents}.cgp-atk-min .page-hud-label{flex:1 0 100%;margin:0}
     .cgp-atk-c{white-space:nowrap;font-size:11.5px;border:1px solid rgba(248,81,73,.55);border-radius:10px;padding:1px 8px;font-variant-numeric:tabular-nums}
     .cgp-atk-r{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--c-dark-600,#21262d);font-size:12.5px}
     .cgp-atk-cl+.cgp-atk-r{border-top:0}
@@ -3364,33 +3420,44 @@
     .cgp-stc-g>span{background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:3px 2px;text-align:center;font:600 11px ui-monospace,monospace;white-space:nowrap;overflow:hidden}
     .cgp-stc-g small{display:block;font:10px system-ui,sans-serif;color:var(--c-dark-400,#484f58)}
     .cgp-st-m{color:var(--c-dark-200,#c9d1d9)}.cgp-st-c{color:#79c0ff}.cgp-st-d{color:#56d364}.cgp-st-dm{color:#bc8cff}
-    .cgp-st-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-    .cgp-st-bars{display:grid;gap:3px;align-items:end;height:72px;background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:6px 6px 0}
-    .cgp-st-bars button{display:block;padding:0;border:0;border-radius:2px 2px 0 0;background:rgba(63,185,80,.45);cursor:pointer}
-    .cgp-st-bars button.none{background:var(--c-dark-600,#21262d)}
-    .cgp-st-bars button.in{background:rgba(63,185,80,.85)}
-    .cgp-st-bars button.sel{background:#3fb950;box-shadow:0 0 0 1px #e3b341}
-    .cgp-st-bars button:focus-visible{outline:2px solid var(--c-primary,#58a6ff)}
-    .cgp-st-lb{display:grid;gap:3px;height:94px;background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:6px;margin-top:4px}
-    .cgp-st-lb button{display:grid;grid-template-rows:40px 40px;padding:0;border:0;border-radius:2px;background:linear-gradient(#30363d,#30363d) 0 50%/100% 1px no-repeat;cursor:pointer}
+    .cgp-st-bar{position:relative;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+    .cgp-st-seg{display:flex;gap:4px}.cgp-st-seg .cgp-chip{min-height:36px;padding:0 13px}
+    .cgp-st-cnt,.cgp-st-nav{display:flex;align-items:center;border:1px solid var(--c-dark-500,#30363d);border-radius:6px;background:var(--c-dark-700,#1c2128);color:var(--c-dark-200,#c9d1d9);font-size:13px}
+    .cgp-st-cnt.on{border-color:rgba(88,166,255,.5);background:rgba(88,166,255,.2)}
+    .cgp-st-cnt button,.cgp-st-nav>button{min-width:34px;min-height:34px;border:0;border-radius:5px;background:none;color:inherit;font-size:16px;cursor:pointer}
+    .cgp-st-cnt button:hover,.cgp-st-nav>button:hover:not(:disabled){background:rgba(255,255,255,.08)}.cgp-st-nav>button:disabled{opacity:.3;cursor:default}
+    .cgp-st-cnt input{width:42px;height:28px;box-sizing:border-box;margin-right:6px;padding:0;text-align:center;border:1px solid var(--c-dark-500,#30363d);border-radius:5px;background:var(--c-dark-900,#0d1117);color:inherit;font-weight:600;font-size:14px;appearance:textfield;-moz-appearance:textfield}
+    .cgp-st-cnt input::-webkit-inner-spin-button{display:none}
+    .cgp-st-nav{position:relative;margin-left:auto}.cgp-st-nav .cgp-st-when{padding:0 10px;font-size:13px;font-variant-numeric:tabular-nums;color:#a5d6ff}.cgp-st-when::before{content:"📅";margin-right:7px}.cgp-st-when[aria-expanded=true]{background:#264f7d!important}
+    .cgp-stm button:focus-visible,.cgp-stm input:focus-visible,.cgp-st-note summary:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
+    #cgp-stcal{position:absolute;z-index:5;top:calc(100% + 6px);right:0;width:296px;box-sizing:border-box;padding:10px;border:1px solid #39424d;border-radius:8px;background:#0d1117;box-shadow:0 12px 32px rgba(0,0,0,.6);font-size:13px;color:#e6edf3}#cgp-stcal[hidden]{display:none}
+    #cgp-stcal .cgp-rebg button{min-height:36px}#cgp-stcal .cgp-rebg .cgp-pos{color:#56d364}#cgp-stcal .cgp-rebg .cgp-neg{color:#ff7b72}
+    .cgp-stm .cgp-pos{color:#3fd068}.cgp-stm .cgp-neg{color:#ff7b72}
+    .cgp-st-main{display:grid;grid-template-columns:minmax(0,1fr) 216px minmax(0,1fr);gap:26px;align-items:start}
+    .cgp-stm h3{display:flex;align-items:baseline;gap:8px;margin:0 0 6px;font-size:15px;font-weight:600;color:var(--c-dark-100,#e6edf3)}.cgp-stm h3 b{margin-left:auto;font-variant-numeric:tabular-nums}
+    .cgp-stm .cgp-st-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(24px,1fr) 66px 58px 10px;gap:8px;align-items:center;width:100%;min-height:36px;padding:0;border:0;border-top:1px solid var(--c-dark-600,#21262d);background:none;color:inherit;font:inherit;font-size:14px;text-align:left;cursor:pointer;font-variant-numeric:tabular-nums}
+    .cgp-st-row::after{content:"›";color:var(--c-dark-300,#8b949e)}.cgp-st-row[aria-expanded=true]::after{content:"⌄"}.cgp-st-row:hover{background:rgba(255,255,255,.04)!important}
+    .cgp-st-row .n{display:flex;align-items:center;gap:8px}.cgp-st-row .b i{display:block;height:11px;border-radius:3px}.cgp-st-row>b{text-align:right}
+    .cgp-stm .cgp-st-ch{min-width:58px;text-align:right;font-size:12px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}.cgp-stm h3 .cgp-st-ch{margin-right:18px}
+    .cgp-st-det{display:grid;gap:3px;padding:4px 18px 12px 17px;font-size:13px;color:var(--c-dark-300,#8b949e);font-variant-numeric:tabular-nums}.cgp-st-det>div:not([class]){display:flex;justify-content:space-between;gap:12px}.cgp-st-det b{color:var(--c-dark-200,#c9d1d9);font-weight:600}
+    .cgp-st-avg{display:flex;justify-content:space-between;padding:8px 84px 0 0;border-top:1px solid var(--c-dark-600,#21262d);font-size:14px;color:var(--c-dark-300,#8b949e);font-variant-numeric:tabular-nums}
+    .cgp-st-donut{width:210px;height:210px;border-radius:50%;margin:4px auto;display:grid;place-items:center}
+    .cgp-st-donut>div{width:184px;height:184px;border-radius:50%;background:var(--c-dark-800,#161b22);display:grid;place-content:center;justify-items:center;text-align:center;gap:2px}.cgp-st-donut b{font-size:29px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.cgp-st-donut small{font-size:12px;max-width:140px}.cgp-st-donut small:not(.cgp-st-ch){color:var(--c-dark-300,#8b949e)}.cgp-stm .cgp-st-donut .cgp-st-ch{text-align:center}
+    .cgp-st-flow{display:grid;gap:3px;margin-top:18px}.cgp-st-flow button{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-width:0;padding:0;border:0;border-radius:3px;background:none;cursor:pointer}.cgp-st-flow button:hover{background:rgba(88,166,255,.1)}.cgp-st-flow button.in{background:rgba(88,166,255,.16)}.cgp-st-flow button.dr{background:rgba(88,166,255,.34)}
+    .cgp-st-flow span{display:flex;flex-direction:column;padding:0 12%}.cgp-st-flow .u{justify-content:flex-end;gap:1px;border-bottom:1px solid #46556b;box-sizing:border-box;transform-origin:bottom}.cgp-st-flow .d{padding-top:1px;transform-origin:top}.cgp-st-flow i{display:block;flex-shrink:1;min-height:1px}.cgp-st-flow .u i:first-child{border-radius:3px 3px 0 0}.cgp-st-flow .d i{border-radius:0 0 3px 3px}
+    .cgp-st-lg{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 0 6px;font-size:12px;color:var(--c-dark-300,#8b949e)}.cgp-st-lg>span{display:flex;align-items:center;gap:7px}
+    .cgp-st-lb{display:grid;gap:3px;height:82px;margin:4px 0 8px}
+    .cgp-st-lb button{display:grid;grid-template-rows:40px 40px;min-width:0;padding:0;border:0;border-radius:2px;background:linear-gradient(#30363d,#30363d) 0 50%/100% 1px no-repeat;cursor:pointer}
     .cgp-st-lb i{display:block;border-radius:2px 2px 0 0;background:#3fb950;align-self:end;transform-origin:bottom}
     .cgp-st-lb i.neg{border-radius:0 0 2px 2px;background:#ff7b72;align-self:start;transform-origin:top}
     .cgp-st-lb button:hover,.cgp-st-lb button.in{background-color:rgba(88,166,255,.14)}
-    .cgp-st-lb button.sel,.cgp-st-lb button.dr{background-color:rgba(88,166,255,.32)}
-    .cgp-st-bars button.dr{box-shadow:0 0 0 1px #58a6ff}
-    .cgp-st-lb button:focus-visible{outline:2px solid var(--c-primary,#58a6ff)}
-    .cgp-st-bars,.cgp-st-lb{touch-action:pan-y;user-select:none;-webkit-user-select:none}
-    .cgp-st-yard{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:start}
-    @media (max-width:640px){.cgp-st-yard{grid-template-columns:minmax(0,1fr);gap:8px}}
-    .cgp-stm .cgp-pos{color:#3fb950}
-    .cgp-st-days{display:grid;gap:3px;font-size:9px;color:var(--c-dark-400,#484f58);text-align:center;margin:2px 0 12px}
-    .cgp-st-two{display:grid;grid-template-columns:190px 1fr;gap:14px}
-    @media (max-width:640px){.cgp-st-two{grid-template-columns:1fr}}
-    .cgp-st-donut{width:120px;height:120px;border-radius:50%;margin:4px auto 10px;display:grid;place-items:center}
-    .cgp-st-donut>b{width:82px;height:82px;border-radius:50%;background:var(--c-dark-800,#161b22);display:grid;place-content:center;text-align:center;font-size:18px;line-height:1.1}
-    .cgp-st-donut small{font-size:10px;font-weight:400}
-    .cgp-st-leg{display:grid;grid-template-columns:auto 1fr auto auto;gap:3px 8px;font-size:12px;align-items:center}
-    .cgp-st-sw{width:9px;height:9px;border-radius:2px}
+    .cgp-st-lb button.dr{background-color:rgba(88,166,255,.32)}
+    .cgp-st-flow,.cgp-st-lb{touch-action:pan-y;user-select:none;-webkit-user-select:none}
+    .cgp-st-days{display:grid;gap:3px;height:18px;font-size:11px;color:var(--c-dark-300,#8b949e);margin:2px 0 6px}.cgp-st-days span{display:flex;justify-content:center;min-width:0;white-space:nowrap}.cgp-st-days span:last-child{justify-content:flex-end}
+    .cgp-st-tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 24px;margin-top:12px;padding-top:16px;border-top:1px solid var(--c-dark-600,#21262d)}.cgp-st-tri table+table{margin-top:14px}.cgp-st-tri small{display:block;font-size:11.5px}.cgp-st-tri>section>div{font-size:12.5px}.cgp-st-tri .cgp-lost{white-space:normal}.cgp-st-tri .cgp-lost>*{white-space:nowrap}
+    .cgp-st-note{margin-top:16px;font-size:12px;color:var(--c-dark-300,#8b949e)}.cgp-st-note summary{cursor:pointer;min-height:28px}.cgp-st-note p{margin:4px 0 0;max-width:90ch;line-height:1.5}
+    .cgp-st-leg{display:grid;grid-template-columns:auto 1fr auto auto;gap:3px 8px;font-size:12px;align-items:center;margin-top:6px}
+    .cgp-st-sw{width:9px;height:9px;border-radius:2px;flex:none}
     .cgp-tdl tr.cgp-st-tot td{font-weight:700;border-top:1px solid var(--c-dark-500,#30363d)}
     .cgp-st-acs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.cgp-st-acs a{text-decoration:none}
     .cgp-spl-l{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border:1px solid transparent;border-radius:5px;color:#8b949e;font-size:.7rem;white-space:nowrap;flex-shrink:0;text-decoration:none}.cgp-spl-l:hover,.cgp-spl-l.acs{color:#d2a8ff;border-color:rgba(163,113,247,.45)}.cgp-spl-l.acs{background:rgba(163,113,247,.15)}.cgp-spl-l:focus-visible{outline:2px solid #58a6ff;outline-offset:1px}
@@ -3399,28 +3466,23 @@
     .cgp-spl-p .cs-input{height:2rem;padding:0 4px;text-align:right;min-width:56px}.cgp-spl-a{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:8px}
     .cgp-st-ships{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px;margin-top:4px}
     .cgp-st-ships>span{background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:3px 6px;font-size:11px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 6px}
-    /* okno Statistiky: širší a větší (1.13.0) */
-    .cgp-stm>div{width:min(960px,calc(100vw - 32px))}
-    .cgp-stm table{font-size:14px}
-    .cgp-stm th,.cgp-stm td{padding:7px 10px}
-    .cgp-stm th{font-size:11.5px}
-    .cgp-stm .cgp-st-bars{height:94px}
-    .cgp-stm .cgp-st-days{font-size:10px}
-    .cgp-stm .cgp-st-two{grid-template-columns:230px 1fr;gap:22px}
-    .cgp-stm .cgp-st-donut{width:150px;height:150px}
-    .cgp-stm .cgp-st-donut>b{width:102px;height:102px;font-size:22px}
-    .cgp-stm .cgp-st-leg{font-size:13px}
-    .cgp-stm .cgp-st-ships{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
-    .cgp-stm .cgp-st-ships>span{font-size:12.5px;padding:4px 8px}
-    @media (max-width:640px){.cgp-stm .cgp-st-two{grid-template-columns:minmax(0,1fr)}.cgp-stm>div{width:100%;max-width:none;height:100dvh;max-height:none;border-radius:0}.cgp-stm table{font-size:12.5px}.cgp-stm th,.cgp-stm td{padding:9px 3px}.cgp-st-bar button{min-width:40px;min-height:40px}}
+    /* okno Statistiky (1.13.0, Váhy 1.68.0) */
+    .cgp-stm>div{width:min(1120px,calc(100vw - 32px))}
+    .cgp-stm table{font-size:13px}
+    .cgp-stm th,.cgp-stm td{padding:6px 0 6px 8px}.cgp-stm th:first-child,.cgp-stm td:first-child{padding-left:0}
+    .cgp-stm th{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--c-dark-300,#8b949e);white-space:normal}
+    .cgp-stm .cgp-st-ships{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+    @media (max-width:1000px){.cgp-st-main{grid-template-columns:repeat(2,minmax(0,1fr))}.cgp-st-donut{grid-column:1/-1;grid-row:1}.cgp-st-tri{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 24px}}
+    @media (max-width:640px){.cgp-stm>div{width:100%;max-width:none;height:100dvh;max-height:none;border-radius:0}.cgp-st-main,.cgp-st-tri{grid-template-columns:minmax(0,1fr);gap:18px}.cgp-stm .cgp-st-row{min-height:44px;grid-template-columns:minmax(0,2.4fr) minmax(24px,1fr) 66px 58px 10px}.cgp-stm td{padding-top:9px;padding-bottom:9px}
+      .cgp-st-seg{flex:1}.cgp-st-seg .cgp-chip{flex:1;padding:0 4px;min-height:40px}.cgp-st-cnt button{min-width:30px;min-height:40px}.cgp-st-cnt input{width:34px}.cgp-st-nav{flex:1 0 100%;justify-content:space-between}.cgp-st-nav>button{min-width:44px;min-height:42px}.cgp-st-nav .cgp-st-when{flex:1}
+      #cgp-stcal{left:0;right:0;width:auto}#cgp-stcal .cgp-rebg button{min-height:42px}#cgp-stcal .cgp-rebh button{width:44px;min-height:42px}.cgp-st-flow,.cgp-st-lb,.cgp-st-days{gap:1px}.cgp-st-note summary{min-height:40px}}
     /* Animace A · klidné přechody (1.14.0): pohyb jen jako odpověď na akci nebo změnu dat, 0,15–0,5 s.
        Vypnuté animace ve Windows (prefers-reduced-motion) je vypnou i tady. */
-    .cgp-st-bars button{transform-origin:bottom}
     @media (prefers-reduced-motion:no-preference){
       .cgp-help{animation:cgp-fade .18s ease-out both}
       .cgp-help>div{animation:cgp-in .18s ease-out both}
       .cgp-pop{animation:cgp-in .15s ease-out both}
-      .cgp-st-first .cgp-st-bars button{animation:cgp-grow .45s cubic-bezier(.2,.8,.2,1) both}
+      .cgp-st-first .cgp-st-flow span{animation:cgp-grow .45s cubic-bezier(.2,.8,.2,1) both}
       .cgp-st-first .cgp-st-lb i{animation:cgp-grow .45s cubic-bezier(.2,.8,.2,1) both}
       .cgp-st-first .cgp-st-donut{animation:cgp-fade .4s ease-out both}
       .cgp-set-tg{transition:background-color .15s,border-color .15s}
@@ -3470,11 +3532,21 @@
     .cgp-skyb:focus-visible{outline:2px solid var(--c-primary,#58a6ff);outline-offset:-2px}
     @media (min-width:1024px){.cgp-skyb{width:52px}}
     @media (max-width:639px){#fleet-bar .cgp-skyb+button>:last-child{align-self:flex-start}#fleet-bar .cgp-skyb+button .cgp-cargo{margin-right:-90px;font-size:11px}} /* čas nahoře vedle misí, suroviny pod ním přes celou šířku */
-    .cgp-sky{position:relative;overflow:hidden;border-top:1px solid var(--c-dark-500,#30363d);background:radial-gradient(260px 200px at 47px 50%,rgba(88,166,255,.13),transparent),radial-gradient(1px 1px at 22% 30%,#8b949e,transparent),radial-gradient(1px 1px at 61% 18%,#8b949e,transparent),radial-gradient(1px 1px at 44% 78%,#6e7681,transparent),radial-gradient(1px 1px at 83% 64%,#8b949e,transparent),radial-gradient(1px 1px at 72% 88%,#6e7681,transparent),#090d14;transition:height .24s cubic-bezier(.2,.8,.2,1)}
+    .cgp-sky{border-top:1px solid var(--c-dark-500,#30363d);background:#070a11}
     .cgp-sky[hidden]{display:none}
-    .cgp-sky canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
-    .cgp-sky .planet-icon{position:absolute;left:24px;top:50%;width:46px;height:46px;margin-top:-23px;border-radius:50%}
+    .cgp-sky-m{position:relative;overflow:hidden;transition:height .38s cubic-bezier(.2,.8,.2,1)}
+    .cgp-sky canvas{position:absolute;left:0;top:0;width:100%;display:block}
+    .cgp-sky .planet-icon{position:absolute;left:50%;top:var(--y,50%);width:var(--d,88px);height:var(--d,88px);margin:calc(var(--d,88px)/-2) 0 0 calc(var(--d,88px)/-2);border-radius:50%;pointer-events:none;box-shadow:0 0 5px rgba(var(--g),.75),0 0 26px rgba(var(--g),.42),0 0 70px rgba(var(--g),.3)}
+    .cgp-sky .planet-icon::after{content:'';position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 64% 32%,transparent 48%,rgba(3,5,12,.5) 100%);box-shadow:inset -2px 2px 6px rgba(var(--g),.8)}
     .cgp-sky p{position:absolute;left:92px;right:12px;top:50%;margin:0;transform:translateY(-50%);font-size:13px;line-height:1.4;color:var(--c-dark-300,#8b949e)}
+    .cgp-sky-0 canvas{display:none}.cgp-sky-0 .planet-icon{left:47px}
+    .cgp-sky-f{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;min-height:36px;padding:0 6px 0 14px;border-top:1px solid rgba(110,130,160,.16);background:#0a0e16;font-size:12px;color:#9aa4af}
+    .cgp-sky-f[hidden]{display:none}
+    .cgp-sky-f i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+    .cgp-sky-f b{color:#e6edf3;font-weight:600;font-variant-numeric:tabular-nums}
+    .cgp-sky-f button{margin-left:auto;border:0;background:none;min-height:36px;padding:0 8px;color:#7cb8ff;font-weight:600;font-size:12.5px;cursor:pointer;border-radius:4px}
+    .cgp-sky-f button:hover{color:#b4d8ff}.cgp-sky-f button:focus-visible{outline:2px solid var(--c-primary,#58a6ff);outline-offset:-2px}.cgp-sky-f button[hidden]{display:none}
+    @media(max-width:639px){.cgp-sky-f{gap:0 10px;padding-top:6px}.cgp-sky-f button{min-height:40px}}
     .cgp-bl{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:inherit}
     .cgp-bl::before{content:'';position:absolute;inset:0;transform-origin:0 0;transform:scaleY(calc(1 - var(--k,0)));background:rgba(5,8,15,.74)}
     .cgp-bl::after{content:'';position:absolute;inset:0;transform:translateY(calc((1 - var(--k,0))*100%));box-shadow:0 0 10px 2px rgba(227,179,65,.55);border-top:1.5px solid var(--c-warning,#e3b341)}
@@ -3553,7 +3625,7 @@
 
   // Záloha: všechny klíče cgplus:* do jednoho JSON souboru (stáhne se do počítače).
   // Momentky hry (suroviny, odpočty, špionáž, lodě, úrovně) v záloze nejsou: po obnově by přepsaly čerstvá data starými. Znovu se přečtou samy.
-  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|sent:|split:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|radce:skip:|side$)/;
+  const BACKUP_PREFIX = /^cgplus:(settings|notes:|spyfilter|cargo:|pirlife:|plan:|mines:|stats:|hist:|hsb:|reb:|made:|mday:|sent:|split:|wtgap:|simcal:|fuelf:|speed:|fleetk:|simoffd?:|simsure:|simpick:|atkp:|layout:|tags:|radce:skip:|side$)/;
   function exportData() {
     const data = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -3599,8 +3671,9 @@
       ['wasd', 'WASD', 'A/D systém, W/S galaxie.', 'klávesy']]]] },
     { i: '🚀', n: 'Flotila', s: [
       ['Posílání', [
-        ['waves', 'Letící útoky a vlny', 'Buňka Letící útoky, + MT / VT / PF, ♻, co letí na cíl, vlny ve zprávách.'],
+        ['waves', 'Letící útoky a vlny', 'Panel Letící útoky na každé stránce (jde zmenšit nebo skrýt a pamatuje si to), + MT / VT / PF, ♻, co letí na cíl, vlny ve zprávách.'],
         ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
+        ['fleeterr', 'Chyba přes celé okno', 'Když hra flotilu odmítne, třeba kvůli plným slotům, hláška vyskočí přes celé okno. Hra ji ukazuje jen 4 vteřiny dole pod formulářem.', 'limit slotů odeslání'],
         ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
         ['haul', 'Převoz zadaných surovin', 'Flotila, pod loděmi: ✎ Zadat suroviny. Napíšeš, kolik čeho poslat, a vybereš, čím: nákladní, recyklátory a další s přesným počtem.', 'náklad recyklátor transport'],
         ['back', 'Návrat po odeslání', 'Útok otevřený ze zpráv (i přes simulátor): po odeslání se otevře Sběr trosek s vyplněnými recyklátory a po nich zase zprávy. U hvězdné mapy Přehled. Odesíláš vždy ty.', 'recyklátory zprávy zpět trosky'],
@@ -3608,7 +3681,7 @@
         ['split', 'Rozdělení po boji', 'Simulátory → Rozdělení po boji: tlačítko „+ Přidat hráče“ pro člověka, který nebojoval, ale má dostat podíl ze zisku. Ve zprávách z boje odkaz „Rozdělit“.', 'ACS svaz aliance spojenec'],
         ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.']]],
       ['Sledování flotil', [
-        ['atkbar', 'Lišta útoků', 'Nad Pohyby flotil: sledované útoky (📌 v řádku útoku) na ose času – kdy poslat ♻ a kdy dopad. ♻ otevře Flotilu, odešleš ty.'],
+        ['atkbar', 'Lišta útoků', 'Nad Pohyby flotil: sledované útoky (📌 v řádku útoku) na ose času – kdy poslat ♻ a kdy dopad. ♻ otevře Flotilu, odešleš ty. Jde zmenšit nebo skrýt a pamatuje si to.'],
         ['cargo', 'Náklad domů', 'Kolik surovin se vrací v liště flotil.']]],
       ['Odpočet vlny', [
         ['wt_axis', 'Osa', 'Časová osa dopadů na cíl nad tlačítkem Odeslat.', 'odpočet'],
@@ -3638,12 +3711,12 @@
       ['spy', 'Tabulka špionáže', 'Kořist, trosky, flotila, obrana, kdy pirát zmizí, ikonky akcí.'],
       ['arch', 'Archiv zpráv', '📁 v tabulce špionáže (místo koše) a u bojové zprávy ji uloží do prohlížeče. Kopie zůstane, i když hra starou zprávu smaže. Když ji smažeš košem ty, zmizí i kopie. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva, smazat vše.'],
       ['maps', 'Hvězdné mapy', 'Stránka Vlny: u čekající vlny kolik čeho poslat, odkud, kolik recyklátorů a kdy, a jestli mapu stihneš. V inventáři upozorní, když mapu otevíráš z planety bez bojových lodí.', 'mimozemšťané vlny recyklátory'],
-      ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']]]] },
+      ['stats', 'Statistiky', 'Karta pod menu a velký přehled: zisk a ztráty, doly, sklady, vyrobené a zničené lodě, co můžeš postavit. Kalendář s výběrem dnů.']]]] },
     { i: '▭', n: 'Lišta a panely', s: [
       ['Pohyb a animace', [
         ['@mot', 'Animace', 'Plný = všechno. Úsporný = krátké přechody bez létajících prvků a pulzování, šetří baterii. Vypnutý = bez animací, mapa letů jen každou sekundu ukáže novou polohu.', 'pohyb přechody efekty baterie'],
         ['@cur', 'Kurzor', 'Podle akce: u šipky vidíš, co klik udělá (útok, špionáž, sběr, simulace, odeslání). Kometa: stopa za šipkou. Stíhačka: malá loď s motory. Zaměření: zaměřovač, který chytí tlačítko do rámečku. Obyčejný: kurzor tvého počítače beze změny. Stopa a animace kliknutí jsou jen v Plném pohybu.', 'myš šipka ukazatel kometa stíhačka zaměřovač klik'],
-        ['sky', 'Letový prostor', 'Pod Pohyby flotil: lety z otevřené planety na mapě v reálném čase. Otevřeš a zavřeš ho ikonou vedle Zpráv, zvlášť na Přehledu a na ostatních stránkách.', 'lety radar'],
+        ['sky', 'Letový prostor', 'Pod Pohyby flotil: tvoje planeta a kolem ní všechny její lety v reálném čase. Tlačítko pod mapou popíše všechny, najetí nebo klepnutí ukáže jeden. Otevřeš a zavřeš ho ikonou vedle Zpráv, zvlášť na Přehledu a na ostatních stránkách.', 'lety radar'],
         ['glow', 'Červený okraj při útoku', 'Když na tebe někdo letí, okraj stránky svítí červeně, čím blíž je dopad, tím víc. Napadená planeta v seznamu bliká.', 'poplach hlídka']]],
       ['Horní lišta vedle CG+', [
         ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
@@ -3952,7 +4025,7 @@
       return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
     } catch (e) { return {}; }
   };
-  const savePlanets = (o) => { try { localStorage.setItem(PL_KEY, JSON.stringify(o)); } catch (e) { /* plný úložný prostor: nic */ } };
+  const savePlanets = (o) => { run(mineTick); try { localStorage.setItem(PL_KEY, JSON.stringify(o)); } catch (e) { /* plný úložný prostor: nic */ } };
   const planetIdOf = (a) => { const m = /[?&]planet=(\d+)/.exec(a.getAttribute('href') || ''); return m ? m[1] : null; };
   const okRec = (r) => !!r && typeof r.t === 'number' && ['s', 'r', 'c'].every((p) => r[p] && typeof r[p] === 'object') &&
     RES.every((k) => typeof r.s[k] === 'number' && typeof r.r[k] === 'number' && typeof r.c[k] === 'number');
@@ -3972,6 +4045,19 @@
     });
     savePlanets(all);
   }
+
+  // Výroba dolů po dnech pro Statistiky (1.68.0). Před každým zápisem čerstvých zásob dopočítá čas od minula podle těch starých.
+  const MD_KEY = 'cgplus:mday:' + UNI;
+  const srvOff = () => { const n = srvNow(); return isNaN(n) ? 0 : n - Date.now(); };
+  const myRecs = () => { const all = loadPlanets(), ids = planetLinks().map(planetIdOf); return Object.keys(all).filter((id) => okRec(all[id]) && (!ids.length || ids.includes(id))).map((id) => [id, all[id]]); }; // opuštěná planeta už nevyrábí
+  const mineTick = () => { if (isOn('stats')) saveObj(MD_KEY, mineAdd(loadObj(MD_KEY), myRecs().map((r) => r[1]), Date.now(), srvOff())); };
+  // Moje planety s výrobou v pořadí ze seznamu hry: { id, name, rec, now: zásoba teď }
+  const statPlanets = () => {
+    const names = Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), planetLabel(a)])), pn = loadMines();
+    const links = planetLinks().map(planetIdOf), at = (id) => links.indexOf(id);
+    return myRecs().filter(([, r]) => RES.some((k) => r.r[k] > 0)).sort((x, y) => at(x[0]) - at(y[0]))
+      .map(([id, rec]) => ({ id, rec, name: names[id] || (pn[id] && String(pn[id].pn || '')) || 'Planeta', now: Object.fromEntries(RES.map((k) => [k, projectStock(rec.s[k], rec.r[k], rec.c[k], (Date.now() - rec.t) / 36e5)])) }));
+  };
 
   // Úrovně budov každé planety (pro „Do plánu“ na více planet). Impérium: řádek budovy má v buňce Součet „Ø“.
   const LV_KEY = 'cgplus:levels:' + UNI;
@@ -4769,12 +4855,8 @@
     try { localStorage.setItem(MINES_KEY, JSON.stringify(all)); } catch (e) { /* nic */ }
   }
 
-  function bestMines() {
-    const cont = document.querySelector('.empire-container');
-    if (!cont) return;
-    const all = loadMines();
-    const list = [];
-    const ids = empireIds(), lv = loadObj(LV_KEY);
+  const mineList = (ids = planetLinks().map(planetIdOf)) => {
+    const all = loadMines(), list = [], lv = loadObj(LV_KEY);
     const names = Object.fromEntries(planetLinks().map((a) => [planetIdOf(a), planetLabel(a)]));
     for (const [pid, rec] of Object.entries(all)) {
       if (!rec || !Array.isArray(rec.rows) || typeof rec.t !== 'number') continue;
@@ -4785,6 +4867,12 @@
         list.push({ pid, pn: names[pid] || String(rec.pn || ''), t: rec.t, ...m, days: roiDays(m.cost, m.gain, m.res) });
       });
     }
+    return list;
+  };
+  function bestMines() {
+    const cont = document.querySelector('.empire-container');
+    if (!cont) return;
+    const list = mineList(empireIds());
     const box = el('div', 'cgp-spy cgp-mines');
     const head = el('div', 'cgp-spy-bar');
     head.append(el('b', '', 'Nejlepší doly (návratnost, kurz ' + ratioText() + ')'), el('span', 'cgp-mut', 'Data z Budov každé planety. Otevři Budovy planety, ať je tu.'));
@@ -5689,6 +5777,25 @@
     document.body.append(wrap);
     fill(box, close);
     box.focus();
+  }
+
+  // Hra ukáže chybu Flotily jen na 4 vteřiny dole pod formulářem. Tady přes celé okno, dokud ji hráč nezavře (klik kamkoli, Enter, Escape).
+  function fleetErrors() {
+    document.querySelectorAll('#send-error, #mission-error').forEach((n) => new MutationObserver(() => {
+      const text = n.textContent.trim();
+      if (!text || n.classList.contains('hidden')) return;
+      planModal('Hra hlásí chybu', (box, close) => {
+        const ok = el('button', '', 'Rozumím'), msg = el('p', '', text);
+        ok.type = 'button';
+        msg.id = 'cgp-err-t';
+        box.setAttribute('role', 'alertdialog');
+        box.setAttribute('aria-describedby', msg.id);
+        box.append(el('i', 'bi bi-exclamation-triangle-fill'), el('h2', '', 'Hra hlásí chybu'), msg, ok);
+        box.parentElement.classList.add('cgp-err');
+        box.parentElement.addEventListener('click', close);
+      });
+      document.querySelector('.cgp-err button').focus();
+    }).observe(n, { childList: true, attributes: true, attributeFilter: ['class'] }));
   }
 
   function openPlanetPlan(id) {
@@ -6709,7 +6816,7 @@
       }));
       prev = cells.map((c) => c[0]);
       card.replaceChildren(el('div', 'cgp-stc-t', '📊 ' + czDay(today)), g);
-      card.title = 'Statistiky dne: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba. Klik otevře kalendář.';
+      card.title = 'Statistiky dne: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba (bez výroby dolů). Klik otevře velký přehled se zisky, ztrátami, loděmi, doly a kalendářem.';
       card.onclick = () => openStats(today);
     };
     nav.after(card);
@@ -6720,196 +6827,265 @@
 
   const EXP_O = [['res', 'Suroviny', '#79c0ff'], ['ships', 'Lodě', '#3fb950'], ['nothing', 'Nic', '#484f58'], ['dm', 'Temná hmota', '#bc8cff'], ['tech', 'Výzkum', '#e3b341'], ['other', 'Jiné', '#f85149']];
 
-  function openStats(day0) {
+  // Okno Statistiky (1.68.0): vlevo co jsem získal, vpravo o co jsem přišel, uprostřed kolik zbylo; pod tím lodě, doly a co jde postavit.
+  // Období: Den / Týden / Měsíc (30 dnů) / Vše / vlastní počet dnů, kalendář jako v Loděnici, tažení přes sloupce grafu.
+  const ST_SRC = [['m', 'Doly', '#338ced'], ['r', 'Nájezdy', '#e76624'], ['h', 'Sběr trosek', '#00a888'], ['a', 'Asteroidy', '#d28e05'], ['e', 'Expedice', '#e24d8b']];
+  const ST_COST = [['loss', 'Zničené lodě'], ['f', 'Spotřeba deuteria'], ['ally', 'Spojencům (ACS)']];
+  const ST_MAX = 90; // zničené lodě po typech si doplněk pamatuje 90 dnů
+  const dayCount = (n) => n + (n === 1 ? ' den' : n < 5 ? ' dny' : ' dnů');
+  function openStats(today) {
     planModal('Statistiky', (box, close) => {
-      box.parentElement?.classList.add('cgp-stm', 'cgp-st-first'); // širší a větší okno (přání hráče 21. 11. 2026)
-      setTimeout(() => box.parentElement?.classList.remove('cgp-st-first'), 700); // sloupce vyrostou jen při otevření, ne při každém kliknutí
-      let sel = day0;
-      let mode = 'd';
-      let rng = [day0, day0]; // vlastní období (mode 'r'): tažením přes sloupce, nebo Shift + klik
-      let month = day0.slice(0, 7);
-      const dayTo = (a, b) => { const s = (d) => Number(d.slice(8)) + '. ' + Number(d.slice(5, 7)) + '.'; return s(a) + ' – ' + s(b) + ' ' + b.slice(0, 4); };
-      const pick = (d, ev, cls) => {
-        if (ev.shiftKey && d !== sel) { rng = [sel, d].sort(); mode = 'r'; } else { sel = d; mode = 'd'; }
-        draw();
-        box.querySelector(cls + ' [data-d="' + d + '"]')?.focus();
+      const wrap = box.parentElement, off = srvOff(), nEl = (tag, cls, ...kids) => { const x = el(tag, cls); x.append(...kids); return x; };
+      wrap.classList.add('cgp-stm', 'cgp-st-first');
+      setTimeout(() => wrap.classList.remove('cgp-st-first'), 700); // sloupce vyrostou jen při otevření, ne při každém kliknutí
+      mineTick();
+      const st = loadStats(), dl = dayExtra(), mines = loadObj(MD_KEY), pls = statPlanets(), rate = Object.fromEntries(RES.map((k) => [k, pls.reduce((a, p) => a + Math.max(0, p.rec.r[k]), 0)]));
+      const known = [...new Set([...Object.keys(st.days), ...Object.keys(dl), ...Object.keys(mines.days || {}), ...loadHist().filter((r) => r.ships).map((r) => srvStr(r.t).slice(0, 10)), ...Object.keys(loadObj(MADE_KEY)).filter((d) => /^d\d{1,6}$/.test(d)).map((d) => srvStr(d.slice(1) * 864e5).slice(0, 10))])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= today).sort(), first = known[0] || today;
+      const memo = {}, flow = (d) => memo[d] || (memo[d] = d < first || d > today ? dayFlow(emptyDay()) : dayFlow(fixDay(st.days[d]), dl[d], mineOf(mines, rate, d, off)));
+      const total = (list) => list.reduce((a, d) => { const f = flow(d); for (const k of Object.keys(f)) a[k] = (a[k] || 0) + f[k]; return a; }, dayFlow(emptyDay()));
+      const span = (a, b) => { const n = Math.round((Date.parse(b) - Date.parse(a)) / 864e5) + 1; return Array.from({ length: n }, (_, i) => shiftDay(a, i)); };
+      const sh = (v, sg) => (v < 0 ? '−' : sg && v > 0 ? '+' : '') + short(Math.abs(v)), dm = (d) => Number(d.slice(8)) + '. ' + Number(d.slice(5, 7)) + '.', tone = (n) => (n < 0 ? 'cgp-neg' : 'cgp-pos');
+      const btn = (cls, text, label, fn) => { const b = el('button', cls, text); b.type = 'button'; if (label) { b.title = label; b.setAttribute('aria-label', label); } b.addEventListener('click', fn); return b; };
+
+      const mem = loadLayout().stats || {};
+      let len = Number.isInteger(mem.n) && mem.n > 0 && mem.n <= ST_MAX ? mem.n : 1, all = mem.all === true, end = today, open = '';
+      let win = ['', '', 0]; // dny v grafu; výběr uvnitř je neposune, aby další klik nemířil na jiný den
+      let cal = null; // měsíc „RRRR-MM“ v otevřeném kalendáři, null = zavřený
+      let drg = null; // tažení v kalendáři: { a: kde začalo, b: kde je, k: nad čím je, on: už se táhne }
+      const range = () => (all ? [first, today] : [shiftDay(end, 1 - len), end]);
+      const setLen = (n) => { all = n === 'all'; if (!all) len = Math.min(ST_MAX, Math.max(1, Math.round(n) || 1)); saveLayout('stats', { n: len, all }); show(); };
+      const setRange = (a, b) => { all = false; end = b; len = span(a, b).length; show(); };
+      const pick = (d, ev) => { if (ev.shiftKey) setRange(...[range()[0], d].sort()); else setRange(d, d); };
+
+      // ---- horní lišta: postaví se jednou, aby se pole nevyměnilo pod rukama
+      const segs = [[1, 'Den'], [7, 'Týden'], [30, 'Měsíc'], ['all', 'Vše']].map(([n, t]) => [n, btn('cgp-chip', t, '', () => setLen(n))]);
+      const num = el('input');
+      Object.assign(num, { type: 'number', min: 1, max: ST_MAX, inputMode: 'numeric' });
+      num.setAttribute('aria-label', 'Kolik dnů sečíst');
+      num.addEventListener('input', () => { if (num.value) setLen(Number(num.value)); });
+      num.addEventListener('focus', () => num.select());
+      num.addEventListener('blur', () => { num.value = range2n(); });
+      const range2n = () => span(...range()).length;
+      const step = (n) => () => setLen(range2n() + n), cnt = nEl('span', 'cgp-st-cnt', btn('', '−', 'O den méně', step(-1)), num, el('span', '', 'dnů'), btn('', '+', 'O den více', step(1)));
+      const move = (dir) => () => { end = shiftDay(end, dir * len); if (end > today) end = today; show(); };
+      const back = btn('', '‹', 'Předchozí období', move(-1)), fwd = btn('', '›', 'Další období', move(1));
+      const when = btn('cgp-st-when', '', '', () => { cal = cal === null ? range()[1].slice(0, 7) : null; calDraw(); });
+      when.title = 'Vybrat dny v kalendáři';
+      when.setAttribute('aria-controls', 'cgp-stcal');
+      const pop = el('div'), nav = nEl('span', 'cgp-st-nav', back, when, fwd, pop), body = el('div');
+      pop.id = 'cgp-stcal';
+      box.append(modalHead('📊 Statistiky', close), nEl('div', 'cgp-st-bar', nEl('span', 'cgp-st-seg', ...segs.map((s) => s[1])), cnt, nav), body);
+
+      // ---- kalendář: klik = den, tažení nebo Shift + klik = víc dnů, najetí na ‹ nebo › při tažení otočí měsíc
+      const calClose = () => { cal = null; drg = null; calDraw(); };
+      const flip = (n) => { const [y, m] = cal.split('-').map(Number); cal = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); calDraw(); };
+      const calDraw = () => {
+        pop.hidden = cal === null;
+        when.setAttribute('aria-expanded', String(!pop.hidden));
+        if (pop.hidden) { pop.replaceChildren(); return; }
+        const focus = pop.contains(document.activeElement) ? document.activeElement.dataset.k : '', [y, m] = cal.split('-').map(Number), n = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const [a, b] = drg && drg.on ? [drg.a, drg.b].sort() : range(), sum = total(span(a, b)), grid = el('div', 'cgp-rebg');
+        const key = (x, k) => { x.dataset.k = k; return x; }, next = key(btn('', '›', 'Další měsíc', () => flip(1)), 'n');
+        next.disabled = cal >= today.slice(0, 7);
+        ['po', 'út', 'st', 'čt', 'pá', 'so', 'ne'].forEach((d) => grid.append(el('small', '', d)));
+        for (let i = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; i > 0; i--) grid.append(el('span'));
+        for (let i = 1; i <= n; i++) {
+          const d = cal + '-' + String(i).padStart(2, '0'), has = d >= first && d <= today, x = key(btn(has ? tone(flow(d).net) : '', String(i), czDay(d) + (has ? ': čistý zisk ' + sh(flow(d).net, 1) : ': žádná data'), (ev) => pick(d, ev)), d);
+          x.dataset.d = d;
+          x.disabled = d > today;
+          x.setAttribute('aria-pressed', String(d >= a && d <= b));
+          grid.append(x);
+        }
+        pop.replaceChildren(
+          nEl('div', 'cgp-rebh', key(btn('', '‹', 'Předchozí měsíc', () => flip(-1)), 'p'), el('b', '', MES_NOM[m - 1] + ' ' + y), next), grid,
+          nEl('div', 'cgp-rebl', el('small', '', 'Víc dnů vybereš tažením.'), nEl('span', '', (a === b ? dm(a) : dm(a) + ' až ' + dm(b)) + ' · ' + dayCount(span(a, b).length) + ' · ', el('b', tone(sum.net), sh(sum.net, 1)))));
+        if (focus) [...pop.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focus)?.focus({ preventScroll: true });
       };
-      const drag = (g) => {
-        let a = '', b = '';
-        g.addEventListener('pointerdown', (ev) => { a = b = (ev.button === 0 && ev.target.closest('[data-d]')?.dataset.d) || ''; });
+      pop.addEventListener('pointerdown', (ev) => { const d = ev.button === 0 && ev.target.closest('[data-d]')?.dataset.d; drg = d ? { a: d, b: d, k: d, on: false } : null; });
+      pop.addEventListener('pointermove', (ev) => {
+        if (!drg || !ev.buttons) return;
+        const x = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('#cgp-stcal button:not(:disabled)'), k = x ? x.dataset.k : '';
+        if (k === drg.k) return;
+        drg.k = k;
+        drg.on = true;
+        pop.setPointerCapture(ev.pointerId); // až při tažení, jinak by obyčejný klik nedošel na den
+        if (k === 'p' || k === 'n') { flip(k === 'p' ? -1 : 1); return; }
+        if (k) { drg.b = k; calDraw(); }
+      });
+      pop.addEventListener('pointerup', () => { const g = drg; drg = null; if (g && g.on) setRange(...[g.a, g.b].sort()); });
+      pop.addEventListener('pointercancel', () => { drg = null; calDraw(); });
+      box.addEventListener('pointerdown', (ev) => { if (cal !== null && !pop.contains(ev.target) && !when.contains(ev.target)) calClose(); });
+      box.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && cal !== null) { ev.preventDefault(); ev.stopPropagation(); calClose(); when.focus(); } });
+
+      // ---- sloupce po dnech (příjmy a ztráty, lodě): klik = den, tažení = víc dnů
+      const columns = (cls, days, cell) => {
+        const g = el('div', cls), [a, b] = range();
+        g.style.gridTemplateColumns = 'repeat(' + days.length + ',minmax(0,1fr))';
+        if (days.length > 45) g.style.gap = '0';
+        days.forEach((d) => {
+          const x = btn(d >= a && d <= b ? 'in' : '', '', cell.title(d), (ev) => { pick(d, ev); body.querySelector('.' + cls + ' [data-d="' + d + '"]')?.focus({ preventScroll: true }); });
+          x.dataset.d = d;
+          x.append(...cell.draw(d));
+          g.append(x);
+        });
+        let from = '', to = '';
+        g.addEventListener('pointerdown', (ev) => { from = to = (ev.button === 0 && ev.target.closest('[data-d]')?.dataset.d) || ''; });
         g.addEventListener('pointermove', (ev) => {
-          const d = a && ev.buttons && document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.cgp-stm [data-d]')?.dataset.d;
-          if (!d || d === b) return;
-          b = d;
-          g.setPointerCapture(ev.pointerId); // až při tažení, jinak by obyčejný klik nedošel na sloupec
-          const [x, y] = [a, b].sort();
+          const d = from && ev.buttons && document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.cgp-stm [data-d]')?.dataset.d;
+          if (!d || d === to) return;
+          to = d;
+          g.setPointerCapture(ev.pointerId);
+          const [x, y] = [from, to].sort();
           g.querySelectorAll('[data-d]').forEach((e) => e.classList.toggle('dr', e.dataset.d >= x && e.dataset.d <= y));
         });
-        g.addEventListener('pointerup', () => { if (a && a !== b) { rng = [a, b].sort(); mode = 'r'; sel = rng[1]; draw(); } a = ''; });
-        g.addEventListener('pointercancel', () => { a = ''; g.querySelectorAll('.dr').forEach((e) => e.classList.remove('dr')); });
+        g.addEventListener('pointerup', () => { if (from && from !== to) setRange(...[from, to].sort()); from = ''; });
+        g.addEventListener('pointercancel', () => { from = ''; g.querySelectorAll('.dr').forEach((e) => e.classList.remove('dr')); });
+        return g;
       };
-      // Lodě: graf (nahoru vyrobené, dolů zničené), zvlášť zničené a vyrobené, pod nimi bilance
-      const yard = ({ mDays, inSet, all, month, when, one }) => {
-        // shortcut: objednávky patří ke dni podle hodin hráče, boje tady ke dni serveru; vadí jen kolem půlnoci
-        const recs = rebuildLeft(loadHist(), loadObj(REB_KEY)), made = loadObj(MADE_KEY), dOf = (r) => srvStr(r.t).slice(0, 10), dNo = (d) => srvStr(d * 864e5).slice(0, 10), inP = (d) => all || inSet.has(d);
-        const lostBy = {}, of = (o) => rebuildPlus(o, (d) => inP(dNo(d)));
+      const dates = (days) => {
+        const g = el('div', 'cgp-st-days'), every = Math.ceil(days.length / (NARROW.matches ? 5 : 10));
+        g.style.gridTemplateColumns = 'repeat(' + days.length + ',minmax(0,1fr))';
+        if (days.length > 45) g.style.gap = '0';
+        days.forEach((d, i) => g.append(el('span', '', (days.length - 1 - i) % every === 0 && i > 1 ? dm(d) : '')));
+        return g;
+      };
+      const table = (head, rows) => {
+        const t = el('table'), line = (cls, tag, c) => t.append(nEl('tr', cls, ...c.map((v, i) => { const [x, k = ''] = Array.isArray(v) ? v : [v]; return nEl(tag, (i ? '' : 'l ') + k, x); })));
+        line('', 'th', head);
+        rows.forEach((r) => line(r.cls || '', 'td', r.c || r));
+        return t;
+      };
+
+      const show = () => {
+        const [a, b] = range(), list = span(a, b), sum = total(list), focus = body.contains(document.activeElement) ? document.activeElement.dataset.k : '';
+        segs.forEach(([n, x]) => { const on = n === 'all' ? all : !all && len === n; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
+        cnt.classList.toggle('on', !all && ![1, 7, 30].includes(len));
+        if (document.activeElement !== num || Number(num.value) !== len) num.value = list.length;
+        when.textContent = (a === b ? dm(b) : dm(a) + ' až ' + dm(b)) + ' ' + b.slice(0, 4);
+        back.disabled = all || a <= first;
+        fwd.disabled = all || end >= today;
+        calDraw();
+
+        // předchozí stejně dlouhé období; dnešek ještě neskončil, proto se srovnává jen uběhlá část
+        const avgN = list.filter((d) => d >= first).length; // dny bez dat by průměr srazily
+        const pa = shiftDay(a, -list.length), pb = shiftDay(a, -1), was = !all && pa >= first ? total(span(pa, pb)) : null;
+        const left = b === today ? 1 - (((Date.now() + off) % 864e5) / 864e5) : 0, part = (list.length - left) / list.length;
+        const change = (k, bad) => {
+          const p = was && list.length - left >= 0.25 ? flowPct(sum[k], was[k], part) : null;
+          if (p === null) return el('small', 'cgp-st-ch');
+          const x = el('small', 'cgp-st-ch ' + (Math.abs(p) < 3 ? 'cgp-mut' : (p > 0) !== !!bad ? 'cgp-pos' : 'cgp-neg'), (p > 0 ? '▲ ' : p < 0 ? '▼ ' : '') + (Math.abs(p) > 999 ? '999+' : Math.abs(p)) + ' %');
+          x.title = 'Předtím ' + sh(was[k]) + ' (' + (pa === pb ? dm(pa) : dm(pa) + ' až ' + dm(pb)) + ')' + (left ? '. Dnešek ještě neskončil, srovnávám stejně dlouhý čas.' : '');
+          return x;
+        };
+        const day = sumDays(list.map((d) => fixDay(st.days[d]))), ext = list.reduce((o, d) => (dl[d] ? { loss: o.loss + dl[d].loss, ally: o.ally.map((n, i) => n + dl[d].ally[i]), acs: o.acs.concat(dl[d].acs) } : o), { loss: 0, ally: [0, 0, 0], acs: [] });
+        const acs = ext.acs.filter((g) => g.acs[3]).sort((x, y) => y.t - x.t);
+
+        // ---- řádky zisku a ztrát, klik rozbalí podrobnosti
+        const top = Math.max(1, ...ST_SRC.map((s) => sum[s[0]]), ...ST_COST.map((s) => sum[s[0]]));
+        const res3 = (r) => RES.map((k, i) => [['Kov', 'Krystal', 'Deuterium'][i], sh(r[k])]);
+        const detail = (k) => {
+          const rows = [], more = [];
+          if (k === 'm') {
+            const v = list.filter((d) => d >= first).map((d) => mineOf(mines, rate, d, off)), est = v.some((x) => x.est);
+            rows.push(...res3(Object.fromEntries(RES.map((r) => [r, v.reduce((s, x) => s + x[r], 0)]))));
+            if (est) more.push(el('div', 'cgp-mut', 'Výrobu po dnech si pamatuju od ' + dm(srvStr(mines.from + off).slice(0, 10)) + ' ' + srvStr(mines.from + off).slice(11, 16) + '. Co bylo dřív, je odhad podle dnešní výroby.'));
+          } else if (k === 'loss') rows.push(['Při mých útocích', sh(day.r.loss)], ['Při útocích na mě', sh(ext.loss)]);
+          else if (k === 'f') rows.push(['Deuterium', sh(day.f.deuterium)], ['Odeslaných letů', fmt(day.f.n)]);
+          else if (k === 'ally') rows.push(...res3({ metal: ext.ally[0], crystal: ext.ally[1], deuterium: ext.ally[2] }));
+          else rows.push(['Zpráv', fmt(day[k].n)], ...res3(day[k]));
+          if (avgN > 1) rows.push(['Průměr za den', sh(sum[k] / avgN)]);
+          if (was) rows.push(['Předtím (' + (pa === pb ? dm(pa) : dm(pa) + ' až ' + dm(pb)) + ')', sh(was[k])]);
+          if (k === 'e' && day.e.n) {
+            more.push(nEl('div', 'cgp-st-leg', ...EXP_O.filter((o) => day.e.o[o[0]]).flatMap(([o, t, c]) => { const sw = el('span', 'cgp-st-sw'); sw.style.background = c; return [sw, el('span', '', t), el('b', '', String(day.e.o[o])), el('span', 'cgp-mut', Math.round(day.e.o[o] / day.e.n * 100) + ' %')]; })));
+            const found = Object.entries(day.e.ships).sort((x, y) => y[1] - x[1]);
+            if (day.e.dm > 0) found.push(['Temná hmota', day.e.dm]);
+            if (found.length) more.push(el('div', 'cgp-tdl-lab', 'Nalezeno' + (day.e.sv > 0 ? ' · lodě v hodnotě ' + short(day.e.sv) : '')), nEl('div', 'cgp-st-ships', ...found.map(([t, n]) => nEl('span', '', t, el('b', '', fmt(n))))));
+          }
+          if (k === 'ally' && acs.length) more.push(el('div', 'cgp-tdl-lab', 'Rozdělit po boji (ACS)'), nEl('div', 'cgp-st-acs', ...acs.map((r) => { const x = el('a', 'cgp-chip', '[' + r.c + '] ' + dm(srvStr(r.t).slice(0, 10)) + ' ' + srvStr(r.t).slice(11, 16)); x.href = splitHref(r.acs[3]); return x; })));
+          return nEl('div', 'cgp-st-det', ...rows.map(([t, v]) => nEl('div', '', t, el('b', '', v))), ...more);
+        };
+        const row = (k, name, color, bad) => {
+          const i = el('i'), sw = el('span', 'cgp-st-sw'), v = sum[k], r = btn('cgp-st-row', '', '', () => { open = open === k ? '' : k; show(); });
+          i.style.cssText = 'width:' + Math.max(v > 0 ? 1 : 0, v / top * 100) + '%;background:' + color;
+          sw.style.background = color;
+          r.dataset.k = k;
+          r.setAttribute('aria-expanded', String(open === k));
+          r.append(nEl('span', 'n', sw, name), nEl('span', 'b', i), el('b', bad && v > 0 ? 'cgp-neg' : '', sh(bad ? -v : v)), change(k, bad));
+          return open === k ? [r, detail(k)] : [r];
+        };
+        const head = (t, k, bad) => nEl('h3', '', t, el('b', bad && sum[k] > 0 ? 'cgp-neg' : '', sh(bad ? -sum[k] : sum[k])), change(k, bad));
+        const share = sum.inc > 0 ? Math.max(0, Math.min(1, sum.net / sum.inc)) : 0, ring = el('div', 'cgp-st-donut'), any = sum.inc > 0 || sum.cost > 0;
+        ring.style.background = any ? 'conic-gradient(#3fd068 0 ' + (share * 100).toFixed(2) + '%,#b9434a ' + (share * 100).toFixed(2) + '% 100%)' : 'var(--c-dark-600,#21262d)';
+        ring.append(nEl('div', '', el('small', '', 'Čistý zisk'), el('b', tone(sum.net), sh(sum.net, 1)), change('net'), el('small', '', !any ? 'žádná data' : sum.net >= 0 ? 'zbylo ' + Math.round(share * 100) + ' % z příjmu' : 'ztráty jsou větší než příjem')));
+        const main = nEl('div', 'cgp-st-main',
+          nEl('section', '', head('Získal jsi', 'inc'), ...ST_SRC.flatMap(([k, t, c]) => row(k, t, c))),
+          ring,
+          nEl('section', '', head('Přišel jsi o', 'cost', 1), ...ST_COST.flatMap(([k, t]) => row(k, t, '#b9434a', 1)), ...(avgN > 1 ? [nEl('div', 'cgp-st-avg', 'Průměr za den', el('b', tone(sum.net), sh(sum.net / avgN, 1)))] : [])));
+
+        // ---- graf: nahoru příjmy podle zdroje, dolů ztráty a spotřeba, stejné měřítko
+        const wide = Math.min(ST_MAX, Math.max(30, list.length));
+        if (a < win[0] || b > win[1] || wide !== win[2]) win = [shiftDay(b, 1 - wide), b, wide];
+        const days = span(win[0], win[1]), fl = days.map(flow), up = Math.max(1, ...fl.map((f) => f.inc)), H = 150, k1 = (H - 4) / (up + Math.max(0, ...fl.map((f) => f.cost)));
+        const chart = columns('cgp-st-flow', days, {
+          title: (d) => { const f = flow(d); return d < first ? czDay(d) + ': žádná data' : czDay(d) + ': čistý zisk ' + sh(f.net, 1) + '\n' + ST_SRC.map(([k, t]) => t + ' ' + sh(f[k])).join('\n') + '\nZtráty a spotřeba ' + sh(-f.cost); },
+          draw: (d) => {
+            const f = flow(d), u = el('span', 'u'), n = el('span', 'd'), bar = (v, c) => { const i = el('i'); i.style.cssText = 'height:' + (v * k1).toFixed(1) + 'px;background:' + c; return i; };
+            u.style.height = (up * k1).toFixed(1) + 'px';
+            u.append(...[...ST_SRC].reverse().filter((s) => f[s[0]] > 0).map((s) => bar(f[s[0]], s[2])));
+            if (f.cost > 0) n.append(bar(f.cost, '#b9434a'));
+            return [u, n];
+          },
+        });
+        chart.style.height = H + 'px';
+        const legend = nEl('div', 'cgp-st-lg', ...[...ST_SRC, ['', 'Ztráty a spotřeba', '#b9434a']].map(([, t, c]) => { const sw = el('span', 'cgp-st-sw'); sw.style.background = c; return nEl('span', '', sw, t); }));
+
+        // ---- lodě: vyrobené a zničené po dnech a po typech
+        // shortcut: objednávky patří ke dni podle hodin hráče, boje ke dni serveru; vadí jen kolem půlnoci
+        const inP = (d) => d >= a && d <= b, dOf = (r) => srvStr(r.t).slice(0, 10), dNo = (n) => srvStr(n * 864e5).slice(0, 10), of = (o) => rebuildPlus(o, (n) => inP(dNo(n)));
+        const recs = rebuildLeft(loadHist(), loadObj(REB_KEY)), made = loadObj(MADE_KEY), lostBy = {}, bal1 = {};
         recs.forEach((r) => { (lostBy[dOf(r)] = lostBy[dOf(r)] || []).push(r.ships); });
-        const by = mDays.map((d) => madeBal(shipsAdd(lostBy[d] || []), rebuildPlus(made, (n) => dNo(n) === d))), max = Math.max(1, ...by.flatMap((b) => [b.lost, b.made]));
-        const bars = el('div', 'cgp-st-lb'), days = el('div', 'cgp-st-days'), px = (n) => (n ? Math.max(3, Math.round(n / max * 40)) : 0) + 'px';
-        bars.style.gridTemplateColumns = days.style.gridTemplateColumns = 'repeat(' + mDays.length + ',1fr)';
-        mDays.forEach((d, i) => {
-          const b = el('button', one === d ? 'sel' : !one && inSet.has(d) ? 'in' : ''), up = el('i'), dn = el('i', 'neg');
-          b.type = 'button';
-          b.dataset.d = d;
-          b.title = czDay(d) + ': vyrobeno ' + fmt(by[i].made) + ', zničeno ' + fmt(by[i].lost) + ' lodí';
-          b.setAttribute('aria-label', b.title);
-          up.style.height = px(by[i].made);
-          dn.style.height = px(by[i].lost);
-          b.append(up, dn);
-          b.addEventListener('click', (ev) => pick(d, ev, '.cgp-st-lb'));
-          bars.append(b);
-          days.append(el('span', '', (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : ''));
+        days.forEach((d) => { bal1[d] = madeBal(shipsAdd(lostBy[d] || []), rebuildPlus(made, (n) => dNo(n) === d)); });
+        const big = Math.max(1, ...days.flatMap((d) => [bal1[d].lost, bal1[d].made])), px = (n) => (n ? Math.max(3, Math.round(n / big * 40)) : 0) + 'px';
+        const ships = columns('cgp-st-lb', days, {
+          title: (d) => czDay(d) + ': vyrobeno ' + fmt(bal1[d].made) + ', zničeno ' + fmt(bal1[d].lost) + ' lodí',
+          draw: (d) => { const x = el('i'), y = el('i', 'neg'); x.style.height = px(bal1[d].made); y.style.height = px(bal1[d].lost); return [x, y]; },
         });
-        drag(bars);
-        const gone = lostList(recs.filter((r) => inP(dOf(r))), of(loadObj(REB_KEY))), bal = madeBal(shipsAdd(gone.map(([k, n]) => ({ [k]: n }))), of(made));
-        const part = (title, n, rows, none) => {
-          const g = el('div', 'cgp-st-ships');
-          rows.forEach(([k, node]) => { const s = el('span', '', CG_U[k][8]); s.append(node); g.append(s); });
-          return [el('div', 'cgp-tdl-lab', title + ' · ' + when + (n ? ' · celkem ' + fmt(n) : '')), rows.length ? g : el('div', 'cgp-mut', none)];
-        };
-        const two = el('div', 'cgp-st-yard'), a = el('div'), b = el('div'), nice = (n) => el('b', 'cgp-pos', fmt(n)), out = [el('div', 'cgp-tdl-lab', 'Lodě · ' + month + ' · nahoru vyrobené, dolů zničené'), bars, days, two];
-        a.append(...part('Zničené lodě', bal.lost, gone.map(([k, n, left, plus]) => [k, lostNode(n, left, plus)]), 'Žádná zničená loď.'));
-        b.append(...part('Vyrobené lodě', bal.made, bal.ships.filter((s) => s[2]).sort((x, y) => y[2] - x[2]).map(([k, , n]) => [k, nice(n)]), 'Žádná objednaná loď.'));
-        if (bal.def.length) b.append(...part('Vyrobená obrana', bal.defs, bal.def.map(([k, n]) => [k, nice(n)])));
-        two.append(a, b);
-        if (!bal.ships.length) return out;
-        const t = el('table'), line = (cls, tag, ...c) => { const tr = el('tr', cls); tr.append(...c.map((v, i) => (v instanceof Node ? v : el(tag, i ? '' : 'l', v)))); t.append(tr); };
-        const diff = (n) => el('td', n > 0 ? 'cgp-pos' : n < 0 ? 'cgp-full' : '', signed(n)), minus = (n) => (n ? '−' + fmt(n) : '0');
-        line('', 'th', 'Loď', 'Zničeno', 'Vyrobeno', 'Rozdíl');
-        bal.ships.forEach(([k, l, m]) => line('', 'td', CG_U[k][8], minus(l), fmt(m), diff(m - l)));
-        line('cgp-st-tot', 'td', 'Celkem', minus(bal.lost), fmt(bal.made), diff(bal.made - bal.lost));
-        return [...out, el('div', 'cgp-tdl-lab', 'Bilance lodí · ' + when), t];
+        const gone = lostList(recs.filter((r) => inP(dOf(r))), of(loadObj(REB_KEY))), byType = Object.fromEntries(gone.map((g) => [g[0], g])), bal = madeBal(shipsAdd(gone.map(([k, n]) => ({ [k]: n }))), of(made));
+        // v závorce výroba minus ztráty i s objednávkami z dřívějších verzí; ukaž ji, jen když se liší od sloupce Rozdíl
+        const lostCell = ([k, l, m]) => { const g = byType[k]; return !l ? '0' : g && g[3] - g[2] !== m - l ? lostNode(g[1], g[2], g[3]) : '−' + fmt(l); };
+        const diff = (n) => [signed(n), n ? tone(n) : ''];
+        const lode = nEl('section', '', nEl('h3', '', 'Lodě', el('b', bal.made - bal.lost ? tone(bal.made - bal.lost) : '', signed(bal.made - bal.lost))), el('div', 'cgp-mut', 'Nahoru vyrobené, dolů zničené'), ships,
+          bal.ships.length ? table(['Loď', 'Zničeno', 'Vyrobeno', 'Rozdíl'], [...bal.ships.map((s) => [CG_U[s[0]][8], lostCell(s), fmt(s[2]), diff(s[2] - s[1])]), { cls: 'cgp-st-tot', c: ['Celkem', bal.lost ? '−' + fmt(bal.lost) : '0', fmt(bal.made), diff(bal.made - bal.lost)] }]) : el('div', 'cgp-mut', 'Žádná zničená ani objednaná loď.'),
+          ...(bal.def.length ? [table(['Obrana', 'Vyrobeno'], [...bal.def.map(([k, n]) => [CG_U[k][8], fmt(n)]), { cls: 'cgp-st-tot', c: ['Celkem', fmt(bal.defs)] }])] : []));
+
+        // ---- doly a sklady: stav teď, na období nezáleží
+        const now = Date.now(), full = pls.filter((p) => RES.some((r) => p.now[r] >= p.rec.c[r] && p.rec.r[r] > 0)).length, lv = loadObj(LV_KEY), tm = loadTimers();
+        const doly = nEl('section', '', nEl('h3', '', 'Doly a sklady', el('b', '', sh(msu(rate) * 24) + ' za den')), ...(full ? [el('div', 'cgp-neg', 'Plný sklad: ' + full + (full === 1 ? ' planeta' : full < 5 ? ' planety' : ' planet') + ', přicházíš o výrobu')] : []),
+          pls.length ? table(['Planeta', 'Doly', 'Za den', 'Sklad plný'], pls.map((p) => {
+            const L = lv[p.id] || {}, h = RES.map((r) => [fillHours(p.now[r], p.rec.c[r], p.rec.r[r]), r]).filter((x) => p.rec.r[x[1]] > 0).sort((x, y) => x[0] - y[0])[0] || [Infinity, ''], busy = Number((tm[p.id] || {}).building) - nowAbs();
+            const name = nEl('span', '', p.name, ...(busy > 0 ? [el('small', 'cgp-mut', 'staví ještě ' + fmtDur(busy / 36e5))] : [])), fill = nEl('span', '', h[0] ? (isFinite(h[0]) ? 'za ' + fmtDur(h[0]) : '—') : 'plný', ...(h[1] ? [el('small', 'cgp-mut', { metal: 'kov', crystal: 'krystal', deuterium: 'deuterium' }[h[1]])] : []));
+            fill.title = 'Zásoby uložené ' + ago(p.rec.t) + ', dál odhad podle výroby';
+            return [name, Object.keys(MINE_RES).map((t) => L[t] ?? '–').join(' / '), sh(msu(p.rec.r) * 24), [fill, h[0] === 0 ? 'cgp-neg' : h[0] < 6 ? 'cgp-soon' : '']];
+          })) : el('div', 'cgp-mut', 'Otevři Impérium, ať znám výrobu a sklady všech planet.'));
+
+        // ---- co jde postavit: doly podle návratnosti (cena proti zásobě té planety) a lodě ze všech zásob dohromady
+        const next = mineList().filter((m) => isFinite(m.days)).sort((x, y) => x.days - y.days).map((m) => {
+          const p = pls.find((x) => x.id === m.pid);
+          if (!p) return { m, t: '–', c: '' };
+          const h = Math.max(...RES.map((r) => (m.cost[r] <= p.now[r] ? 0 : m.cost[r] > p.rec.c[r] || !(p.rec.r[r] > 0) ? Infinity : (m.cost[r] - p.now[r]) / p.rec.r[r])));
+          return { m, h, t: h === 0 ? 'máš' : isFinite(h) ? 'za ' + fmtDur(h) : 'malý sklad', c: h === 0 ? 'cgp-pos' : 'cgp-mut' };
+        }), have = next.filter((x) => x.h === 0).length, stock = RES.map((r) => pls.reduce((s, p) => s + p.now[r], 0));
+        const can = ['large_cargo', 'recycler', 'battleship', 'battlecruiser', 'bomber', 'destroyer', 'reaper', 'death_star'].map((k) => [CG_U[k][8], Math.floor(Math.min(...stock.map((s, i) => (CG_U[k][4 + i] ? s / CG_U[k][4 + i] : Infinity))))]);
+        const build = nEl('section', '', nEl('h3', '', 'Co můžeš postavit', ...(have ? [el('b', 'cgp-pos', have + (have === 1 ? ' důl' : have < 5 ? ' doly' : ' dolů') + ' hned')] : [])),
+          next.length ? table(['Důl', 'Vrátí se za', 'Suroviny'], next.slice(0, 6).map(({ m, t, c }) => [nEl('span', '', m.name + ' ' + (m.from + 1), el('small', 'cgp-mut', m.pn || '#' + m.pid)), m.days.toFixed(1).replace('.', ',') + ' dne', [t, c]])) : el('div', 'cgp-mut', 'Otevři Budovy svých planet, ať znám ceny dolů.'),
+          ...(pls.length ? [table(['Loď ze všech zásob dohromady', 'Kusů'], can.map(([t, n]) => [t, fmt(n)]))] : []));
+
+        const note = nEl('details', 'cgp-st-note', el('summary', '', 'Odkud čísla jsou'), el('p', '', 'Hodnoty jsou v MSU podle kurzu ' + ratioText() + '. Zprávy se uloží, když otevřeš Oznámení (Expedice, Boj, Sběr, Asteroid), nejvýš ' + ST_KEEP + ' dnů zpět. Spotřebu zapíšu při odeslání flotily z tohoto prohlížeče. Výrobu dolů počítám z produkce planet a plný sklad nevyrábí. Ztráty = hodnota tvých zničených lodí v nájezdech i při útocích na tebe; zničenou obranu nepočítám, hra ji po boji obnoví. Vyrobené = co objednáš v Loděnici a Obraně z tohoto prohlížeče, zapsané v den objednávky; objednávku zrušenou ve frontě neodečtu. Závorka u zničených lodí = výroba minus ztráty i s objednávkami z doby, než se vyrobené lodě začaly zapisovat.'));
+        note.open = !!body.querySelector('.cgp-st-note')?.open;
+        body.replaceChildren(...(known.length ? [] : [el('div', 'cgp-mut', 'Zatím nemám data. Otevři Oznámení → Expedice, Boj, Sběr a Asteroid (i další stránky): doplněk si zprávy uloží sám.')]), main, chart, dates(days), legend, nEl('div', 'cgp-st-tri', lode, doly, build), note);
+        if (focus) [...body.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focus)?.focus({ preventScroll: true });
       };
-      const draw = () => {
-        const st = loadStats();
-        const known = Object.keys(st.days).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
-        const [y, mo] = month.split('-').map(Number);
-        const nDays = new Date(Date.UTC(y, mo, 0)).getUTCDate();
-        const mDays = Array.from({ length: nDays }, (_, i) => month + '-' + String(i + 1).padStart(2, '0'));
-        const list = mode === 'd' ? [sel] : mode === 'w' ? Array.from({ length: 7 }, (_, i) => shiftDay(sel, i - 6)) : mode === 'm' ? mDays : mode === 'r' ? mDays.filter((d) => d >= rng[0] && d <= rng[1]) : known;
-        const inSet = new Set(list);
-        const sum = sumDays(list.map((d) => fixDay(st.days[d])));
-        const dl = dayExtra(), ext = list.reduce((a, d) => (dl[d] ? { loss: a.loss + dl[d].loss, ally: a.ally.map((n, i) => n + dl[d].ally[i]) } : a), { loss: 0, ally: [0, 0, 0] }), tot = dayTotal(sum, ext);
-        const kids = [modalHead('📊 Statistiky · ' + MES_NOM[mo - 1] + ' ' + y, close)];
-        // období a měsíc
-        const bar = el('div', 'cgp-st-bar');
-        [['d', 'Den'], ['w', 'Týden'], ['m', 'Měsíc'], ['a', 'Vše']].forEach(([k, t]) => {
-          const c = el('button', 'cgp-chip' + (mode === k ? ' on' : ''), t);
-          c.type = 'button';
-          c.setAttribute('aria-pressed', String(mode === k));
-          c.addEventListener('click', () => { mode = k; draw(); box.querySelector('.cgp-st-bar .cgp-chip.on')?.focus(); });
-          bar.append(c);
-        });
-        const nav = (dir, t) => {
-          const b = el('button', 'cgp-chip', t);
-          b.type = 'button';
-          b.setAttribute('aria-label', dir < 0 ? 'Předchozí měsíc' : 'Další měsíc');
-          b.addEventListener('click', () => {
-            const d = new Date(Date.UTC(y, mo - 1 + dir, 1));
-            month = d.toISOString().slice(0, 7);
-            if (mode !== 'a') { mode = 'm'; sel = month + '-01'; }
-            draw();
-          });
-          return b;
-        };
-        bar.append(nav(-1, '‹'), el('b', '', MES_NOM[mo - 1] + ' ' + y), nav(1, '›'));
-        const label = mode === 'd' ? czDay(sel) : mode === 'w' ? dayTo(list[0], sel) : mode === 'm' ? MES_NOM[mo - 1] + ' ' + y : mode === 'r' ? dayTo(rng[0], rng[1]) : known.length ? 'od ' + czDay(known[0]) : 'vše';
-        bar.append(el('span', 'cgp-mut', label));
-        kids.push(bar);
-        // sloupce dnů měsíce: výška = MSU dne
-        const vals = mDays.map((d) => (st.days[d] || dl[d] ? dayTotal(fixDay(st.days[d]), dl[d]).msu : 0));
-        const max = Math.max(1, ...vals);
-        const bars = el('div', 'cgp-st-bars');
-        const days = el('div', 'cgp-st-days');
-        bars.style.gridTemplateColumns = days.style.gridTemplateColumns = 'repeat(' + nDays + ',1fr)';
-        mDays.forEach((d, i) => {
-          const b = el('button', (vals[i] > 0 ? '' : 'none') + (d === sel && mode === 'd' ? ' sel' : inSet.has(d) && mode !== 'd' ? ' in' : ''));
-          b.type = 'button';
-          b.style.height = Math.max(4, Math.round(vals[i] / max * 80)) + 'px';
-          b.title = czDay(d) + (st.days[d] ? ': ' + short(vals[i]) + ' MSU' : ': žádná data');
-          b.setAttribute('aria-label', b.title);
-          b.dataset.d = d;
-          b.addEventListener('click', (ev) => pick(d, ev, '.cgp-st-bars'));
-          bars.append(b);
-          days.append(el('span', '', (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : ''));
-        });
-        drag(bars);
-        kids.push(bars, days);
-        if (!tot.n && !sum.f.n && !tot.loss) {
-          kids.push(el('div', 'cgp-mut', 'Za toto období zatím nemám data. Otevři Oznámení → Expedice, Boj, Sběr a Asteroid (i další stránky): doplněk si zprávy uloží sám. Ukládá jen zprávy z posledních ' + ST_KEEP + ' dní.'));
-        } else {
-          const two = el('div', 'cgp-st-two');
-          // koláč výsledků expedic
-          const left = el('div');
-          const en = sum.e.n;
-          let acc = 0;
-          const stops = EXP_O.filter(([k]) => sum.e.o[k]).map(([k, , c]) => { const a = acc; acc += sum.e.o[k] / en * 100; return c + ' ' + a.toFixed(2) + '% ' + acc.toFixed(2) + '%'; });
-          const donut = el('div', 'cgp-st-donut');
-          donut.style.background = en ? 'conic-gradient(' + stops.join(',') + ')' : 'var(--c-dark-600,#21262d)';
-          const mid = el('b', '', String(en));
-          mid.append(el('br'), el('small', 'cgp-mut', 'expedic'));
-          donut.append(mid);
-          const leg = el('div', 'cgp-st-leg');
-          EXP_O.forEach(([k, t, c]) => {
-            if (!sum.e.o[k]) return;
-            const sw = el('span', 'cgp-st-sw');
-            sw.style.background = c;
-            leg.append(sw, el('span', '', t), el('b', '', String(sum.e.o[k])), el('span', 'cgp-mut', Math.round(sum.e.o[k] / en * 100) + ' %'));
-          });
-          left.append(donut, leg);
-          // tabulka
-          const right = el('div');
-          const t = el('table');
-          const hr = el('tr');
-          [['', 'l'], ['Zpráv', ''], ['Kov', ''], ['Krystal', ''], ['Deut.', ''], ['MSU', '']].forEach(([h, c]) => hr.append(el('th', c, h)));
-          t.append(hr);
-          const row = (name, n, r, m, cls) => {
-            const tr = el('tr', cls || '');
-            tr.append(el('td', 'l', name), el('td', '', n), ...RES.map((k) => el('td', r[k] < 0 ? 'cgp-full' : '', r[k] ? short(r[k]) : '—')), el('td', m < 0 ? 'cgp-full' : '', m ? short(m) : '—'));
-            t.append(tr);
-          };
-          const part = (s) => ({ metal: s.metal, crystal: s.crystal, deuterium: s.deuterium });
-          row('Expedice', String(sum.e.n), part(sum.e), msu(part(sum.e)));
-          row('Nájezdy', String(sum.r.n), part(sum.r), msu(part(sum.r)));
-          row('Sběr trosek', String(sum.h.n), part(sum.h), msu(part(sum.h)));
-          row('Těžba asteroidů', String(sum.a.n), part(sum.a), msu(part(sum.a)));
-          row('Spotřeba', sum.f.n ? sum.f.n + '×' : '—', { metal: 0, crystal: 0, deuterium: -sum.f.deuterium }, -msu({ deuterium: sum.f.deuterium }));
-          if (ext.ally.some((n) => n > 0)) { const a = Object.fromEntries(RES.map((k, i) => [k, -ext.ally[i]])); row('Spojencům (ACS)', '—', a, msu(a)); }
-          row('Ztráty lodí', '—', { metal: 0, crystal: 0, deuterium: 0 }, -tot.loss);
-          row('Celkem', String(tot.n), tot, tot.msu, 'cgp-st-tot');
-          right.append(t);
-          const acs = list.flatMap((d) => (dl[d] ? dl[d].acs : [])).filter((g) => g.acs[3]).sort((a, b) => b.t - a.t);
-          if (acs.length) {
-            right.append(el('div', 'cgp-tdl-lab', 'Rozdělit po boji (ACS)'));
-            const g = el('div', 'cgp-st-acs');
-            acs.forEach((r) => { const a = el('a', 'cgp-chip', '[' + r.c + '] ' + srvStr(r.t).slice(8, 10) + '. ' + Number(srvStr(r.t).slice(5, 7)) + '. ' + srvStr(r.t).slice(11, 16)); a.href = splitHref(r.acs[3]); g.append(a); });
-            right.append(g);
-          }
-          if (sum.e.sv > 0 || sum.e.dm > 0) {
-            right.append(el('div', 'cgp-tdl-lab', 'Nalezeno na expedicích' + (sum.e.sv > 0 ? ' · lodě v hodnotě ' + short(sum.e.sv) : '')));
-            const g = el('div', 'cgp-st-ships');
-            Object.entries(sum.e.ships).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => { const s = el('span', '', k); s.append(el('b', '', fmt(n))); g.append(s); });
-            if (sum.e.dm > 0) { const s = el('span', 'cgp-st-dm', 'Temná hmota'); s.append(el('b', '', fmt(sum.e.dm))); g.append(s); }
-            right.append(g);
-          }
-          two.append(left, right);
-          kids.push(two);
-        }
-        kids.push(...yard({ mDays, inSet, all: mode === 'a', month: MES_NOM[mo - 1] + ' ' + y, when: mode === 'd' && sel === day0 ? 'dnes' : label, one: mode === 'd' ? sel : '' }));
-        kids.push(el('div', 'cgp-mut cgp-wnote', 'Zprávy se uloží, když otevřeš Oznámení (Expedice, Boj, Sběr, Asteroid). Spotřebu zapíšu při odeslání flotily z tohoto prohlížeče. MSU podle kurzu ' + ratioText() + '. Ztráty = hodnota tvých zničených lodí v nájezdech i při útocích na tebe. Zničenou obranu nepočítám, hra ji po boji obnoví. Co objednáš v Loděnici, to se od zničených lodí odečte. V závorce je výroba minus ztráty: (+100) = objednáno o 100 lodí víc, než bylo zničeno. Vyrobené = co objednáš v Loděnici a Obraně z tohoto prohlížeče, zapsané v den objednávky. Objednávku zrušenou ve frontě neodečtu. Víc dnů vybereš tažením přes sloupce.'));
-        box.replaceChildren(...kids);
-      };
-      draw();
+      show();
     });
   }
 
@@ -7693,6 +7869,14 @@
   const LAYOUT_KEY = 'cgplus:layout:' + UNI; // { fleet1, fleet2, atk }: vlastní rozvržení Flotily
   const loadLayout = () => loadObj(LAYOUT_KEY);
   const saveLayout = (part, value) => { const all = loadLayout(); all[part] = value; saveObj(LAYOUT_KEY, all); };
+  // Zmenšený / skrytý panel útoků: jedna volba pro všechny stránky, platí i po zavření prohlížeče. Než si hráč vybere, je na telefonu zmenšený.
+  const panelView = (part) => { const s = loadLayout()[part]; return { compact: s && typeof s.compact === 'boolean' ? s.compact : !!NARROW.matches, collapsed: !!s && s.collapsed === true }; };
+  // Volbu změnila jiná karta, nebo se hráč vrátil tlačítkem Zpět na stránku z paměti prohlížeče
+  const onStored = (key, fn) => {
+    addEventListener('storage', (e) => { if (e.key === key) run(fn); });
+    addEventListener('pageshow', (e) => { if (e.persisted) run(fn); });
+  };
+  const panelTgl = (txt, tip, fn) => { const b = el('button', 'cgp-atk-tg', txt); b.type = 'button'; b.title = tip; b.addEventListener('click', fn); return b; };
   const okShips = (r) => !!r && typeof r.t === 'number' && !!r.n && CARGO_SHIPS.every((k) => typeof r.n[k] === 'number' && r.n[k] >= 0);
   const coordKey = (s) => { const m = /(\d+):(\d+):(\d+)/.exec(String(s)); return m ? m[1] + ':' + m[2] + ':' + m[3] : ''; };
   const planetLabel = (a) => ((a.querySelector('.truncate')?.textContent.trim() || '') + ' ' + ((/\[\d+:\d+:\d+\]/.exec(a.textContent) || [''])[0])).trim();
@@ -8507,16 +8691,14 @@
     every(5000, draw); // jen odpočet z dat na stránce, žádný dotaz na server
   }
 
-  // Flotila → hlavička: buňka „Letící útoky“ ve stylu hry (page-hud-cell) s tlačítky + VLNA a ♻ RECYKLÁTORY.
+  // Každá stránka, nad surovinami: buňka „Letící útoky“ ve stylu hry (page-hud-cell) s tlačítky + VLNA a ♻ RECYKLÁTORY.
   // Tlačítka jsou odkazy hry (fleet?…&mission=…&ships[…]=N): jen předvyplní formulář, odešle hráč (pravidlo 7).
   function fleetAttacks() {
-    const grid = document.querySelector('.page-header .page-hud-grid');
-    if (!grid || document.getElementById('cgp-atk')) return;
-    const groups = new Map();
-    fleetRows()
-      .filter((f) => f && f.atk && !f.back)
-      .forEach((f) => { if (!groups.has(f.to)) groups.set(f.to, []); groups.get(f.to).push(f); });
-    if (!groups.size) return;
+    const resGrid = document.querySelector('.resource-box')?.parentElement, grid = PAGE === 'fleet' && !isOn('layout') ? document.querySelector('.page-header .page-hud-grid') : null;
+    if ((!resGrid && !grid) || document.getElementById('cgp-atk')) return;
+    const nowMs = () => { try { return getServerNow().getTime(); } catch (e) { return Date.now(); } }; // eslint-disable-line no-undef
+    const home = new Set(planetLinks().map((l) => coordKey(l.textContent)));
+    const flying = () => fleetRows().filter((f) => f && f.atk && !f.back && !home.has(f.to) && f.at > nowMs() - 6e4); // bez útoků na mě; minutu po dopadu zmizí
     const pid = (coord) => { const a = planetLinks().find((x) => planetLabel(x).endsWith('[' + coord + ']')); return a ? planetIdOf(a) : ''; };
     const href = (c, mission, ship, n, planet) => {
       const [g, s, p] = c.split(':');
@@ -8535,32 +8717,28 @@
     const cell = el('div', 'page-hud-cell cgp-atk');
     cell.id = 'cgp-atk';
     cell.style.setProperty('--cell-accent', '#f85149');
-    const lay = isOn('layout');
-    const lst = lay && loadLayout().atk && typeof loadLayout().atk === 'object' ? loadLayout().atk : {};
-    const atkSt = { compact: lst.compact === true, collapsed: lst.collapsed === true };
-    const lbl = el('div', 'page-hud-label', 'Letící útoky (' + groups.size + ')');
-    cell.append(lbl);
-    let chip = null;
-    const applyAtk = () => {
-      cell.classList.toggle('cgp-atk-min', atkSt.compact);
-      cell.style.display = atkSt.collapsed ? 'none' : '';
-      if (chip) chip.style.display = atkSt.collapsed ? '' : 'none';
-      if (lay) saveLayout('atk', { compact: atkSt.compact, collapsed: atkSt.collapsed });
-    };
-    if (lay) {
-      lbl.classList.add('cgp-atk-h');
-      const tgl = (txt, fn) => { const b = el('button', 'cgp-atk-tg', txt); b.type = 'button'; b.addEventListener('click', fn); lbl.append(b); return b; };
-      const bMin = tgl('', () => { atkSt.compact = !atkSt.compact; bMin.textContent = atkSt.compact ? 'větší' : 'menší'; applyAtk(); });
-      bMin.textContent = atkSt.compact ? 'větší' : 'menší';
-      tgl('▴ skrýt', () => { atkSt.collapsed = true; applyAtk(); });
-      chip = el('button', 'cgp-atk-chip', '');
-      chip.type = 'button';
-      chip.addEventListener('click', () => { atkSt.collapsed = false; applyAtk(); });
-    }
+    const chip = el('button', 'cgp-atk-chip');
+    chip.type = 'button';
+    chip.title = 'Ukázat Letící útoky';
+    let view = panelView('atk'), timers = [], allAts = [], sig = '';
+    const set = (o) => { view = { ...view, ...o }; saveLayout('atk', view); draw(); tick(); (view.collapsed ? chip : cell.querySelector('.cgp-atk-tg')).focus(); };
+    chip.addEventListener('click', () => set({ collapsed: false }));
+    const draw = () => {
+    const groups = new Map();
+    flying().forEach((f) => { if (!groups.has(f.to)) groups.set(f.to, []); groups.get(f.to).push(f); });
+    allAts = [...groups.values()].map((l) => l.map((f) => f.at));
+    timers = [];
+    cell.hidden = view.collapsed || !groups.size;
+    chip.hidden = !view.collapsed || !groups.size;
+    cell.classList.toggle('cgp-atk-min', view.compact);
+    if (cell.hidden) { cell.replaceChildren(); return; } // skrytý panel nic nepočítá
+    const lbl = el('div', 'page-hud-label cgp-atk-h', 'Letící útoky (' + groups.size + ')');
+    lbl.append(panelTgl(view.compact ? 'větší' : 'menší', view.compact ? 'Ukázat podrobnosti a tlačítka' : 'Zmenšit na jeden řádek', () => set({ compact: !view.compact })), panelTgl('▴ skrýt', 'Skrýt na všech stránkách, zůstane jen štítek', () => set({ collapsed: true })));
+    const focus = cell.contains(document.activeElement) ? document.activeElement.href : '';
+    cell.replaceChildren(lbl);
     const units = loadObj(UNITS_KEY);
     const spyDb = loadObj(SPYDB_KEY);
     const sNow = srvNow();
-    const timers = [];
     const cl = el('div', 'cgp-atk-cl'); // kompaktní řádek: čip „souřadnice odpočet“ za každý cíl
     cell.append(cl);
     [...groups.entries()].sort((a, b) => a[1][0].at - b[1][0].at).forEach(([c, list]) => {
@@ -8615,15 +8793,15 @@
       row.append(info, btns);
       cell.append(row);
     });
-    const resGrid = lay ? document.querySelector('.resource-box')?.parentElement : null;
-    if (resGrid) resGrid.before(cell); else grid.after(cell);
-    if (chip) { cell.before(chip); cell.classList.toggle('cgp-atk-min', atkSt.compact); cell.style.display = atkSt.collapsed ? 'none' : ''; chip.style.display = atkSt.collapsed ? '' : 'none'; }
-    const allAts = [...groups.values()].map((l) => l.map((f) => f.at));
+    if (focus) [...cell.querySelectorAll('a')].find((a) => a.href === focus)?.focus();
+    };
+    if (grid) grid.after(chip, cell); else resGrid.before(chip, cell);
+    onStored(LAYOUT_KEY, () => { view = panelView('atk'); draw(); tick(); });
     const tick = () => {
-      let now;
-      try { now = getServerNow().getTime(); } catch (e) { now = Date.now(); } // eslint-disable-line no-undef
+      const now = nowMs(), s = flying().map((f) => f.id + '@' + f.at).join();
+      if (s !== sig) { sig = s; draw(); } // nový útok, dopad nebo odvolání
       timers.forEach(([node, at]) => { node.textContent = at > now ? 'za ' + fmtLeft((at - now) / 1000) : 'dopadlo'; });
-      if (chip) { const cs = atkChipState(allAts, now); chip.textContent = '⚔ ' + cs.n + ' · ' + (cs.n ? fmtLeft((cs.at - now) / 1000) : 'dopadlo'); }
+      if (!chip.hidden) { const cs = atkChipState(allAts, now); put(chip, 'textContent', '⚔ Letící útoky ' + cs.n + ' · ' + (cs.n ? fmtLeft((cs.at - now) / 1000) : 'dopadlo')); }
     };
     tick();
     every(1000, tick); // jen odpočet z dat na stránce
@@ -9836,6 +10014,8 @@
       badge.append(el('span', 'cgp-dot'), el('span', '', 'CG+' + ver));
       badge.addEventListener('click', openSettings);
       wiki.parentElement.append(badge);
+      // Nastavení změněné v jiné kartě: otevřené okno se načte znovu, jinak by dalším kliknutím vrátilo starý stav
+      onStored(SET_KEY, () => { const s = document.querySelector('.cgp-set'); if (s) { s.remove(); openSettings(); } });
     }
     if (!isOn('clock')) return;
     // Hra přepisuje #server-time každou sekundu, proto ho schováme a vedle ukážeme vlastní.
@@ -10031,7 +10211,9 @@
     const strip = el('div', 'cgp-atkbar');
     strip.hidden = true;
     bar.before(strip);
-    let ssig = '';
+    let ssig = '', view = panelView('bar');
+    const set = (o) => { view = { ...view, ...o }; saveLayout('bar', view); tick(); strip.querySelector('button')?.focus(); };
+    onStored(LAYOUT_KEY, () => { view = panelView('bar'); tick(); });
     const STEPS = [5, 10, 15, 30, 60, 120, 240];
     const drawStrip = (c, groups, t, gsig) => {
       const pl = groups.filter((g) => g.pinned);
@@ -10041,15 +10223,26 @@
       const step = STEPS.find((m) => (maxAt - t) / 60000 / m <= 7) || 480;
       const span = Math.max(4, Math.ceil((maxAt - t + 120000) / (step * 60000))) * step * 60000;
       const x = (ms) => Math.max(0, Math.min(100, ((ms - t) / span) * 100));
-      const s2 = JSON.stringify([span, c.lead, pl.map(gsig)]);
+      const s2 = JSON.stringify([view, span, c.lead, pl.map(gsig)]);
       if (s2 !== ssig) { ssig = s2; renderStrip(c, pl, span, step); }
       strip.querySelectorAll('[data-x]').forEach((m) => { m.style.left = x(Number(m.dataset.x)) + '%'; });
       strip.querySelectorAll('[data-x2]').forEach((m) => { m.style.right = (100 - x(Number(m.dataset.x2))) + '%'; });
       strip.querySelectorAll('[data-cd]').forEach((m) => { m.textContent = left(Number(m.dataset.cd) - t); });
     };
     const renderStrip = (c, pl, span, step) => {
+      strip.classList.toggle('cgp-atkbar-off', view.collapsed);
+      if (view.collapsed) {
+        const next = pl.reduce((a, g) => (g.first.at < a.first.at ? g : a)), due = pl.some((g) => !g.done && g.state === 'send'), b = el('button', 'cgp-atk-chip' + (due ? ' cgp-atk-due' : ''));
+        b.type = 'button';
+        b.title = 'Ukázat Sledované útoky';
+        b.append('⚔ Sledované útoky ' + pl.length + ' · ', next.hit ? 'dopadlo' : cd(next.first.at), due ? ' · ♻ ODESLAT' : '');
+        b.addEventListener('click', () => set({ collapsed: false }));
+        strip.replaceChildren(b);
+        return;
+      }
       const head = el('div', 'cgp-atkbar-h');
-      head.append(el('b', '', '⚔ Sledované útoky'), el('span', '', '· osa ' + Math.round(span / 60000) + ' min · upozornit'), leadInput(c), el('span', '', 'min předem'));
+      head.append(el('b', '', '⚔ Sledované útoky'), el('span', '', '· osa ' + Math.round(span / 60000) + ' min · upozornit'), leadInput(c), el('span', '', 'min předem'),
+        panelTgl(view.compact ? 'větší' : 'menší', view.compact ? 'Ukázat časovou osu' : 'Zmenšit na štítky', () => set({ compact: !view.compact })), panelTgl('▴ skrýt', 'Skrýt na všech stránkách, zůstane jen štítek', () => set({ collapsed: true })));
       const sc = el('div', 'cgp-atkbar-sc');
       for (let m = 0; m * 60000 <= span; m += step) { const x = el('span', '', m ? '+' + m : 'teď'); x.style.left = ((m * 60000) / span) * 100 + '%'; sc.append(x); }
       const mk = (ms, txt, tip, cls) => { const m = el('span', 'cgp-atkbar-mk' + (cls ? ' ' + cls : ''), txt); m.dataset.x = String(ms); m.title = tip; return m; };
@@ -10086,13 +10279,14 @@
         un.title = 'Přestat sledovat';
         un.setAttribute('aria-label', 'Přestat sledovat [' + g.to + ']');
         un.addEventListener('click', () => { const pins = { ...cfg().pins }; g.waves.forEach((f) => { delete pins[pinKey(f)]; }); save({ pins }); tick(); });
+        if (view.compact) { const s = el('span', 'cgp-atk-c'); s.title = lb.title; s.append(...lb.childNodes, ' ', act); return s; }
         const end = el('div', 'cgp-atkbar-end');
         end.append(act, un);
         const ln = el('div', 'cgp-atkbar-l');
         ln.append(lb, tr, end);
         return ln;
       });
-      strip.replaceChildren(head, sc, ...lanes);
+      if (view.compact) { const l = el('div', 'cgp-atkbar-cs'); l.append(...lanes); strip.replaceChildren(head, l); } else strip.replaceChildren(head, sc, ...lanes);
     };
 
     // stránka Flotila, krok Mise: recyklátory pro útok, který se chystáš odeslat; 📌 ho po odeslání sleduje sám
@@ -11745,93 +11939,305 @@
     every(1000, tick);
   }
 
-  // Letový prostor: mapa letů z otevřené planety pod hlavičkou Pohyby flotil
+  // Letový prostor: otevřená planeta uprostřed a kolem ní všechny její lety.
+  // Dvě plátna: spodní (hvězdy, dráhy, cíle, popisky) se kreslí jednou za vteřinu, horní (jen lodě) plynule. Planeta je obrázek hry, záři dělá CSS.
   function sky() {
     const bar = document.getElementById('fleet-bar'), head = bar && bar.firstElementChild, cur = planetLinks().find((a) => /inset/.test(a.getAttribute('style') || ''));
     const home = cur ? coordKey(cur.textContent) : '';
     if (!head || !home) return;
     const KEY = 'cgplus:sky', kind = PAGE === '' ? 'home' : 'page', name = cur.querySelector('.truncate')?.textContent.trim() || home;
-    let open = loadObj(KEY)[kind];
-    if (typeof open !== 'boolean') open = kind === 'home'; // výchozí: otevřený jen na Přehledu
-    const b = el('button', 'cgp-skyb'), box = el('div', 'cgp-sky'), cv = el('canvas'), orb = el('span', cur.querySelector('.planet-icon')?.className || ''), none = el('p');
-    b.type = 'button';
+    const read = () => { const o = loadObj(KEY); return [typeof o[kind] === 'boolean' ? o[kind] : kind === 'home', o[kind + '+'] === true]; }; // výchozí: otevřený jen na Přehledu
+    let [open, all] = read();
+    const b = el('button', 'cgp-skyb'), box = el('div', 'cgp-sky'), map = el('div', 'cgp-sky-m'), c1 = el('canvas'), c2 = el('canvas'), orb = el('span', cur.querySelector('.planet-icon')?.className || ''), none = el('p');
+    const foot = el('div', 'cgp-sky-f'), chips = el('span'), more = el('button');
+    b.type = more.type = 'button';
     b.append(el('i', 'bi bi-radar'));
     b.setAttribute('aria-label', 'Letový prostor');
     b.setAttribute('data-tooltip', 'Letový prostor');
-    cv.setAttribute('role', 'img');
-    box.append(orb, cv, none);
+    c1.setAttribute('role', 'img');
+    c2.setAttribute('aria-hidden', 'true');
+    chips.style.display = 'contents';
+    foot.append(chips, more);
+    map.append(c1, orb, c2, none);
+    box.append(map, foot);
     head.lastElementChild.before(b);
     head.after(box);
-    const cx = cv.getContext && cv.getContext('2d');
-    if (!cx) return;
+    const x1 = c1.getContext && c1.getContext('2d'), x2 = x1 && c2.getContext('2d');
+    if (!x1 || !x2) return;
 
-    let W = 0, H = 0, pick = { list: [], more: 0, away: 0 }, on = false, vis = true, last = 0;
-    const lanes = new Map(), pings = new Map();
+    const FOE = '255,59,48', FONT = 'px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif';
+    let W = 0, H = 0, dpr = 1, wide = false, tone = '110,150,255', bg = null, pick = { list: [], away: 0 }, G = [], R = 44, on = false, vis = true, last = 0, moving = false, quick = 0, hot = null, sig = '', side = new Map();
+    const lanes = new Map(), pings = new Map(), homes = [], tints = {}, arts = {};
+    const sheet = (w, h) => { const c = el('canvas'); c.width = Math.max(1, w); c.height = Math.max(1, h); return c; };
     const hmsLeft = (ms) => { const x = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(x / 3600), m = Math.floor(x / 60) % 60, p = (v) => String(v).padStart(2, '0'); return (h ? h + ':' + p(m) : m) + ':' + p(x % 60); };
-    const quad = (a, c, z, k) => { const m = 1 - k; return [m * m * a[0] + 2 * m * k * c[0] + k * k * z[0], m * m * a[1] + 2 * m * k * c[1] + k * k * z[1]]; };
-    const line = (pts) => { cx.beginPath(); cx.moveTo(...pts[0]); if (pts.length > 2) cx.quadraticCurveTo(...pts[1], ...pts[2]); else cx.lineTo(...pts[1]); cx.stroke(); };
-    const paint = () => {
-      if (!W || !H) return;
-      const now = nowAbs(), at0 = [47, H / 2], lx = W - 92, L = pick.list, n = L.length, dpr = Math.min(2, devicePixelRatio || 1), far = Math.max(1, ...L.map((f) => (f.go || f.back) - f.s));
-      cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      cx.clearRect(0, 0, W, H);
-      cx.font = '600 12px ui-sans-serif,system-ui,sans-serif';
-      cx.textBaseline = 'middle';
-      cx.lineCap = 'round';
-      L.forEach((f, i) => {
-        const y = n === 1 ? H / 2 : 24 + i * (H - 48) / (n - 1), o = lanes.get(f.id), Y = o == null || MOT !== 'full' ? y : o + (y - o) * 0.18; // příčka při změně pořadí přejede
-        lanes.set(f.id, Y);
-        const p = skyPos(f, now), c = f.foe ? '#ff3b30' : f.c || '#58a6ff', back = p.st === 'back', q = f.foe ? 1 - p.k : p.k, dur = (f.go || f.back) - f.s;
-        // dál od planety = delší let; nepřítel přilétá od kraje
-        const tx = 117 + (lx - 131) * (f.foe ? 1 : 0.55 + 0.45 * dur / far), end = [tx, Y], ct = [(47 + tx) / 2.2, Y + (Y - at0[1]) * 0.25];
-        cx.strokeStyle = cx.fillStyle = c;
-        cx.globalAlpha = 0.24; cx.lineWidth = 1.2; cx.setLineDash([2, 5]); line([at0, ct, end]); cx.setLineDash([]);
-        const d = f.foe || back ? 1 : -1; // ocas je za lodí
-        for (let s = 0; s < 14; s++) {
-          const u = q + d * s * 0.014, v = u + d * 0.014;
-          if (v < 0 || v > 1 || p.st === 'done') break;
-          cx.globalAlpha = (1 - s / 14) * 0.85; cx.lineWidth = (f.foe ? 4 : 2.6) * (1 - s / 18); line([quad(at0, ct, end, u), quad(at0, ct, end, v)]);
-        }
-        cx.globalAlpha = 1;
-        if (!f.foe) { cx.lineWidth = 1.5; cx.beginPath(); cx.arc(tx, Y, 3.5, 0, 7); cx.fillStyle = back ? c : '#090d14'; cx.fill(); cx.stroke(); cx.fillStyle = c; }
-        const pg = pings.has(f.id) ? (performance.now() - pings.get(f.id)) / 800 : 1;
-        if (pg < 1 && MOT === 'full') { cx.globalAlpha = 1 - pg; cx.beginPath(); cx.arc(tx, Y, 4 + pg * 24, 0, 7); cx.stroke(); cx.globalAlpha = 1; }
-        const P = quad(at0, ct, end, q), Z = quad(at0, ct, end, q - d * 0.01), r = f.foe ? 8 : f.n > 1 ? 7 : 5.5;
-        cx.save(); cx.translate(...P); cx.rotate(Math.atan2(Z[1] - P[1], Z[0] - P[0])); cx.shadowColor = c; cx.shadowBlur = 12;
-        cx.beginPath(); cx.moveTo(r, 0); cx.lineTo(-r * 0.8, r * 0.7); cx.lineTo(-r * 0.4, 0); cx.lineTo(-r * 0.8, -r * 0.7); cx.closePath(); cx.fill(); cx.restore();
-        cx.fillStyle = '#c9d1d9'; cx.fillText((f.n > 1 ? f.n + '× ' : '') + (f.foe ? 'na tebe' : f.to), lx, Y - 7);
-        cx.fillStyle = c; cx.fillText((back ? '↩ ' : f.stay ? '⏸ ' : '') + hmsLeft(p.left), lx, Y + 8);
-        if (f.foe) { cx.globalAlpha = 0.35 + 0.5 * p.k; cx.lineWidth = 2; cx.beginPath(); cx.arc(...at0, 28 + (1 - p.k) * 50, 0, 7); cx.stroke(); cx.globalAlpha = 1; }
-      });
-      if (pick.more) { cx.fillStyle = '#8b949e'; cx.fillText('a další ' + pick.more, 14, H - 12); }
+    // barva mise ze hry jako „r,g,b“; tmavší odstíny (návrat) zesvětlí, ať jsou na mapě čitelné
+    const tint = (c) => {
+      if (tints[c]) return tints[c];
+      x2.fillStyle = '#58a6ff';
+      x2.fillStyle = c || '#58a6ff';
+      const v = /^#(..)(..)(..)$/.exec(x2.fillStyle), a = v ? v.slice(1).map((h) => parseInt(h, 16)) : [88, 166, 255], k = Math.max(1, 240 / Math.max(1, ...a));
+      return (tints[c] = a.map((n) => Math.min(255, Math.round(n * k))).join());
     };
-    // plný režim 30× za sekundu, jinak jen se sekundovým přepočtem; mimo obrazovku nebo zavřený stojí
+    const col = (f) => (f.foe ? FOE : tint(f.c)), A = (c, a) => 'rgba(' + c + ',' + a + ')';
+    // předkreslená záře a loď: stín (shadowBlur) v každém snímku by byl drahý
+    const art = (c) => {
+      if (arts[c]) return arts[c];
+      const glow = sheet(96, 96), ship = sheet(96, 96), g = glow.getContext('2d'), s = ship.getContext('2d'), r = g.createRadialGradient(48, 48, 0, 48, 48, 48), l = s.createLinearGradient(0, -8, 0, 8);
+      r.addColorStop(0, A(c, 0.75)); r.addColorStop(0.25, A(c, 0.28)); r.addColorStop(1, A(c, 0));
+      g.fillStyle = r; g.fillRect(0, 0, 96, 96);
+      l.addColorStop(0, '#fff'); l.addColorStop(0.48, A(c, 1)); l.addColorStop(0.52, A(c, 0.85)); l.addColorStop(1, '#10151f');
+      s.translate(48, 48); s.scale(2.6, 2.6);
+      s.fillStyle = l;
+      s.beginPath(); s.moveTo(13, 0); s.quadraticCurveTo(3, -2.6, -8, -8.2); s.lineTo(-4.6, -1.6); s.lineTo(-7, 0); s.lineTo(-4.6, 1.6); s.lineTo(-8, 8.2); s.quadraticCurveTo(3, 2.6, 13, 0); s.fill();
+      s.strokeStyle = 'rgba(255,255,255,.7)'; s.lineWidth = 0.5;
+      s.beginPath(); s.moveTo(11, 0); s.lineTo(-5, 0); s.stroke();
+      return (arts[c] = { glow, ship });
+    };
+    const quad = (o, k) => { const m = 1 - k; return [m * m * o.a[0] + 2 * m * k * o.c[0] + k * k * o.z[0], m * m * o.a[1] + 2 * m * k * o.c[1] + k * k * o.z[1]]; };
+    const ring = (x, X, Y, r) => { x.beginPath(); x.arc(X, Y, r, 0, 7); x.stroke(); };
+    const nm = (f) => (f.n > 1 ? f.n + '× ' : '') + (f.foe ? 'na tebe' : f.to);
+    const tm = (f, p) => (p.st === 'back' ? '↩ ' : f.stay ? '⏸ ' : '') + hmsLeft(p.left);
+    const text = (x, s, X, Y, c, right, z = 12) => { x.font = '600 ' + z + FONT; x.textAlign = right ? 'right' : 'left'; x.textBaseline = 'middle'; x.fillStyle = c; x.fillText(s, X, Y); };
+
+    // Kde má let místo: strana se drží, výška se při změně pořadí přesune plynule
+    const plan = () => {
+      const m = W < 520, L = pick.list, now = nowAbs(), lw = m ? 92 : W < 640 ? 150 : 168, cy = H / 2, cx = W / 2, rx = Math.max(R + 30, cx - lw), ry = cy - 22, near = new Set(L.slice(0, 6).map((f) => f.id));
+      const legs = L.map((f) => (f.go || f.back) - f.s), far = Math.max(1, ...legs);
+      moving = false;
+      quick = 0;
+      G = [];
+      [0, 1].forEach((s) => {
+        const sg = s ? 1 : -1, rows = L.filter((f) => side.get(f.id) === s).sort((a, z) => z.foe - a.foe || String(a.t).localeCompare(String(z.t)) || a.s - z.s);
+        const mine = rows.map((f, i) => {
+          const y1 = cy + ((i + 0.5) / rows.length - 0.5) * (H - 34), y0 = lanes.get(f.id), y = y0 == null || MOT !== 'full' || Math.abs(y1 - y0) < 0.5 ? y1 : y0 + (y1 - y0) * 0.2;
+          if (y !== y1) moving = true;
+          lanes.set(f.id, y);
+          // delší let = cíl dál od planety; útok na mě přilétá od kraje
+          const leg = (f.go || f.back) - f.s, e = Math.sqrt(Math.max(0, 1 - ((y - cy) / ry) ** 2 * 0.94)), tx = cx + sg * (R + 8 + (rx - R - 8) * e * (f.foe ? 1 : 0.55 + 0.45 * Math.sqrt(leg / far))), th = Math.atan2((y - cy) * 0.9, tx - cx);
+          const S = [cx + Math.cos(th) * R, cy + Math.sin(th) * R];
+          quick = Math.max(quick, Math.hypot(tx - S[0], y - S[1]) / Math.max(1, leg / 1000));
+          return { f, p: skyPos(f, now), rgb: col(f), a: S, z: [tx, y], c: [(S[0] + tx) / 2 - (y - cy) * 0.22 * sg, (S[1] + y) / 2 + Math.abs(tx - S[0]) * 0.1 * (y < cy ? -1 : 1)], sg, show: wide || f.foe || near.has(f.id) };
+        });
+        const lab = mine.filter((o) => o.show), pad = m ? 14 : 11;
+        skySpread(lab.map((o) => o.z[1]), m ? 25 : 15, pad, H - pad).forEach((y, i) => { lab[i].ly = y; });
+        G.push(...mine);
+      });
+      return { m, lw, cx, cy, rx, ry };
+    };
+    const base = () => {
+      if (!W || !H || !pick.list.length) return;
+      const x = x1, { m, lw, cx, cy, rx, ry } = plan();
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.drawImage(bg, 0, 0);
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      x.lineWidth = 1;
+      [0.4, 0.7, 1].forEach((k, i) => { x.strokeStyle = A(tone, 0.2 - i * 0.045); x.beginPath(); x.ellipse(cx, cy, R + (rx - R) * k, R * 0.5 + (ry - R * 0.5) * k, 0, 0, 7); x.stroke(); });
+      G.forEach((o) => {
+        const c = o.rgb, h = o.f.id === hot, out = o.p.st === 'out', [X, Y] = o.z;
+        x.strokeStyle = A(c, h ? 0.9 : o.f.foe ? 0.6 : o.show ? 0.36 : 0.16);
+        x.lineWidth = h || o.f.foe ? 1.6 : 1;
+        x.beginPath(); x.moveTo(...o.a); x.quadraticCurveTo(...o.c, X, Y); x.stroke();
+        x.globalAlpha = o.show || h ? 1 : 0.55;
+        x.strokeStyle = A(c, 1); x.lineWidth = 1.4; x.fillStyle = out ? '#070a11' : A(c, 1);
+        x.beginPath(); x.arc(X, Y, out ? 3.4 : 2.4, 0, 7); x.fill(); x.stroke();
+        if (out) { x.lineWidth = 1; x.globalAlpha *= 0.4; ring(x, X, Y, 6.4); }
+        x.globalAlpha = 1;
+        if (!o.show) return;
+        const y = o.ly, r = o.sg > 0, near = r ? W - lw + 2 : lw - 2;
+        x.strokeStyle = 'rgba(140,160,190,.16)'; x.lineWidth = 1;
+        x.beginPath(); x.moveTo(X + o.sg * 10, Y); x.lineTo(near - o.sg * 14, y); x.lineTo(near, y); x.stroke();
+        const n = o.f.foe ? '#ffb4ae' : '#dbe4ee';
+        if (m) { const e = r ? W - 8 : 8; text(x, nm(o.f), e, y - 6, n, r, 11); text(x, tm(o.f, o.p), e, y + 6, A(c, 1), r, 11); } else { text(x, nm(o.f), r ? W - lw + 8 : 14, y, n); text(x, tm(o.f, o.p), r ? W - 14 : lw - 8, y, A(c, 1), true); }
+      });
+    };
+    const ship = (x, o, now, t) => {
+      const p = skyPos(o.f, now), q = o.f.foe ? 1 - p.k : p.k, d = o.f.foe || p.st === 'back' ? 1 : -1, P = quad(o, q), big = o.f.foe || o.f.n > 1, sz = big ? 11 : 8.5, k = art(o.rgb);
+      if (p.st === 'done') return;
+      if (o.f.stay && p.st === 'out') { const w = t / 900; P[0] = o.z[0] + Math.cos(w) * 11; P[1] = o.z[1] + Math.sin(w) * 6; } // čeká na místě: krouží kolem cíle
+      const u = quad(o, Math.min(1, q + 0.01)), v = quad(o, Math.max(0, q - 0.01)), an = o.f.stay && p.st === 'out' ? Math.atan2(Math.cos(t / 900) * 6, -Math.sin(t / 900) * 11) : Math.atan2(u[1] - v[1], u[0] - v[0]) + (d > 0 ? Math.PI : 0);
+      x.globalCompositeOperation = 'lighter';
+      if (!(o.f.stay && p.st === 'out')) {
+        // ohon: jeden zužující se tvar, plamen se jemně chvěje
+        const w0 = (big ? 2.7 : 1.9) * (0.93 + 0.07 * Math.sin(t / 110 + o.z[1])), l = [], r = [];
+        let end = P;
+        for (let i = 0; i < 8; i++) {
+          const s = q + d * 0.3 * i / 7, e = Math.min(1, Math.max(0, s)), Q = quad(o, e), f = quad(o, Math.min(1, e + 0.01)), g = quad(o, Math.max(0, e - 0.01)), dx = f[0] - g[0], dy = f[1] - g[1], n = Math.hypot(dx, dy) || 1, w = w0 * (1 - i / 7);
+          l.push([Q[0] - dy / n * w, Q[1] + dx / n * w]);
+          r.unshift([Q[0] + dy / n * w, Q[1] - dx / n * w]);
+          end = Q;
+          if (s !== e) break;
+        }
+        if (Math.hypot(P[0] - end[0], P[1] - end[1]) > 1) {
+          const g = x.createLinearGradient(...P, ...end);
+          g.addColorStop(0, A(o.rgb, 0.95)); g.addColorStop(0.3, A(o.rgb, 0.42)); g.addColorStop(1, A(o.rgb, 0));
+          x.fillStyle = g;
+          x.beginPath(); l.concat(r).forEach((z, i) => (i ? x.lineTo(...z) : x.moveTo(...z))); x.fill();
+        }
+      }
+      const gl = sz * (big ? 5.2 : 4);
+      x.drawImage(k.glow, P[0] - gl / 2, P[1] - gl / 2, gl, gl);
+      x.globalCompositeOperation = 'source-over';
+      x.save(); x.translate(...P); x.rotate(an); x.drawImage(k.ship, -sz, -sz, sz * 2, sz * 2); x.restore();
+      o.at = P;
+    };
+    const live = (t) => {
+      if (!W || !H) return;
+      const x = x2, now = nowAbs(), cx = W / 2, cy = H / 2;
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      x.clearRect(0, 0, W, H);
+      if (!pick.list.length) return;
+      G.forEach((o) => ship(x, o, now, t));
+      // zásah: záblesk, dvě vlny a jiskry
+      pings.forEach((s, id) => {
+        const k = (t - s) / 1100, o = G.find((g) => g.f.id === id);
+        if (k >= 1) { pings.delete(id); return; }
+        if (!o || k < 0) return;
+        const [X, Y] = o.z, e = 1 - (1 - k) ** 3, g = 74 * (1 - k);
+        x.globalCompositeOperation = 'lighter';
+        x.drawImage(art(o.rgb).glow, X - g / 2, Y - g / 2, g, g);
+        x.strokeStyle = A(o.rgb, 1 - k); x.lineWidth = 1.6;
+        ring(x, X, Y, 4 + e * 26); ring(x, X, Y, 2 + e * 14);
+        x.beginPath();
+        for (let i = 0; i < 9; i++) { const a = i * 0.7 + 0.3, r = e * (15 + i * 7 % 12); x.moveTo(X + Math.cos(a) * r, Y + Math.sin(a) * r); x.lineTo(X + Math.cos(a) * (r + 5 * (1 - k)), Y + Math.sin(a) * (r + 5 * (1 - k))); }
+        x.stroke();
+        x.globalCompositeOperation = 'source-over';
+      });
+      // přistání doma: vlna kolem planety
+      for (let i = homes.length - 1; i >= 0; i--) {
+        const k = (t - homes[i][0]) / 1200;
+        if (k >= 1) homes.splice(i, 1); else if (k >= 0) { x.strokeStyle = A(homes[i][1], 0.8 * (1 - k)); x.lineWidth = 2.2 * (1 - k) + 0.4; ring(x, cx, cy, R + 3 + (1 - (1 - k) ** 3) * 34); }
+      }
+      if (pick.list[0].foe) { const k = (t % 1800) / 1800; x.strokeStyle = A(FOE, 0.85 * (1 - k)); x.lineWidth = 2; ring(x, cx, cy, R + 4 + k * 26); }
+      const o = hot && G.find((g) => g.f.id === hot);
+      if (o) {
+        const p = skyPos(o.f, now), s = nm(o.f) + ' · ' + (o.f.foe ? 'útok' : o.f.t) + ' · ' + tm(o.f, p);
+        x.font = '600 12' + FONT;
+        const w = x.measureText(s).width + 18, X = Math.max(6, Math.min(W - w - 6, o.z[0] - w / 2)), Y = o.z[1] > 40 ? o.z[1] - 34 : o.z[1] + 12;
+        x.fillStyle = 'rgba(10,14,22,.94)'; x.strokeStyle = A(o.rgb, 0.8); x.lineWidth = 1;
+        x.beginPath(); if (x.roundRect) x.roundRect(X, Y, w, 22, 6); else x.rect(X, Y, w, 22);
+        x.fill(); x.stroke();
+        text(x, s, X + 9, Y + 11.5, '#f0f6fc');
+      }
+    };
+    // Lodě se většinou hnou o zlomek bodu za vteřinu: stačí 15 snímků, při zásahu, přesunu nebo rychlém letu 30. Mimo obrazovku nebo zavřený stojí.
     const loop = (t) => {
       if (!open || !vis || MOT !== 'full' || !pick.list.length) { on = false; return; }
       requestAnimationFrame(loop);
-      if (t - last < 32) return;
+      if (t - last < (moving || hot || quick > 5 || pings.size || homes.length ? 32 : 65)) return;
       last = t;
-      paint();
+      if (moving) base();
+      live(t);
     };
-    const go = () => { if (!on) { on = true; requestAnimationFrame(loop); } };
-    const fit = () => { const dpr = Math.min(2, devicePixelRatio || 1); W = box.clientWidth; H = box.clientHeight; if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; } paint(); };
-    const refresh = () => {
+    const go = () => { if (MOT !== 'full') live(0); else if (!on) { on = true; requestAnimationFrame(loop); } };
+
+    // Hvězdné pozadí v barvě planety: kreslí se jen při změně velikosti
+    const space = () => {
+      bg = sheet(W * dpr, H * dpr);
+      const x = bg.getContext('2d'), fog = (X, Y, r, c) => { const g = x.createRadialGradient(X, Y, 0, X, Y, r); g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); };
+      x.scale(dpr, dpr);
+      x.fillStyle = '#070a11'; x.fillRect(0, 0, W, H);
+      fog(W / 2, H / 2, Math.max(230, W * 0.42), A(tone, 0.13)); fog(W * 0.84, H * 0.1, W * 0.36, 'rgba(40,96,170,.12)'); fog(W * 0.12, H, W * 0.34, 'rgba(96,60,170,.1)');
+      let s = 11;
+      const r = () => (s = (s * 16807) % 2147483647) / 2147483647; // pokaždé stejné hvězdy
+      for (let i = 0; i < W * H / 1500; i++) { const a = r(), z = a > 0.96 ? 1.5 : 0.8; x.globalAlpha = 0.12 + a * a * 0.65; x.fillStyle = r() < 0.2 ? '#a9c8ff' : '#fff'; x.fillRect(r() * W, r() * H, z, z); }
+    };
+    const fit = (force) => {
+      const w = map.clientWidth, n = pick.list.length, m = w < 520, one = [0, 1].map((s) => pick.list.filter((f) => side.get(f.id) === s).length), full = Math.max(190, Math.max(...one) * (m ? 26 : 22) + (m ? 40 : 54)), d = Math.min(2, devicePixelRatio || 1);
+      if (!w) return;
+      const can = full > 252, h = !n ? 72 : can && !all ? 252 : full, sum = pick.list.reduce((a, f) => a + f.n, 0);
+      wide = !can || all;
+      R = m ? (h > 252 ? 34 : 30) : h > 252 ? 56 : 44;
+      put(more, 'hidden', !can);
+      put(more, 'textContent', all ? 'Zobrazit méně' : 'Zobrazit všech ' + sum);
+      if (more.getAttribute('aria-expanded') !== String(all)) more.setAttribute('aria-expanded', String(all));
+      if (!force && w === W && h === H && d === dpr) return;
+      [W, H, dpr] = [w, h, d];
+      put(map.style, 'height', H + 'px');
+      map.style.setProperty('--y', H / 2 + 'px');
+      map.style.setProperty('--d', (n ? R * 2 : 46) + 'px');
+      [c1, c2].forEach((c) => { c.width = W * dpr; c.height = H * dpr; c.style.height = H + 'px'; });
+      space();
+    };
+    const refresh = (force) => {
       if (!open) return;
-      pick = skyPick(FLY.list, home, nowAbs(), 6);
-      const n = pick.list.length, h = n ? Math.max(104, Math.min(212, 48 + n * 30)) + 'px' : '72px';
-      put(box.style, 'height', h);
+      pick = skyPick(FLY.list, home, nowAbs(), 999);
+      const L = pick.list, n = L.length;
+      side = skySides(side, L);
+      [...lanes.keys()].forEach((id) => { if (!side.has(id)) lanes.delete(id); });
+      if (hot && !side.has(hot)) hot = null;
+      map.classList.toggle('cgp-sky-0', !n);
       none.hidden = n > 0;
+      put(foot, 'hidden', !n);
       put(none, 'textContent', n ? '' : 'Z planety ' + name + ' teď nic neletí.' + (pick.away ? ' Z ostatních planet: ' + pick.away + '.' : ''));
-      const lab = 'Letový prostor planety ' + name + ': ' + pick.list.map((f) => (f.foe ? 'útok na tebe' : (f.n > 1 ? f.n + '× ' : '') + f.t + ' ' + f.to)).join(', ');
-      if (cv.getAttribute('aria-label') !== lab) cv.setAttribute('aria-label', lab);
-      [...lanes.keys()].forEach((id) => { if (!pick.list.some((f) => f.id === id)) lanes.delete(id); });
-      if (MOT === 'full' && n) go(); else paint();
+      const by = new Map();
+      L.forEach((f) => { const k = f.foe ? 'Útok na tebe' : f.t; by.set(k, [(by.get(k) || [0])[0] + f.n, col(f)]); });
+      const s = JSON.stringify([...by.entries(), pick.away]);
+      if (s !== sig) {
+        sig = s;
+        chips.replaceChildren(...[...by.entries()].map(([t, [k, c]]) => { const e = el('span'), i = el('i'); i.style.background = A(c, 1); e.append(i, t + ' ', el('b', '', String(k))); return e; }), ...(pick.away ? [el('span', '', 'z jiných planet ' + pick.away)] : []));
+      }
+      const lab = 'Letový prostor planety ' + name + ': ' + L.map((f) => (f.foe ? 'útok na tebe' : (f.n > 1 ? f.n + '× ' : '') + f.t + ' ' + f.to)).join(', ');
+      if (c1.getAttribute('aria-label') !== lab) c1.setAttribute('aria-label', lab);
+      fit(force === true);
+      if (vis) { base(); go(); }
     };
-    const show = () => { box.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) { refresh(); fit(); } };
-    b.addEventListener('click', () => { open = !open; saveObj(KEY, { ...loadObj(KEY), [kind]: open }); show(); if (open) enter(box, 0, -8); });
-    if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+    // Záře má barvu planety: jednou ji spočítá z obrázku hry a zapamatuje si ji
+    const setTone = (c) => { tone = c; map.style.setProperty('--g', c); };
+    setTone(tone);
+    const learn = () => {
+      const id = (/\bp\d+\b/.exec(orb.className) || [''])[0], had = (loadObj(KEY).tone || {})[id], cs = getComputedStyle(orb), url = (/url\("(.+?)"\)/.exec(cs.backgroundImage) || [])[1], im = new Image();
+      learned = true;
+      if (/^\d+,\d+,\d+$/.test(had)) { setTone(had); return; }
+      if (!id || !url) return;
+      im.onload = () => {
+        try {
+          const [nx, ny] = cs.backgroundSize.split(' ').map((v) => Math.round(parseFloat(v) / 100)), [px, py] = cs.backgroundPosition.split(' ').map((v) => parseFloat(v) / 100), w = im.width / nx, h = im.height / ny, x = sheet(16, 16).getContext('2d'), s = [0, 0, 0];
+          x.drawImage(im, Math.round(px * (nx - 1)) * w, Math.round(py * (ny - 1)) * h, w, h, 0, 0, 16, 16);
+          const d = x.getImageData(0, 0, 16, 16).data;
+          for (let i = 0; i < d.length; i += 4) { const k = Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]); [0, 1, 2].forEach((j) => { s[j] += d[i + j] * k * k; }); }
+          const top = Math.max(...s);
+          if (!(top > 0)) return;
+          setTone(s.map((v) => Math.round(70 + v / top * 170)).join());
+          const o = loadObj(KEY);
+          saveObj(KEY, { ...o, tone: { ...o.tone, [id]: tone } });
+          refresh(true);
+        } catch (e) { /* bez barvy zůstane modrá */ }
+      };
+      im.src = url;
+    };
+    let learned = false;
+    const keep = (o) => saveObj(KEY, { ...loadObj(KEY), ...o });
+    const show = () => { box.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) { if (!learned) learn(); refresh(); } };
+    // rozevření: planeta vyroste, dráhy se rozletí od ní a pak naskočí lodě
+    const intro = () => {
+      anim(orb, [{ transform: 'scale(.55)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 520 });
+      anim(c1, [{ transform: 'scale(.86)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 620 });
+      anim(c2, [{ opacity: 0 }, { opacity: 0, offset: 0.4 }, { opacity: 1 }], { duration: 760 });
+    };
+    b.addEventListener('click', () => { open = !open; keep({ [kind]: open }); show(); if (open) intro(); });
+    more.addEventListener('click', () => {
+      all = !all;
+      keep({ [kind + '+']: all });
+      refresh();
+      anim(c1, [{ opacity: 0.25 }, { opacity: 1 }], { duration: 380 });
+      if (!all && box.getBoundingClientRect().top < 0) box.scrollIntoView({ block: 'start' });
+    });
+    onStored(KEY, () => { [open, all] = read(); show(); });
+    // najetí myší nebo klepnutí: nejbližší loď nebo cíl do 18 bodů
+    const aim = (e) => {
+      const d = (P) => (P ? Math.hypot(P[0] - e.offsetX, P[1] - e.offsetY) : 99), n = G.reduce((a, o) => { const v = Math.min(d(o.at), d(o.z)); return v < a[0] ? [v, o.f.id] : a; }, [18, null])[1];
+      if (n !== hot) { hot = n; base(); go(); }
+    };
+    c2.addEventListener('pointermove', aim);
+    c2.addEventListener('pointerdown', aim);
+    c2.addEventListener('pointerleave', (e) => { if (hot && e.pointerType === 'mouse') { hot = null; base(); go(); } });
+    if (window.ResizeObserver) new ResizeObserver(() => { if (open && map.clientWidth !== W) refresh(); }).observe(map);
     if (window.IntersectionObserver) new IntersectionObserver((x) => { vis = x[x.length - 1].isIntersecting; if (vis) refresh(); }).observe(box);
-    FLY.on.push((f, what) => { if (what === 'hit') pings.set(f.id, performance.now()); });
+    FLY.on.push((f, what) => {
+      if (!open || !vis || MOT !== 'full') return;
+      if (what === 'hit' && !f.foe && f.from === home) pings.set(f.id, performance.now());
+      if (f.foe ? what === 'hit' && f.to === home : what === 'home' && f.from === home) { homes.push([performance.now(), f.foe ? FOE : tone]); anim(orb, [{ transform: 'none' }, { transform: 'scale(1.05)' }, { transform: 'none' }], { duration: 520 }); }
+    });
     show();
     every(1000, refresh);
   }
@@ -12157,9 +12563,10 @@
   if (inGame) run(watch); // hlídka útoků: bez webhooku jen okno a zvuk
   if (PAGE === 'fleet' && isOn('sim')) run(fuelLearn);
   if (PAGE === 'fleet') run(waveTimer); // části odpočtu si zapíná sám (wt_*)
-  if (PAGE === 'fleet' && isOn('waves')) run(fleetAttacks);
+  if (inGame && isOn('waves')) run(fleetAttacks);
   if (PAGE === 'fleet' && isOn('guard')) run(fleetGuard);
   if (PAGE === 'fleet' && isOn('fsq')) run(fsGuard);
+  if (PAGE === 'fleet' && isOn('fleeterr')) run(fleetErrors);
   if (PAGE === 'fleet' && isOn('haul')) run(haul);
   if (PAGE === 'combat-splitter' && isOn('split')) run(splitter);
   if (PAGE === 'notifications' && isOn('split')) run(splitLinks);

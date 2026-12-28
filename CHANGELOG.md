@@ -1,5 +1,16 @@
 # Changelog – CozmoGame Plus
 
+## 1.68.0 – 2026-12-28
+- **Statistiky v jednom velkém okně.** Vlevo co jsi získal (doly, nájezdy, sběr trosek, asteroidy, expedice), vpravo o co jsi přišel, uprostřed čistý zisk. Pod tím vyrobené a zničené lodě, doly a sklady všech planet a co můžeš hned postavit. Klik na řádek ukáže podrobnosti, šipka ▲▼ porovnává s předchozím stejně dlouhým obdobím.
+- **Kalendář ve Statistikách.** Klikni na datum a vyber den, víc dnů tažením. Vedle Dne, Týdne a Měsíce napíšeš i vlastní počet dnů. Měsíc je teď posledních 30 dnů, kalendářní měsíc vybereš v kalendáři.
+- **Výroba dolů po dnech** se začne počítat od této verze. Starší dny jsou odhad podle dnešní výroby.
+- **Letový prostor má nový vzhled.** Uprostřed je tvoje planeta a kolem ní všechny její lety. Tlačítko „Zobrazit všech N“ popíše úplně všechny, najetí myší nebo klepnutí ukáže jeden. Útok na tebe je výrazně červený. Přitom zatěžuje prohlížeč méně než dřív.
+- **Letící útoky a Sledované útoky na každé stránce,** i ve Zprávách a Oznámení. Oba panely jdou zmenšit nebo skrýt do štítku. Na telefonu začínají zmenšené.
+- **Doplněk si volby pamatuje.** Co skryješ, zmenšíš nebo v Nastavení vypneš, zůstane i na jiné stránce a po zavření prohlížeče. Dvě otevřené karty si nastavení navzájem nepřepíšou.
+- **Chyba přes celé okno.** Když hra flotilu odmítne, třeba kvůli plným slotům, vyskočí velká hláška a zůstane, dokud ji nezavřeš. Jde vypnout v Nastavení.
+- **Oprava:** útok, který letí na tebe, už se neukazuje mezi tvými letícími útoky.
+- **Oprava:** záloha dat nově obsahuje i vyrobené lodě.
+
 ## 1.67.0 – 2026-12-28
 - **Kolik jsi za den vyrobil.** Statistiky mají novou část Lodě: graf po dnech (nahoru vyrobené, dolů zničené), zvlášť seznam zničených a vyrobených lodí, vyrobenou obranu a pod tím bilanci po typech. Platí pro den, týden, měsíc i vše.
 - **Vlastní období ve Statistikách.** Přetáhni myší nebo prstem přes sloupce a uvidíš součet za vybrané dny.

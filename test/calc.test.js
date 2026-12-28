@@ -2734,6 +2734,43 @@ console.log('OK – hvězdné mapy: další krok, čas do konce, pirátské slot
 }
 console.log('OK – převoz: zápis množství a přesný počet lodí');
 
+// výroba dolů po dnech a denní zisk (1.68.0)
+{
+  const { mineAdd, mineOf, dayFlow, flowPct, dayTotal, fixDay, msu } = require('../cozmo-plus.user.js');
+  const H = 36e5, T = Date.UTC(2026, 11, 27, 20), rec = (o) => ({ t: T, s: { metal: 0, crystal: 0, deuterium: 0 }, r: { metal: 100, crystal: 50, deuterium: 10 }, c: { metal: 1e6, crystal: 1e6, deuterium: 1e6 }, ...o });
+  let o = mineAdd({}, [rec()], T, 0);
+  assert.deepStrictEqual(o, { at: T, from: T, days: {} }, 'první čtení jen začne měřit');
+  o = mineAdd(o, [rec(), rec()], T + 6 * H, 0); // 20:00 → 02:00, přes půlnoc
+  assert.deepStrictEqual(o.days, { '2026-12-27': [800, 400, 80], '2026-12-28': [400, 200, 40] }, 'rozdělí se podle dnů');
+  assert.deepStrictEqual(mineAdd(o, [rec(), rec()], T + 6 * H, 0), o, 'stejný čas nic nepřičte');
+  assert.deepStrictEqual(mineAdd({ at: T, from: T, days: {} }, [rec()], T + 6 * H, H).days, { '2026-12-27': [300, 150, 30], '2026-12-28': [300, 150, 30] }, 'den podle hodin serveru');
+  assert.deepStrictEqual(mineAdd({ at: T, from: T, days: {} }, [rec({ c: { metal: 150, crystal: 0, deuterium: 5 } })], T + 3 * H, 0).days['2026-12-27'][0], 150, 'plný sklad dál nevyrábí');
+  assert.deepStrictEqual(mineAdd({ at: T, from: T, days: {} }, [rec({ s: { metal: 2e6, crystal: 0, deuterium: 0 } })], T + H, 0).days['2026-12-27'][0], 0, 'přeplněný sklad nevyrábí ani neubírá');
+  assert.strictEqual(mineAdd({ at: T + 9 * H, from: T, days: { x: [1] } }, [rec()], T, 0).from, T, 'hodiny počítače posunuté zpět: začne znovu');
+  assert.deepStrictEqual(mineAdd({ at: 'x', days: 5 }, [], T, 0), { at: T, from: T, days: {} }, 'poškozená data');
+  const rate = { metal: 100, crystal: 50, deuterium: 10 };
+  assert.deepStrictEqual(mineOf(o, rate, '2026-12-28', 0), { est: false, metal: 400, crystal: 200, deuterium: 40 }, 'změřený den');
+  assert.deepStrictEqual(mineOf(o, rate, '2026-12-27', 0), { est: true, metal: 2800, crystal: 1400, deuterium: 280 }, 'den, kdy měření začalo: 20 h odhad + změřené');
+  assert.strictEqual(mineOf(o, rate, '2026-12-20', 0).metal, 2400, 'dřív celý den odhad');
+  const d = fixDay({ e: { n: 1, metal: 900 }, r: { n: 2, metal: 300, crystal: 200, loss: 500 }, h: { n: 1, crystal: 100 }, a: { n: 1, deuterium: 10 }, f: { n: 3, deuterium: 20 } }), ext = { loss: 70, ally: [30, 20, 10] }, m = { metal: 10, crystal: 20, deuterium: 30 }, f = dayFlow(d, ext, m);
+  assert.ok(Math.abs(f.net - dayTotal(d, ext).msu - msu(m)) < 1e-9, 'čistý zisk = součet dne + doly');
+  assert.strictEqual(f.loss, 570);
+  assert.deepStrictEqual([flowPct(120, 100, 1), flowPct(60, 100, 0.5), flowPct(-50, -100, 1), flowPct(5, 0, 1), flowPct(5, 10, 0)], [20, 20, 50, null, null], 'změna proti minulému období');
+  console.log('OK – výroba dolů po dnech a denní zisk');
+}
+
+// strany a popisky Soustavy (1.68.0): let drží stranu, rozdíl nejvýš 2, popisky se nepřekryjí a nevylezou ven
+{
+  const calc = require('../cozmo-plus.user.js'), F = (...ids) => ids.map((id) => ({ id })), one = calc.skySides(new Map(), F(1, 2, 3, 4, 5));
+  assert.deepStrictEqual([...one.values()], [0, 1, 0, 1, 0]);
+  assert.strictEqual(calc.skySides(one, F(9, 2, 4)).get(2), 1, 'let drží stranu');
+  const n = [...calc.skySides(new Map([[1, 0], [3, 0], [5, 0], [7, 0], [9, 0]]), F(1, 3, 5, 7, 9)).values()];
+  assert.ok(Math.abs(n.filter((s) => s).length * 2 - n.length) <= 2, 'strany se srovnají');
+  const y = calc.skySpread([10, 12, 13, 95], 15, 11, 90);
+  assert.ok(y.every((v, i) => v >= 11 && v <= 90 && (!i || v - y[i - 1] >= 15)), String(y));
+  console.log('OK – strany a popisky letového prostoru');
+}
+
 // pohyb a letový prostor (1.65.0): odkud a jak daleko loď je, co se vejde na mapu, kdo má animace vypnuté v systému
 {
   const { motMode, skyFlights, skyPick, skyPos } = require('../cozmo-plus.user.js');

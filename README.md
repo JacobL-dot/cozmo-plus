@@ -53,14 +53,15 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
 | Simulátor | Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat + výběr lodí (nejlepší kombinace / jeden typ) a cíle (nejmenší ztráty / nejlevnější i s palivem / nejméně poslaných lodí), vedle Simulovat, Odeslat útok a Sběr trosek; počítá z tvých výzkumů i palivo a kolik recyklátorů poslat na trosky, počet předvyplní i do Sběru trosek; podíl trosek bere podle pravidel hry (piráti po denním limitu, bonus hvězdné mapy, událost), nebo si ho zvolíš; ukáže čistý zisk (kořist + trosky − ztráty − palivo), kdy poslat recyklátory, aby dorazily po bitvě, a co mu chybí; po návratu z Flotily (stejná karta, do 2 hodin) obnoví lodě, cíl i výsledek; simuluješ ty |
 | Flotila – odeslání | Odpočet další vlny: osa dopadů, tabulka vln, odstup −3 … +3 / ručně, tlačítko Odeslat šedá → oranžová → zelená „teď“, pípání (klikáš ty) |
-| Flotila – hlavička | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář) |
+| Každá stránka – nad surovinami | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář). Panel i Sledované útoky jdou zmenšit nebo skrýt do štítku a volba platí všude |
+| Flotila – chyba | Když hra flotilu odmítne (plné sloty), hláška vyskočí přes celé okno |
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
-| Flotila – rozvržení | ✎ Rozvržení: bloky obou kroků přesuneš myší nebo šipkami, šířka půl / celá, skrýt méně důležité bloky; buňka Letící útoky nad surovinami, menší nebo schovaná do štítku ⚔ (jde vypnout) |
-| Lišta flotil | Kolik surovin se vrací domů; Letový prostor: mapa letů z otevřené planety s odpočtem, útok na tebe červeně |
+| Flotila – rozvržení | ✎ Rozvržení: bloky obou kroků přesuneš myší nebo šipkami, šířka půl / celá, skrýt méně důležité bloky (jde vypnout) |
+| Lišta flotil | Kolik surovin se vrací domů; Letový prostor: otevřená planeta a kolem ní všechny její lety s odpočtem, útok na tebe červeně |
 | Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
 | Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
 | Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |
-| Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě. Část Lodě: graf vyrobených a zničených po dnech, oba seznamy zvlášť a bilance; víc dnů vybereš tažením přes sloupce |
+| Levé menu → 📊 | Statistiky: karta s dneškem a velký přehled. Zisk podle zdroje, ztráty, čistý zisk a změna proti minulému období, graf po dnech, vyrobené a zničené lodě, doly a sklady planet, co jde postavit. Období: Den / Týden / Měsíc (30 dnů) / Vše, vlastní počet dnů, kalendář (víc dnů tažením) |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Planetu, kterou nechceš počítat, v okně rádce odklikneš. Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
 
@@ -74,7 +75,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 - **Špionáž pro Flotilu:** Oznámení → Špionáž. **Úroveň piráta (t):** stránka Piráti. **Životnost pirátů:** Wiki → Piráti.
 - **Podíl trosek:** Piráti (dnešní počet), Hvězdné mapy → Vlny (bonus mapy), Události. **Bojové lodě planet:** Impérium, Flotila a Simulátor.
 - **Hvězdné mapy:** Vlny (stav map), Oznámení → Špionáž (flotila vlny), Piráti (počet slotů a denní limit).
-- **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči.
+- **Statistiky:** Oznámení → Expedice, Boj, Sběr, Asteroid (zapíše se, když stránku otevřeš; posledních 14 dnů). Spotřeba: odeslání flotily v tomto prohlížeči. Výroba dolů: ze zásob a výroby planet, které doplněk zná z horní lišty a z Impéria.
 - **Vyrobené lodě a obrana:** tvoje objednávky v Loděnici a Obraně z tohoto prohlížeče, v den objednávky (posledních 91 dní). Zrušenou objednávku neodečte.
 - **Rádce růstu:** Budovy každé planety (stačí jednou, kvůli cenám), Impérium (úrovně, suroviny, produkce, sklady, fronta a energie všech planet najednou, úrovně a fronta výzkumu), Výzkum (stačí jednou), Mise, Akademie a lišta flotil (náklad na cestě domů). Data sbírá jen se zapnutým rádcem. Planeta bez dat = „Otevři Budovy“, stará data = „Otevři Impérium“.
 - **Ceny více úrovní:** vzorec změřený v Kalkulačce nákladů hry (12. 11. 2026).
