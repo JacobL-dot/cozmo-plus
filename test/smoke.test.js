@@ -287,12 +287,12 @@ const techOf = (n) => ({ weapons: n, shield: n, armour: n, commanders: {}, ship_
     assert.deepStrictEqual(b.g.warnings, []);
   }
   assert.strictEqual(open('?def_api=jiny').got.length, 0, 'jiný cíl začíná znovu');
-  const key = Object.keys(session)[0], old = session[key];
+  const key = Object.keys(session).find((k) => k.startsWith('cgp-simlast:')), old = session[key];
   session[key] = JSON.stringify({ ...JSON.parse(old), t: Date.now() - 3 * 3600000 });
   assert.strictEqual(open().got.length, 0, 'po dvou hodinách už ne');
   for (const bad of ['{', 'null', '[]', '{"t":1e99}']) { session[key] = bad; const c = open(); assert.strictEqual(c.got.length, 0); assert.deepStrictEqual(c.g.warnings, []); }
   session[key] = old; const e = open('?def_api=jiny'); e.leave();
-  assert.deepStrictEqual(Object.keys(session), [], 'vyčištěný formulář se nepamatuje');
+  assert.ok(!(key in session), 'vyčištěný formulář se nepamatuje');
 }
 // Zvětšená klikací plocha tlačítka (::after) musí držet u tlačítka i v kartě na telefonu, jinak překryje celou kartu (1.63.1)
 assert.ok(/^\s*\.cgp-wgx\{position:relative\}/m.test(src), 'cgp-wgx bez position: relative mimo boční panel');

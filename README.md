@@ -8,7 +8,7 @@ Hra zakazuje boty, automatické posílání flotil, stahování dat na pozadí a
 
 - nic neodesílá na server hry a nic ze hry sám nestahuje,
 - sám na nic ve hře neklikne (tlačítka „Kořist“, „Sim“, „Špeh“ v tabulce špionáže jsou odkazy a tlačítka hry, klikáš ty),
-- stránku nikdy sám neobnovuje,
+- stránku nikdy sám neobnovuje; jen když odešleš flotilu, kterou jsi otevřel ze zpráv nebo na hvězdnou mapu, otevře místo Flotily (tu by hra načetla sama) další krok,
 - data ukládá jen v tvém prohlížeči (`localStorage`, klíče `cgplus:*`).
 
 Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) a s Discordem (jen když vložíš webhook).
@@ -18,7 +18,7 @@ Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) 
 1. Nainstaluj rozšíření **Tampermonkey**.
 2. Na stránce rozšíření (`opera://extensions` nebo `chrome://extensions`) zapni u Tampermonkey **Povolit uživatelské skripty**. Pokud tam ten přepínač není, zapni **Režim pro vývojáře**.
 3. Otevři [cozmo-plus.user.js](https://raw.githubusercontent.com/JacobL-dot/cozmo-plus/main/cozmo-plus.user.js). Tampermonkey nabídne instalaci → **Nainstalovat**.
-4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.64.0**.
+4. Obnov hru (F5). Vedle „Pravidla“ se objeví zelený odznak **CG+ 1.65.0**.
 
 ## Instalace na telefon (Android)
 
@@ -48,6 +48,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Galaxie | Vlastní štítky s barvou na planetu nebo na všechny planety hráče, poznámky k hráčům, seznam štítků a poznámek, velcí a drobní piráti barvou s dobou letu z nejbližší planety, klik na planetu = špionáž nebo útok (volba v Nastavení), WASD |
 | Hvězdné mapy | Stránka Vlny: karta u čekající vlny, kolik čeho poslat na jistou výhru a odkud, kolik recyklátorů a kdy, zisk a jestli mapu stihneš do konce; v inventáři upozorní, když mapu otevíráš z planety bez silné flotily; widget v bočním panelu: všechny otevřené mapy, co je na řadě, recyklátory, zapomenuté trosky, pirátské sloty a dnešní limit |
 | Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
+| Flotila → po odeslání | Útok otevřený ze zpráv (i přes simulátor): po odeslání se otevře Sběr trosek s vyplněnými recyklátory a po nich zase zprávy na stejném místě. U hvězdné mapy Přehled. U sběru trosek je nahoře vidět, kolik recyklátorů je potřeba, kolik jich už letí a jestli by nedorazily před bitvou |
 | Flotila → lodě | ✎ Zadat suroviny: napíšeš, kolik čeho poslat, a vybereš, čím (nákladní, recyklátory a další) s přesným počtem. Náklad se vyplní i ve druhém kroku |
 | Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
 | Simulátor | Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat + výběr lodí (nejlepší kombinace / jeden typ) a cíle (nejmenší ztráty / nejlevnější i s palivem / nejméně poslaných lodí), vedle Simulovat, Odeslat útok a Sběr trosek; počítá z tvých výzkumů i palivo a kolik recyklátorů poslat na trosky, počet předvyplní i do Sběru trosek; podíl trosek bere podle pravidel hry (piráti po denním limitu, bonus hvězdné mapy, událost), nebo si ho zvolíš; ukáže čistý zisk (kořist + trosky − ztráty − palivo), kdy poslat recyklátory, aby dorazily po bitvě, a co mu chybí; po návratu z Flotily (stejná karta, do 2 hodin) obnoví lodě, cíl i výsledek; simuluješ ty |
@@ -55,7 +56,10 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Flotila – hlavička | Letící útoky: dopad, odpočet, tlačítka + VLNA a ♻ RECYKLÁTORY (předvyplní formulář) |
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
 | Flotila – rozvržení | ✎ Rozvržení: bloky obou kroků přesuneš myší nebo šipkami, šířka půl / celá, skrýt méně důležité bloky; buňka Letící útoky nad surovinami, menší nebo schovaná do štítku ⚔ (jde vypnout) |
-| Lišta flotil | Kolik surovin se vrací domů |
+| Lišta flotil | Kolik surovin se vrací domů; Letový prostor: mapa letů z otevřené planety s odpočtem, útok na tebe červeně |
+| Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
+| Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
+| Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |
 | Levé menu → 📊 | Statistiky: dnešní výsledky, kalendář Den / Týden / Měsíc / Vše, expedice, nájezdy, sběr, těžba asteroidů, spotřeba, ztráty, nalezené lodě |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Planetu, kterou nechceš počítat, v okně rádce odklikneš. Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |

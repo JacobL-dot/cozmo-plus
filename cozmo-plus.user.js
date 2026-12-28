@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.64.0
+// @version      1.65.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -354,6 +354,11 @@
   // (kód stránky Budovy: canUpgrade = … && (queueCount > 0 || can_afford), ověřeno 22. 11. 2026).
   // items = [{ type, lvl, at: 'g:s:p' }]; next = { type: { level, cost } } = cena další úrovně za frontou z dat stránky,
   // z ní měřítko proti vzorci (u výzkumu 1, u budov může hra cenu upravit). Vrátí { 'g:s:p': { metal, crystal, deuterium, n, miss } }.
+  // Planeta čekajícího výzkumu z bubliny karty: dřív text „… z planety Alfa [1:2:3]“, od 12/2026 HTML s „<span>Alfa [1:2:3]</span>“.
+  const queueAt = (tip, rich) => ((/planety\s+(.+?\[\d+:\d+:\d+\])/.exec(tip || '') || />\s*([^<>]+\[\d+:\d+:\d+\])\s*</.exec(rich || '') || [])[1] || '')
+    .replace(/&(amp|lt|gt|quot|#0?39);/g, (m, k) => ({ amp: '&', lt: '<', gt: '>', quot: '"' }[k] || "'")).trim();
+  // Kolik je v jedné frontě položek (běžící + čekající): count = údaj stránky, jinak nadpis „Fronta 3 / 10“. null = stránka má paralelní fronty.
+  const queueTotal = (text, count) => { const m = /fronta\s*(\d+)\s*\/\s*\d+/i.exec(text || ''); return Number.isInteger(count) && count >= 0 ? count : m ? Number(m[1]) : null; };
   const queueNeed = (items, next) => {
     const out = {};
     for (const it of items || []) {
@@ -1076,6 +1081,82 @@
   // Invaze mimozemšťanů (Wiki → Invaze mimozemšťanů): vlny letí z mateřské lodi, odkud často bez souřadnic (from = '').
   const ALIEN_RE = /mimozem|alien|invaz/i;
   const incomingAttacks = (rows, mine) => rows.filter((f) => f && !f.back && (f.alien || f.atk || /útok|attack/i.test(f.mission || '')) && mine.has(f.to) && !mine.has(f.from));
+  // ----- pohyb a letový prostor -----
+  const curKind = (v) => (['comet', 'ship', 'aim', 'act', 'game'].includes(v) ? v : 'act');
+  // Zbývá v odpočtu nejvýš deset vteřin? „5s“, „0m 5s“, „00:00:05“ → 5, jinak 0
+  const lastSec = (t) => { const m = /^(?:0+h )?(?:0+m )?(\d{1,2})s$|^(?:0+:)+(\d{1,2})$/.exec(String(t).trim()), n = m ? Number(m[1] || m[2]) : 0; return n <= 10 ? n : 0; };
+  // Pohyb ikony při najetí myší podle toho, co znázorňuje (třídy Bootstrap Icons)
+  const icoKind = (c) => (/gear|arrow-(repeat|clockwise|counter)|compass|sliders|radar|planet-icon/.test(c) ? 'spin' : /rocket|send|airplane|-up(\b|-)|upload/.test(c) ? 'up' : /-down|download/.test(c) ? 'down'
+    : /-right|box-arrow/.test(c) ? 'right' : /-left/.test(c) ? 'left' : /bell|trash|exclamation|fire|lightning/.test(c) ? 'ring' : 'pop');
+  const ICON = {
+    spin: [{ rotate: '0deg' }, { rotate: '70deg' }, { rotate: '0deg' }], up: [{ translate: '0 0' }, { translate: '0 -4px' }, { translate: '0 0' }], down: [{ translate: '0 0' }, { translate: '0 4px' }, { translate: '0 0' }],
+    right: [{ translate: '0 0' }, { translate: '4px 0' }, { translate: '0 0' }], left: [{ translate: '0 0' }, { translate: '-4px 0' }, { translate: '0 0' }],
+    ring: [{ rotate: '0deg' }, { rotate: '14deg' }, { rotate: '-11deg' }, { rotate: '6deg' }, { rotate: '0deg' }], pop: [{ scale: 1 }, { scale: 1.18 }, { scale: 1 }],
+  };
+  // Má se nová hodnota ve widgetu ukázat pohybem? Číslo = konec odpočtu (ms): jen skok na jiný let. „za 12 min“ → „za 11 min“ běží samo.
+  const RUNS = /\d\s*(d|h|min|m|s)\b|\d:\d/;
+  const valMoved = (was, now) => was != null && was !== now && (typeof was === 'number' && typeof now === 'number' ? Math.abs(was - now) > 5000 : !(RUNS.test(was) && RUNS.test(now)));
+  // Zpráva po instalaci / aktualizaci (1.65.0): 'new' | 'upd' | ''. seen = naposledy zavřená verze ('0' = uvítání ještě nezavřel),
+  // had = doplněk už tu má data, takže nejde o novou instalaci.
+  const helloKind = (ver, seen, had) => (!ver || seen === ver ? '' : seen === '0' || (!seen && !had) ? 'new' : !seen || verNewer(seen, ver) ? 'upd' : '');
+  // Jedna až dvě věty o tom, co je nového. Test hlídá, že se při vydání nové verze přepsaly.
+  const NEWS = { v: '1.65.0', t: 'Hra i widgety se hýbou a kurzor ti ukáže, co klik udělá (jiný vybereš v Nastavení). Po útoku otevřeném ze zpráv se rovnou nabídne sběr trosek s počtem recyklátorů a pak zase zprávy.' };
+  const motMode = (v, reduced) => (['full', 'eco', 'off'].includes(v) ? v : reduced ? 'off' : 'full');
+  // Lety z lišty jako úseky { s = start, go = dopad, back = návrat }. Start lišta nezná: tam a zpět je stejná doba, takže start = dopad − (návrat − dopad).
+  // Kdo má jen jeden řádek (vracející se flotila, nepřítel), bere uloženou dobu, jinak čas, kdy ho doplněk viděl poprvé.
+  // shortcut: u expedice je v době i držení na místě, start vyjde dřív a loď je na mapě o kus dál; přesně až s délkou držení.
+  // Kam po odeslání flotily (1.65.0): útok → recyklátory → zprávy, u hvězdné mapy Přehled. '' = nechat hru, ať načte Flotilu.
+  // need = kolik recyklátorů chybí (null = nevím, ať počet doplní hráč), have = kolik jich zbude na planetě, sent = útok na cíl už letí.
+  const backPlan = ({ mission, map, msg, sim, sent, need, have }) => {
+    const end = map ? 'home' : msg ? 'msg' : '';
+    if (!end || (mission !== 'attack' && mission !== 'harvest')) return '';
+    if (mission === 'harvest') return sim && !sent ? 'sim' : end; // recyklátory napřed: zbývá poslat útok ze simulátoru
+    return need !== 0 && have > 0 ? 'rec' : end;
+  };
+  // Přílet surovin připíše do počítadla hry (adjustResource); hra sama by ho ukázala až po novém načtení stránky (1.65.0).
+  // Hra nad stropem skladu zahodí výrobu od načtení stránky, proto se rozdíl po připsání dorovná.
+  const landRes = (res, live, adjust) => ['metal', 'crystal', 'deuterium'].forEach((k) => {
+    const v = res[k], was = live()[k];
+    if (!(v > 0) || !(was >= 0)) return;
+    adjust(k, v);
+    const miss = was + v - live()[k];
+    if (miss > 1) adjust(k, miss);
+  });
+  const skyFlights = (rows, mine, seen, now) => {
+    const foe = new Set(incomingAttacks(rows, mine)), m = new Map(), keep = {};
+    rows.forEach((f) => {
+      if (!f || !(f.at > 0) || f.ally || (!foe.has(f) && !mine.has(f.from))) return;
+      const id = atkKey(f), o = m.get(id) || { id, from: f.from, to: f.to, foe: foe.has(f), go: 0, back: 0, res: null };
+      if (!f.back || !o.c) Object.assign(o, { c: f.color, t: f.mission });
+      if (f.back) { o.back = f.at; o.res = f.cargoRes || null; } else { o.go = f.at; o.stay = !!f.stay; }
+      m.set(id, o);
+    });
+    m.forEach((o, id) => {
+      const p = Object.prototype.hasOwnProperty.call(seen, id) ? seen[id] : null, end = o.go || o.back;
+      const d = o.go && o.back > o.go ? o.back - o.go : (p && p.d) || 0;
+      o.s = Math.min(now, end, d ? end - d : (p && p.s) || now);
+      keep[id] = d ? { s: o.s, d } : { s: o.s };
+    });
+    return { list: [...m.values()], seen: keep };
+  };
+  // Kde let je: st out/back/done, k = 0 doma až 1 u cíle, left = ms do další události
+  const skyPos = (f, now) => {
+    const part = (a, b) => (b > a ? Math.min(1, Math.max(0, (now - a) / (b - a))) : 1);
+    if (f.go && now < f.go) return { st: 'out', k: f.stay ? 1 : part(f.s, f.go), left: f.go - now };
+    if (f.back && now < f.back) return { st: 'back', k: 1 - part(f.go || f.s, f.back), left: f.back - now };
+    return { st: 'done', k: f.back ? 0 : 1, left: 0 };
+  };
+  // Co se vejde na mapu planety home: nejdřív nepřítel, pak podle nejbližší události. Stejné lety (hromadná expedice) jsou jeden s počtem n.
+  const skyPick = (list, home, now, max) => {
+    const live = list.map((f) => ({ ...f, p: skyPos(f, now) })).filter((f) => f.p.st !== 'done');
+    const here = [];
+    live.filter((f) => (f.foe ? f.to : f.from) === home).sort((a, b) => b.foe - a.foe || a.p.left - b.p.left).forEach((f) => {
+      const g = !f.foe && here.find((x) => !x.foe && x.to === f.to && x.t === f.t && x.p.st === f.p.st && Math.abs(x.p.left - f.p.left) <= 2000);
+      if (g) g.n++; else here.push({ ...f, n: 1 });
+    });
+    const sum = (a) => a.reduce((x, f) => x + f.n, 0);
+    return { list: here.slice(0, max), more: sum(here.slice(max)), away: live.length - sum(here) };
+  };
   const MY_TIME = new Date().getTimezoneOffset() ? ' tvého času' : ''; // hra ukazuje UTC
   const atkKey = (f) => f.id || f.from + '>' + f.to + '@' + f.at;
   const atkFrom = (f) => (f.alien ? '👽 mimozemšťané' + (f.from ? ' [' + f.from + ']' : '') : '[' + f.from + ']');
@@ -2453,7 +2534,7 @@
     return sections.map((s) => ({ n: s.n, f: s.s.flatMap((p) => p[1]).filter((f) => words.every((w) => norm(s.n + ' ' + f.slice(1).join(' ')).includes(w))) })).filter((s) => s.f.length);
   };
 
-  const calc = { parseHaul, haulShips, recDue, mapStep, mapNeed, pirSlots, debPct, recWhen, raidPlan, simDebris, recCap, archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, freeMark, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
+  const calc = { queueTotal, valMoved, lastSec, icoKind, ICON, curKind, helloKind, NEWS, landRes, backPlan, queueAt, motMode, skyFlights, skyPick, skyPos, parseHaul, haulShips, recDue, mapStep, mapNeed, pirSlots, debPct, recWhen, raidPlan, simDebris, recCap, archDelId, splitPlan, splitKey, splitClean, acsAlly, shipsCost, shipsClean, shipsAdd, harvClean, harvPack, sentSig, sentFind, rebuildLeft, rebuildTake, lostList, histClean, histPack, histRaids, dayNo, queueHold, freeMark, afterHold, unitMax, unitsFor, recalled, ratioOk, levelStep, spyMarkDel, homeHits, pirOld, maxLevel, sideDock, sideMove, sideSpan, sysOf, setFind, sideTags, spyLeft, spyMin, pirClick, pirColors, FLY_SHIPS, flyShip, nearFly, tagClean, tagImport, tagPlanet, tagToggle, tagInk, TAG_DEF, TAG_COLORS, sideSize, sortRows, archClean,archSummary, archNet, archMatch, archTotals, layoutMerge, layoutReorder,spyUnits, radceStateOf, radceCargoMerge, radceNow, radcePick, radceLanes, radceAxis, radceAxisX, radceFromEmpire, radceResearchFromEmpire, radceSim, radceQueue, radceActions, radceProd, radceEnergy, radceSolar, radceCap, radcePlanet, parseAcademy, parseEnergy, parseMissions, radceCfg, hmsSec, learnK, FLEET_K, metaVersion, verNewer, ownNext, retKind, retDue, scanMine, scanColor, sideCfg, sideFleets, sideExp, sideQueues, sidePirates, outposts, parseApi, battleDebris, incomingAttacks, newAttacks, atkKey, watchCfg, TONES, discordBody, DISCORD_RE, recPlan, flightSec, debrisRec, CG_U, CG_RF, cgMix, queueNeed, fsCargo, cgFitK, cgResearch, cgStats, cgBattle, cgBest, cgDist, cgFuel, cgFuelBase, CG_FUEL_F, parseAsteroid, waveKind, waveDefGap, waveAim, waveWindow, hasAcs, atkChipState, atkEpoch, afterSpy, backImpact, lootWaves, fleetCap, haulPlan, parseLevel, parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay, pirateEnd, parseLife, PIRATE_LIFE, parseNum, parseAmt, fillHours, fmtDur, roiDays, waitFor, levelCost, rangeCost, rangeSeconds, msu, czDateTime, projectStock, srvMs, srvStr, parseClock, fmtLeft, parseCountdowns, setRatio, RATIO };
   if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
   // ---------- společné ----------
@@ -2650,7 +2731,7 @@
     button.cgp-lvb:active{background:rgba(88,166,255,.3)}
     button.cgp-lvb[aria-disabled=true]{opacity:.35;cursor:default;background:none}
     @media(max-width:640px){button.cgp-lvb{width:44px;min-height:44px}}
-    .cgp-side{position:fixed;z-index:40;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start;max-height:calc(100vh - 160px);overflow:auto;padding:2px;scrollbar-width:thin;scrollbar-color:#30363d transparent}
+    .cgp-side{position:fixed;z-index:40;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start;max-height:calc(100vh - 160px);overflow:hidden auto;padding:2px;scrollbar-width:thin;scrollbar-color:#30363d transparent}
     .cgp-side,.cgp-wgp,.cgp-wgm,.cgp-wgg{font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;color:#e6edf3}
     .cgp-side[hidden]{display:none}
     .cgp-side.small{gap:8px;font-size:12px}
@@ -2718,8 +2799,8 @@
     .cgp-wgn .t{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
     .cgp-wgd{display:grid;grid-template-rows:0fr;transition:grid-template-rows .18s cubic-bezier(.2,.8,.2,1)}
     .cgp-wgr.on .cgp-wgd{grid-template-rows:1fr}
-    .cgp-wgd>div{overflow:hidden;visibility:hidden;transition:visibility .18s}
-    .cgp-wgr.on .cgp-wgd>div{visibility:visible}
+    .cgp-wgd>div{overflow:hidden;visibility:hidden;opacity:0;transition:visibility .18s,opacity .18s}
+    .cgp-wgr.on .cgp-wgd>div{visibility:visible;opacity:1}
     .cgp-wgd dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:0;padding:2px 4px 6px 20px}
     .cgp-wgd dl:empty{display:none}
     .cgp-wgd dt{color:#9aa4af;font-weight:400}
@@ -3320,6 +3401,96 @@
     @keyframes cgp-in{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
     @keyframes cgp-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
     @keyframes cgp-flash{0%{background-color:rgba(88,166,255,.32)}}
+    /* Pohyb všude (1.65.0). html[data-cgpm] = full | eco | off; pohyb prvků hry dělá Web Animations API, tady jsou jen vlastní prvky. */
+    html[data-cgpm="off"] body [class*="cgp-"],html[data-cgpm="off"] body [class*="cgp-"] *,html[data-cgpm="off"] body [class*="cgp-"]::before,html[data-cgpm="off"] body [class*="cgp-"]::after{animation:none!important;transition:none!important}
+    .cgp-fx{position:fixed!important;left:0;top:0;margin:0!important;z-index:100001;pointer-events:none;will-change:transform}
+    .cgp-ping{width:40px;height:40px;border-radius:50%;box-shadow:inset 0 0 0 2px currentColor}
+    .cgp-cu{width:8px;height:8px;border-radius:50%;opacity:0}
+    .cgp-cr,.cgp-cb{opacity:0}
+    .cgp-cr{width:34px;height:34px}
+    .cgp-cr::before{content:'';position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#58a6ff;border-bottom-color:#58a6ff}
+    html[data-cgpm="full"] .cgp-cr.on::before{animation:cgp-spin 2.4s linear infinite}
+    .cgp-cr.on,.cgp-cb.on{opacity:1}
+    .cgp-cb{transition:transform .16s ease-out,width .16s ease-out,height .16s ease-out,opacity .12s}
+    .cgp-cb b{position:absolute;width:10px;height:10px;border:2px solid #58a6ff}
+    .cgp-cb b:nth-child(1){left:0;top:0;border-right:0;border-bottom:0}
+    .cgp-cb b:nth-child(2){right:0;top:0;border-left:0;border-bottom:0}
+    .cgp-cb b:nth-child(3){left:0;bottom:0;border-right:0;border-top:0}
+    .cgp-cb b:nth-child(4){right:0;bottom:0;border-left:0;border-top:0}
+    .cgp-back a{color:var(--c-primary,#58a6ff);text-decoration:underline}
+    .cgp-hello{margin:0 0 12px}
+    .cgp-hello span{flex:1 1 100%;text-wrap:pretty}
+    .cgp-met{position:fixed;left:0;top:0;width:130px;height:2px;z-index:-1;pointer-events:none;opacity:0;transform-origin:0 0;border-radius:2px;background:linear-gradient(90deg,transparent,#a5d6ff)}
+    .cgp-gl{border-radius:6px;transform-origin:0 0;background:currentColor;opacity:.22}
+    .cgp-ld{position:fixed;left:0;top:0;width:100%;height:2px;z-index:100001;pointer-events:none;transform-origin:0 0;background:var(--c-primary,#58a6ff);box-shadow:0 0 10px var(--c-primary,#58a6ff)}
+    main.cgp-lv{opacity:.55;transition:opacity .3s .1s}
+    .cgp-rb{position:relative}
+    .cgp-plus{position:absolute;right:4px;top:50%;margin-top:-10px;padding:0 6px;border-radius:999px;background:#0d1117;border:1px solid currentColor;font:600 12px/18px ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;z-index:2}
+    .cgp-al{position:fixed;inset:0;z-index:9998;pointer-events:none;opacity:var(--a,.3);transition:opacity 1s linear}
+    .cgp-al::before{content:'';position:absolute;inset:0;box-shadow:inset 0 0 min(70px,8vw) min(6px,.6vw) rgba(248,81,73,.75),inset 0 0 0 2px rgba(248,81,73,.9)}
+    .cgp-al[hidden]{display:none}
+    aside a.cgp-hot{position:relative}
+    aside a.cgp-hot::after{content:'';position:absolute;inset:0;border:1px solid #f85149;pointer-events:none}
+    .cgp-skyb{position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:40px;border-right:1px solid var(--c-dark-500,#30363d);color:inherit;cursor:pointer}
+    .cgp-skyb:hover,.cgp-skyb[aria-expanded="true"]{color:var(--c-primary,#58a6ff)}
+    .cgp-skyb:focus-visible{outline:2px solid var(--c-primary,#58a6ff);outline-offset:-2px}
+    @media (min-width:1024px){.cgp-skyb{width:52px}}
+    @media (max-width:639px){#fleet-bar .cgp-skyb+button>:last-child{align-self:flex-start}#fleet-bar .cgp-skyb+button .cgp-cargo{margin-right:-90px;font-size:11px}} /* čas nahoře vedle misí, suroviny pod ním přes celou šířku */
+    .cgp-sky{position:relative;overflow:hidden;border-top:1px solid var(--c-dark-500,#30363d);background:radial-gradient(260px 200px at 47px 50%,rgba(88,166,255,.13),transparent),radial-gradient(1px 1px at 22% 30%,#8b949e,transparent),radial-gradient(1px 1px at 61% 18%,#8b949e,transparent),radial-gradient(1px 1px at 44% 78%,#6e7681,transparent),radial-gradient(1px 1px at 83% 64%,#8b949e,transparent),radial-gradient(1px 1px at 72% 88%,#6e7681,transparent),#090d14;transition:height .24s cubic-bezier(.2,.8,.2,1)}
+    .cgp-sky[hidden]{display:none}
+    .cgp-sky canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+    .cgp-sky .planet-icon{position:absolute;left:24px;top:50%;width:46px;height:46px;margin-top:-23px;border-radius:50%}
+    .cgp-sky p{position:absolute;left:92px;right:12px;top:50%;margin:0;transform:translateY(-50%);font-size:13px;line-height:1.4;color:var(--c-dark-300,#8b949e)}
+    .cgp-bl{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:inherit}
+    .cgp-bl::before{content:'';position:absolute;inset:0;transform-origin:0 0;transform:scaleY(calc(1 - var(--k,0)));background:rgba(5,8,15,.74)}
+    .cgp-bl::after{content:'';position:absolute;inset:0;transform:translateY(calc((1 - var(--k,0))*100%));box-shadow:0 0 10px 2px rgba(227,179,65,.55);border-top:1.5px solid var(--c-warning,#e3b341)}
+    .cgp-moon{position:absolute;inset:-7px;border-radius:50%;border:1px solid rgba(88,166,255,.18);pointer-events:none}
+    .cgp-moon::after{content:'';position:absolute;left:50%;top:-3px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--c-primary,#58a6ff);box-shadow:0 0 8px var(--c-primary,#58a6ff)}
+    .cgp-back{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:8px;padding:8px 12px;border:1px solid var(--c-dark-500,#30363d);border-radius:4px;background:rgba(88,166,255,.07);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+    .cgp-back[hidden],.cgp-back [hidden],.cgp-back .w:empty{display:none}
+    .cgp-back .w{color:var(--c-accent-yellow,#e3b341)}
+    .cgp-back button{min-height:32px;padding:4px 10px;border:1px solid var(--c-dark-500,#30363d);border-radius:4px;color:var(--c-primary,#58a6ff);cursor:pointer}
+    .cgp-back button:hover{border-color:currentColor}
+    .cgp-back button:focus-visible{outline:2px solid var(--c-primary,#58a6ff);outline-offset:2px}
+    @media (max-width:639px){.cgp-back button{min-height:40px}}
+    .cgp-fk{position:absolute;inset:0;overflow:hidden;pointer-events:none;opacity:min(1,var(--k,0)*1000)}
+    .cgp-fk::before{content:'';position:absolute;inset:0;transform-origin:bottom;transform:scaleY(var(--k,0));background:linear-gradient(0deg,rgba(126,231,135,.42),rgba(126,231,135,.16))}
+    .cgp-fk::after{content:'';position:absolute;inset:0;transform:translateY(calc((1 - var(--k,0))*100%));border-top:2px solid var(--c-success-light,#7ee787);box-shadow:0 0 12px 1px rgba(126,231,135,.6)}
+    .cgp-cap{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--c-dark-300,#8b949e);font-variant-numeric:tabular-nums}
+    .cgp-cap>i{flex:1;height:4px;border-radius:2px;overflow:hidden;background:var(--c-dark-700,#1c2128)}
+    .cgp-cap>i::after{content:'';display:block;height:100%;border-radius:2px;background:var(--c-success-light,#7ee787);transform-origin:0 0;transform:scaleX(var(--k,0))}
+    .cgp-pm{position:relative;overflow:hidden}
+    .cgp-trk{position:absolute;left:0;right:0;bottom:0;height:2px;pointer-events:none;color:#f85149}
+    .cgp-trk::before{content:'';position:absolute;inset:0;background:currentColor;opacity:.75;transform-origin:0 0;transform:scaleX(var(--k,0))}
+    .cgp-trk>i{position:absolute;inset:0;transform:translateX(calc(var(--k,0)*100%))}
+    .cgp-trk>i::after{content:'';position:absolute;left:-7px;top:-2px;width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+    .cgp-eye{position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;border:2px solid var(--c-warning,#e3b341);clip-path:inset(calc(100% - var(--k,0)*100%) 0 0 0)}
+    .cgp-rad{position:absolute;right:14px;top:10px;width:92px;height:92px;border-radius:50%;pointer-events:none;overflow:hidden;background:repeating-radial-gradient(circle,transparent 0 14px,rgba(248,81,73,.2) 14px 15px),rgba(248,81,73,.05);box-shadow:inset 0 0 0 1px rgba(248,81,73,.4)}
+    .cgp-rad>u{position:absolute;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#f85149}
+    .cgp-rad>u.t{width:3px;height:3px;margin:-1.5px;opacity:.65}
+    .cgp-rad>u.h{background:#fff;box-shadow:0 0 0 3px rgba(248,81,73,.6)}
+    .cgp-rad>i{position:absolute;inset:0;border-radius:50%;opacity:0;background:conic-gradient(from 270deg,transparent 0 70%,rgba(248,81,73,.55))}
+    @media (max-width:639px){.cgp-rad{display:none}}
+    @media (min-width:640px){.cgp-radh .page-header-flavor{padding-right:112px}}
+    html[data-cgpm="full"] .cgp-moon{animation:cgp-spin 18s linear infinite}
+    html[data-cgpm="full"] .cgp-al::before{animation:cgp-al 1.8s ease-in-out infinite}
+    /* widgety (1.65.0): poplach tepe, karta pod myší se rozsvítí, tažený widget se zvedne */
+    .cgp-wg.hot{position:relative}
+    html[data-cgpm="full"] :is(.cgp-wg,.cgp-wgi).hot::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 18px 2px rgba(248,81,73,.6);opacity:0;pointer-events:none;animation:cgp-wg-hot 2s ease-in-out var(--cgp-h,0s) infinite}
+    @keyframes cgp-wg-hot{50%{opacity:1}}
+    .cgp-side .cgp-wg{transition:box-shadow .2s}
+    @media (hover:hover){.cgp-side .cgp-wg:not(.hot):hover{box-shadow:0 0 0 1px rgba(88,166,255,.45),0 10px 28px rgba(0,0,0,.5)}}
+    .cgp-wgg{animation:cgp-in .16s ease-out both}
+    html[data-cgpm="full"] aside a.cgp-hot::after{animation:cgp-al 1.2s ease-in-out infinite}
+    html[data-cgpm="full"] .construction-progress{position:relative;overflow:hidden}
+    html[data-cgpm="full"] .construction-progress::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,transparent 40%,rgba(255,255,255,.4) 50%,transparent 60%);animation:cgp-sheen 2.6s ease-in-out infinite}
+    html:not([data-cgpm="off"]) .cgp-fk::before,html:not([data-cgpm="off"]) .cgp-fk::after,html:not([data-cgpm="off"]) .cgp-cap>i::after,html:not([data-cgpm="off"]) .cgp-eye{transition:transform .22s cubic-bezier(.2,.8,.2,1),clip-path 1s linear}
+    html[data-cgpm="full"] .cgp-trk::before,html[data-cgpm="full"] .cgp-trk>i{transition:transform 1s linear}
+    html[data-cgpm="full"] .cgp-bl::before,html[data-cgpm="full"] .cgp-bl::after{transition:transform 1s linear}
+    @media (hover:hover){html[data-cgpm="full"] .nav-link i{transition:translate .16s ease-out}html[data-cgpm="full"] .nav-link:hover i{translate:3px 0}}
+    @keyframes cgp-spin{to{transform:rotate(1turn)}}
+    @keyframes cgp-al{50%{opacity:.35}}
+    @keyframes cgp-sheen{0%{transform:translateX(-60%)}100%{transform:translateX(60%)}}
   `;
   document.head.appendChild(css);
 
@@ -3337,6 +3508,12 @@
   const shipExtra = (s) => Math.min(100, Math.max(0, Math.round(Number(s.extra) || 0)));
   const SHIP_EXTRA = shipExtra(SETTINGS); // Nastavení → Lodě navíc (%)
   const isOn = (k) => !(SETTINGS.off && SETTINGS.off[k] === true);
+  // Pohyb: 'full' | 'eco' | 'off'. Kdo má animace vypnuté v systému, začne bez nich; vlastní volba má přednost.
+  const REDUCED = !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let MOT = motMode(SETTINGS.mot, REDUCED), CUR = curKind(SETTINGS.kurzor);
+  const HELLO_KEY = 'cgplus:hello';
+  const HAD_DATA = (() => { try { return Object.keys(localStorage).some((k) => /^cgp(lus)?:/.test(k)); } catch (e) { return true; } })(); // dřív, než doplněk něco uloží
+  const still = () => MOT === 'off';
   const RADCE_ON = radceCfg(SETTINGS).on; // Rádce růstu: výchozí vypnuto, výslovná značka
   const ratioText = () => RATIO.metal + ':' + RATIO.crystal + ':' + RATIO.deuterium;
 
@@ -3392,6 +3569,7 @@
         ['guard', 'Varování 6 h', 'Upozornění, když útok letí déle než 6 hodin.'],
         ['fsq', 'FS bez fronty', 'Pod nákladem: kolik surovin potřebuje čekající fronta a tlačítko „Max bez fronty“. Frontu čte z Budov a Výzkumu.'],
         ['haul', 'Převoz zadaných surovin', 'Flotila, pod loděmi: ✎ Zadat suroviny. Napíšeš, kolik čeho poslat, a vybereš, čím: nákladní, recyklátory a další s přesným počtem.', 'náklad recyklátor transport'],
+        ['back', 'Návrat po odeslání', 'Útok otevřený ze zpráv (i přes simulátor): po odeslání se otevře Sběr trosek s vyplněnými recyklátory a po nich zase zprávy. U hvězdné mapy Přehled. Odesíláš vždy ty.', 'recyklátory zprávy zpět trosky'],
         ['sim', 'Simulátor', 'Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat, výběr lodí a cíle, Simulovat a Odeslat útok. Ukáže zisk, počet recyklátorů a kdy je poslat. Simuluješ ty.'],
         ['split', 'Rozdělení po boji', 'Simulátory → Rozdělení po boji: tlačítko „+ Přidat hráče“ pro člověka, který nebojoval, ale má dostat podíl ze zisku. Ve zprávách z boje odkaz „Rozdělit“.', 'ACS svaz aliance spojenec'],
         ['layout', 'Rozvržení Flotily', 'Flotila: ✎ Rozvržení přeskládá bloky do dvou sloupců. Jen přesouvá prvky hry, nic neklikne.']]],
@@ -3428,6 +3606,11 @@
       ['maps', 'Hvězdné mapy', 'Stránka Vlny: u čekající vlny kolik čeho poslat, odkud, kolik recyklátorů a kdy, a jestli mapu stihneš. V inventáři upozorní, když mapu otevíráš z planety bez bojových lodí.', 'mimozemšťané vlny recyklátory'],
       ['stats', 'Statistiky', 'Karta pod menu a kalendář: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba deuteria.']]]] },
     { i: '▭', n: 'Lišta a panely', s: [
+      ['Pohyb a animace', [
+        ['@mot', 'Animace', 'Plný = všechno. Úsporný = krátké přechody bez létajících prvků a pulzování, šetří baterii. Vypnutý = bez animací, mapa letů jen každou sekundu ukáže novou polohu.', 'pohyb přechody efekty baterie'],
+        ['@cur', 'Kurzor', 'Podle akce: u šipky vidíš, co klik udělá (útok, špionáž, sběr, simulace, odeslání). Kometa: stopa za šipkou. Stíhačka: malá loď s motory. Zaměření: zaměřovač, který chytí tlačítko do rámečku. Obyčejný: kurzor tvého počítače beze změny. Stopa a animace kliknutí jsou jen v Plném pohybu.', 'myš šipka ukazatel kometa stíhačka zaměřovač klik'],
+        ['sky', 'Letový prostor', 'Pod Pohyby flotil: lety z otevřené planety na mapě v reálném čase. Otevřeš a zavřeš ho ikonou vedle Zpráv, zvlášť na Přehledu a na ostatních stránkách.', 'lety radar'],
+        ['glow', 'Červený okraj při útoku', 'Když na tebe někdo letí, okraj stránky svítí červeně, čím blíž je dopad, tím víc. Napadená planeta v seznamu bliká.', 'poplach hlídka']]],
       ['Horní lišta vedle CG+', [
         ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
         ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
@@ -3479,13 +3662,13 @@
     const cur = loadSettings(); // uložený stav, ne stav z načtení stránky: jinak by druhé otevření přepsalo předchozí změnu
     const off = { ...((cur.off && typeof cur.off === 'object') ? cur.off : {}) };
     let extra = shipExtra(cur);
-    let scan = scanColor(cur.scan), fly = flyShip(cur.fly), pir = pirColors(cur.pir), pclick = pirClick(cur.pclick), smin = spyMin(cur.spyMin);
+    let scan = scanColor(cur.scan), fly = flyShip(cur.fly), mot = motMode(cur.mot, REDUCED), pir = pirColors(cur.pir), pclick = pirClick(cur.pclick), smin = spyMin(cur.spyMin), kur = cur.kurzor;
     const rc = radceCfg(cur);
     const rs = ratioOk(cur.ratio) ? cur.ratio : RATIO;
     let rat = { metal: rs.metal, crystal: rs.crystal, deuterium: rs.deuterium }; // uložený kurz, ne kurz z načtení této karty
     const save = (text) => {
       try {
-        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: rat, extra, radce: rc, scan, fly, pir, pclick, spyMin: smin }));
+        localStorage.setItem(SET_KEY, JSON.stringify({ off, ratio: rat, extra, radce: rc, scan, fly, pir, pclick, spyMin: smin, kurzor: kur, ...(mot !== motMode(cur.mot, REDUCED) || cur.mot ? { mot } : {}) }));
         say(text || 'Uloženo. Projeví se po obnovení stránky.');
       } catch (e) { say('Nastavení se nepodařilo uložit.'); }
     };
@@ -3561,6 +3744,8 @@
         }))];
       },
       '@rad': () => [line('Vzhled', select([['A', 'A Navigátor'], ['B', 'B Fronty']], rc.view, (v) => { rc.view = v === 'B' ? 'B' : 'A'; save('Vzhled rádce je uložený. Projeví se po obnovení stránky.'); }))],
+      '@mot': () => [line('Pohyb', select([['full', 'Plný'], ['eco', 'Úsporný'], ['off', 'Vypnutý']], mot, (v) => { mot = v; setMotion(v); save(NOW); }))],
+      '@cur': () => [line('Kurzor myši', select([['act', 'Podle akce'], ['comet', 'Kometa'], ['ship', 'Stíhačka'], ['aim', 'Zaměření'], ['game', 'Obyčejný']], curKind(kur), (v) => { kur = v; setCursor(v); save(NOW); }))],
       '@rat': () => {
         const ins = [['metal', 'Kov'], ['crystal', 'Krystal'], ['deuterium', 'Deuterium']].map(([k, name]) => input('number', rat[k], () => {
           const old = { ...RATIO }, want = { metal: Number(ins[0].value), crystal: Number(ins[1].value), deuterium: Number(ins[2].value) };
@@ -6441,7 +6626,6 @@
     card.id = 'cgp-stc';
     card.type = 'button';
     let prev = null; // hodnoty z minulého vykreslení: změněné číslo dojede na novou hodnotu a buňka krátce blikne
-    const still = () => !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const countUp = (node, from, to, f) => {
       const t0 = performance.now();
       const step = (now) => {
@@ -8926,7 +9110,7 @@
   // Budovy a Výzkum: při otevření stránky si doplněk přečte čekající položky fronty a spočítá jejich cenu (jen čtení).
   // Flotila: pod nákladem upozornění a tlačítko „Max bez fronty“ – vyplní náklad jako „Max Vše“, ale suroviny pro frontu
   // nechá na planetě. Odesíláš ty (pravidlo 7: jen vyplnění formuláře).
-  // Klíč = id planety (měsíc má stejné souřadnice, ale vlastní suroviny). Výzkum: planeta z „Zahájeno z planety 00 [1:100:10]“.
+  // Klíč = id planety (měsíc má stejné souřadnice, ale vlastní suroviny). Výzkum: planeta z „Zahájeno z planety Alfa [1:2:3]“.
   const FSQ_KEY = 'cgplus:fsq:' + UNI;
   const linkLabel = (a) => ((a.querySelector('.truncate')?.textContent.trim() || '') + ' ' + ((/\[\d+:\d+:\d+\]/.exec(a.textContent) || [''])[0])).trim();
   const idOfLabel = (label) => { const a = label && planetLinks().find((x) => linkLabel(x) === label); return a ? planetIdOf(a) : ''; };
@@ -8939,25 +9123,26 @@
     const main = document.querySelector('main');
     if (!here || !main) return;
     const known = new Set(data.map((d) => d.type));
-    const cnt = /fronta\s*(\d+)\s*\/\s*\d+/i.exec(main.textContent || '');
+    let count;
+    if (kind === 'building') try { count = queueCount; } catch (e) { /* starší stránka: počet z nadpisu */ } // eslint-disable-line no-undef
+    const total = queueTotal(main.textContent, count);
     let cards, end = 0; // end = kdy skončí běžící položka, za kterou něco čeká (čas počítače)
     const endOf = (root) => {
       const c = [...root.querySelectorAll('[id*="countdown"]')].find((e) => !/total|banner/.test(e.id));
       const s = c ? hmsSec(c.textContent) : 0;
       return s > 0 ? Date.now() + s * 1000 : 0;
     };
-    if (cnt) {
-      // jedna fronta „Fronta 1 / 10“
-      const h = [...main.querySelectorAll('h2')].find((e) => /fronta/i.test(e.textContent));
-      cards = h && h.nextElementSibling ? [...h.nextElementSibling.querySelectorAll('.queue-building-card')] : [];
+    if (total !== null) {
+      // jedna fronta „Fronta 1 / 10“; karty kdekoli na stránce, nadpis hra přesouvá (28. 12. 2026 do vlastního rámečku)
+      cards = [...main.querySelectorAll('.queue-building-card')];
       // počet ve frontě = běžící + čekající; když nesedí, hra stránku změnila: nic neukládat (radši „neznám“ než nula)
-      const total = Number(cnt[1]);
       if (total !== cards.length + (total > 0 ? 1 : 0)) { console.warn('[CozmoGame Plus] fronta: nesedí počet', total, cards.length); return; }
       if (cards.length) end = endOf(main);
     } else {
       // paralelní fronty (23. 11. 2026, Výzkum): rámečky „FRONTA 1“, „FRONTA 2“…; běžící položka není karta,
       // čekající jsou karty .queue-building-card v mřížce rámečku
-      const lanes = [...main.querySelectorAll('div')].filter((d) => /^\s*fronta\s*\d+\s*$/i.test(d.firstElementChild?.textContent || ''));
+      const lanes = [...main.querySelectorAll('div')].filter((d) => /^\s*fronta\s*\d+\s*$/i.test(d.firstElementChild?.textContent || ''))
+        .map((d) => d.closest('.border') || d).filter((d, i, a) => a.indexOf(d) === i); // od 12/2026 je nadpis v rámečku o úroveň hlouběji
       cards = lanes.flatMap((d) => [...d.querySelectorAll('.queue-building-card')]);
       const all = main.querySelectorAll('.queue-building-card').length;
       const head = [...main.querySelectorAll('h2')].some((e) => /fronty/i.test(e.textContent));
@@ -8969,8 +9154,10 @@
     const items = cards.map((b) => ({
       type: [...b.querySelectorAll('[class]')].flatMap((x) => [...x.classList]).find((c) => known.has(c)),
       lvl: parseInt(b.querySelector('.queue-building-level')?.textContent, 10),
-      at: kind === 'research' ? idOfLabel((/planety\s+(.+?\[\d+:\d+:\d+\])/.exec(b.getAttribute('data-tooltip') || '') || [])[1]) : here,
+      at: kind === 'research' ? idOfLabel(queueAt(b.getAttribute('data-tooltip'), b.getAttribute('data-tooltip-rich'))) : here,
     }));
+    // čekající výzkum bez poznané planety: nic neukládat, jinak by „volné“ tvrdilo, že nic nečeká
+    if (items.some((x) => !x.at)) { console.warn('[CozmoGame Plus] fronta: neznámá planeta položky'); return; }
     const next = Object.fromEntries(data.map((d) => [d.type, { level: d.next_level, cost: d.cost }]));
     const need = queueNeed(items.map((x) => (x.type && x.lvl > 0 ? x : { at: x.at })), next);
     const all = loadObj(FSQ_KEY);
@@ -9312,7 +9499,9 @@
     bReset.type = 'button';
     bReset.hidden = true;
     bReset.title = 'Vrátí pořadí a šířky bloků jako ve hře';
-    const bEdit = el('button', '', '✎ Rozvržení');
+    const editText = () => (innerWidth <= 640 ? '✎' : '✎ Rozvržení'); // na telefonu by se zalomilo na dva řádky
+    const bEdit = el('button', '', editText());
+    bEdit.setAttribute('aria-label', 'Rozvržení');
     bEdit.type = 'button';
     bEdit.setAttribute('aria-pressed', 'false');
     bEdit.title = 'Přeskládat bloky (jen přesouvá prvky hry)';
@@ -9321,7 +9510,8 @@
     bEdit.addEventListener('click', () => {
       editing = !editing;
       grid.classList.toggle('cgp-lay-edit', editing);
-      bEdit.textContent = editing ? '✓ Hotovo' : '✎ Rozvržení';
+      bEdit.textContent = editing ? '✓ Hotovo' : editText();
+      bEdit.setAttribute('aria-label', editing ? 'Hotovo' : 'Rozvržení');
       bEdit.setAttribute('aria-pressed', String(editing));
       bReset.hidden = !editing;
       if (editing) tiles.forEach((id, n) => addBar(n));
@@ -10068,10 +10258,12 @@
     stitky: 'M2.500 3h5.800l7.200 7.200-5.300 5.300L3 8.300zM6 6.200v.01',
     min: 'M4.500 9h9', more: 'M4 9v.01M9 9v.01M14 9v.01', side: 'M3 9h12M11 5l4 4-4 4', up: 'M9 14V4M5 8l4-4 4 4', down: 'M9 4v10M5 10l4 4 4-4', hide: 'M4 4l10 10M14 4L4 14', arr: 'M7 5l4 4-4 4',
   };
+  const SIDE_ICO = { utok: 'bell', radce: 'compass', flotily: 'rocket', exp: 'planet-icon', fronty: 'bell', mapy: 'gear', pirati: 'bell', stitky: 'bell', min: '-down', side: '-right', up: '-up', down: '-down', arr: '-right', hide: 'gear' }; // pohyb jako u stejné ikony hry (icoKind)
   const sideSvg = (k) => {
     const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
     s.setAttribute('viewBox', '0 0 18 18');
     s.setAttribute('aria-hidden', 'true');
+    s.dataset.i = SIDE_ICO[k] || '';
     p.setAttribute('d', SIDE_SVG[k]);
     if (k === 'more') p.style.strokeWidth = '2.6'; // jinak tečky nejsou vidět
     s.append(p);
@@ -10100,7 +10292,6 @@
     let docked = false, touching = false;
     document.body.append(L, R, D);
     const save = () => { try { localStorage.setItem(SIDE_KEY, JSON.stringify(cfg)); } catch (e) { /* plné úložiště */ } };
-    const still = () => !window.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const btn = (cls, text, label, key, fn) => {
       const b = el('button', cls, text);
       b.type = 'button';
@@ -10433,13 +10624,107 @@
     const sideOf = (k) => (cfg.l.includes(k) ? 'l' : 'r');
     const byKey = (key) => [...document.querySelectorAll('.cgp-side [data-k],.cgp-wgp [data-k]')].find((a) => a.dataset.k === key);
 
+    // ----- pohyb (1.65.0): panely se staví celé znovu, hýbe se ale jen to, co je opravdu jiné -----
+    const svgMove = (e, o) => { const i = e && e.querySelector('svg'); if (i && MOT === 'full') anim(i, ICON[icoKind(i.dataset.i || '')], { duration: 380, easing: 'ease-out', ...o }); };
+    // okénko vyroste z tlačítka from
+    const grow1 = (x, from) => {
+      const a = boxOf(from), b = boxOf(x);
+      x.style.transformOrigin = Math.max(0, Math.min(b.w, a.x + a.w / 2 - b.x)) + 'px ' + Math.max(0, Math.min(b.h, a.y + a.h / 2 - b.y)) + 'px';
+      anim(x, [{ opacity: 0, scale: 0.9 }, { opacity: 1, scale: 1 }], { duration: 170 });
+    };
+    const queue = (l, x, y) => { if (MOT === 'full') [...l].slice(0, 10).forEach((e, i) => enter(e, x, y, { delay: i * 22, duration: 200 })); };
+    // zavřené okénko dohraje odchod; použít ani najít už nejde
+    const bye = (x, to) => {
+      x.querySelectorAll('[data-k],[data-w],[data-at]').forEach((e) => ['k', 'w', 'at'].forEach((k) => delete e.dataset[k]));
+      const g = anim(x, [{}, to], { duration: 130, easing: 'ease-in', fill: 'forwards' });
+      if (!g) { x.remove(); return; }
+      x.inert = true;
+      x.style.pointerEvents = 'none';
+      g.onfinish = g.oncancel = () => x.remove();
+    };
+    // pruhy, sloupce, tečky na ose a vlny mapy: dojedou ze staré hodnoty na novou, poprvé od nuly
+    let bars = {}, vals = ses('side') || {};
+    const first = !ses('side');
+    const grow2 = () => {
+      const old = bars, n = {};
+      bars = {};
+      document.querySelectorAll('.cgp-wgq i,.cgp-hb i,.cgp-wga button,.cgp-wgv i').forEach((e) => {
+        const w = e.closest('[data-w]'), q = e.matches('.cgp-wgq i'), h = e.matches('.cgp-hb i');
+        if (!w) return;
+        const p = w.dataset.w + (q ? 'q' : h ? 'h' : e.tagName), i = n[p] = (n[p] || 0) + 1, v = q ? parseFloat(e.style.width) : h ? parseFloat(e.style.height) || 0 : e.className || '-';
+        bars[p + i] = v;
+        if (!v || v === old[p + i] || i > 24) return;
+        const f = q || h ? Math.min(20, (old[p + i] || 0) / v) : 0;
+        e.style.transformOrigin = q ? '0 50%' : h ? (e.matches('.neg') ? '50% 0' : '50% 100%') : '50% 50%';
+        anim(e, [{ scale: q ? f + ' 1' : h ? '1 ' + f : '0 0' }, { scale: '1 1' }], { duration: 480, delay: q ? 0 : i * 16, fill: 'backwards' });
+      });
+    };
+    const each = (fn) => document.querySelectorAll('.cgp-side [data-w],.cgp-wgp [data-w]').forEach((c) => fn(c, c.dataset.w, c.matches('.cgp-wgi')));
+    // kde co stojí: karta, řádky v ní (od horního okraje karty) a zapnutý filtr nebo den
+    const spots = () => {
+      const o = {};
+      if (still()) return o;
+      each((c, w, ico) => {
+        const b = o[w] = boxOf(c);
+        if (ico) return;
+        c.querySelectorAll('.cgp-wgn[data-k]').forEach((r) => { o[w + r.dataset.k] = boxOf(r).y - b.y; });
+        c.querySelectorAll('.cgp-wgc,.cgp-hb').forEach((g) => { const a = g.querySelector('[aria-pressed=true]'); if (a) o[w + g.className] = { k: a.dataset.k, b: boxOf(a) }; });
+      });
+      return o;
+    };
+    const news = () => { // čísla a poplach proti minulému kreslení i minulé stránce
+      const was = vals;
+      vals = {};
+      each((c, w, ico) => {
+        const hot = c.matches('.hot');
+        vals[w + '!'] = hot ? 'hot' : '';
+        if (hot && was[w + '!'] === '') { [...c.children].forEach(shake); svgMove(c, { duration: 700 }); } // rámeček stojí, okraj panelu by ho uřízl
+        c.querySelectorAll('em,.cgp-wgh .s,.cgp-wgn[data-k]>.t,.cgp-wgq b').forEach((e, i) => {
+          const at = e.matches('[data-at]') ? e : e.querySelector('[data-at]'), r = e.parentElement.dataset.k, k = w + (ico ? '#' : r || '=' + i), v = vals[k] = at ? Number(at.dataset.at) : e.textContent;
+          if (still() || !valMoved(was[k], v)) return;
+          bump(e);
+          if (ico) svgMove(c);
+          if (!at && typeof was[k] === 'string') rollNum(e, was[k]);
+        });
+      });
+      ses('side', vals);
+    };
+    let acting = false; // přesun celých widgetů ukáže act()
+    const moved = (was) => {
+      news();
+      grow2();
+      if (still()) return;
+      const now = spots();
+      each((c, w, ico) => {
+        const a = was[w], b = now[w];
+        if (!a) return;
+        const d = a.y - b.y;
+        if (!acting && !ico && d && a.x === b.x) anim(c, [{ translate: '0 ' + d + 'px' }, { translate: '0 0' }]);
+        if (ico || a.h < 60) return; // z ikony se stala karta: přijede celá
+        let n = 0;
+        c.querySelectorAll('.cgp-wgn[data-k]').forEach((r) => {
+          const y0 = was[w + r.dataset.k], y = now[w + r.dataset.k];
+          if (y0 == null) { if (n < 10) { enter(r.parentElement, -10, 0, { delay: n * 22 }); anim(r, [{ backgroundColor: 'rgba(88,166,255,.26)' }, {}], { duration: 800, delay: n * 22 }); } n++; } else if (Math.abs(y0 - y) > 2) anim(r.parentElement, [{ translate: '0 ' + (y0 - y) + 'px' }, { translate: '0 0' }]);
+        });
+        c.querySelectorAll('.cgp-wgc,.cgp-hb').forEach((g) => { const p = was[w + g.className], q = g.querySelector('[aria-pressed=true]'); if (p && q && p.k !== q.dataset.k) glide(p.b, q); });
+      });
+    };
+    // načtení stránky: poprvé panely přijedou z kraje, pak se jen postupně pohnou ikony
+    const arrive = () => {
+      if (MOT !== 'full') return;
+      [[L, -28], [R, 28], [D, 0]].forEach(([P, x]) => [...P.querySelectorAll('[data-w]')].filter((e) => seenBox(boxOf(e))).slice(0, 10).forEach((e, i) => {
+        if (first) enter(e, x, x ? 0 : 24, { delay: i * 45, duration: 340 });
+        svgMove(e, { delay: (first ? 260 : 60) + i * 45 });
+      }));
+    };
+
     // ----- menu ⋯ -----
     let menu = null;
     const closeMenu = (focus) => {
       if (!menu) return;
       const m = menu;
       menu = null;
-      m.el.remove();
+      bye(m.el, { opacity: 0, scale: 0.95 });
       m.from.setAttribute('aria-expanded', 'false');
       if (focus) m.from.focus();
     };
@@ -10479,25 +10764,31 @@
       });
       near(m, from, Math.min(220, document.documentElement.clientWidth - 16));
       from.setAttribute('aria-expanded', 'true');
+      grow1(m, from);
+      queue(m.children, 0, -5);
       menu = { el: m, from };
       m.querySelector('button:not(:disabled)')?.focus();
     };
 
     // ----- náhled ikony: najetí myší, v malém okně klik (pin = drží, dokud ho nezavřeš) -----
     let peek = null, peekT = 0;
-    const closePeek = (focus) => {
+    const closePeek = (focus, swap) => { // swap = hned ho nahradí jiné okénko
       clearTimeout(peekT);
       if (!peek) return;
       const p = peek;
       peek = null;
-      p.el.remove();
+      if (swap) p.el.remove();
+      else {
+        if (p.el.matches('.sheet')) anim(p.el.firstElementChild, [{}, { transform: 'translateY(100%)' }], { duration: 130, easing: 'ease-in', fill: 'forwards' });
+        bye(p.el, p.el.matches('.sheet') ? { opacity: 0 } : { opacity: 0, scale: 0.95 });
+      }
       document.body.classList.remove('cgp-sheeton');
       const i = byKey('i:' + p.k);
       if (i) { i.removeAttribute('aria-expanded'); if (focus) i.focus(); }
     };
-    const showPeek = (k, pin) => {
-      const was = !!peek;
-      closePeek();
+    const showPeek = (k, pin, to) => { // to = kam prst listuje (1 / −1)
+      const was = peek && peek.k, ks = dockKeys(), dir = to || Math.sign(ks.indexOf(k) - ks.indexOf(was));
+      closePeek(false, true);
       const from = byKey('i:' + k);
       if (!from || menu || drag || (!pin && !from.matches(':hover'))) return;
       const x = el('div', 'cgp-wgp');
@@ -10517,10 +10808,16 @@
       x.addEventListener('mouseleave', later);
       tick();
       if (pin) x.querySelector('button,a')?.focus({ preventScroll: true });
-      if (still() || !x.animate) return;
-      if (docked) { if (!was) x.firstElementChild.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' }); } else x.animate([{ opacity: 0, transform: 'translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 140, easing: 'ease-out' });
+      const body = x.querySelector('.cgp-wgb').children;
+      if (docked) {
+        svgMove(from);
+        if (was) anim(x.firstElementChild, [{ translate: dir * 70 + 'px 0', opacity: 0.3 }, { translate: '0 0', opacity: 1 }]);
+        else { anim(x, [{ opacity: 0 }, {}], { duration: 160 }); anim(x.firstElementChild, [{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 260 }); }
+      } else grow1(x, from);
+      queue(body, 0, 8);
+      grow2();
     };
-    const later = () => { clearTimeout(peekT); if (!peek || !peek.pin) peekT = setTimeout(closePeek, 160); };
+    const later = () => { clearTimeout(peekT); if (!peek || !peek.pin) peekT = setTimeout(() => closePeek(), 160); };
 
     // ----- změny rozvržení: ulož, překresli a přesun ukaž pohybem -----
     const act = (fn, key) => {
@@ -10530,18 +10827,23 @@
       els().forEach((e) => { old[e.dataset.w] = { r: e.getBoundingClientRect(), i: e.matches('.cgp-wgi') }; });
       fn();
       save();
+      acting = true;
       draw();
+      acting = false;
       const f = key && (byKey(key) || document.querySelector('.cgp-side [data-k^="add:"],.cgp-side [data-k^="ed:"]'));
       if (f) { f.closest('[data-w]')?.scrollIntoView({ block: 'nearest' }); f.focus({ preventScroll: true }); }
       if (still()) return;
       els().forEach((e) => {
         const o = old[e.dataset.w], n = e.getBoundingClientRect(), i = e.matches('.cgp-wgi');
+        if (!o) anim(e, [{ opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1 }], { duration: 260 }); // přidaný
         if (!o || !e.animate) return;
         const dx = o.r.left - n.left, dy = o.r.top - n.top, sw = o.i !== i;
         if (!dx && !dy && !sw) return;
         e.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' + (sw ? ' scale(' + (o.i ? 0.25 : 1.6) + ')' : ''), opacity: sw ? 0.2 : 1, transformOrigin: '0 0' },
           { transform: 'none', opacity: 1, transformOrigin: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
       });
+      const left = new Set(els().map((e) => e.dataset.w)); // schovaný se rozplyne na svém místě
+      Object.keys(old).filter((w) => !left.has(w)).forEach((w) => { const r = old[w].r; ghost({ x: r.left, y: r.top, w: r.width, h: r.height }, '#161b22', '14px', 'scale(.9)'); });
     };
     const move = (k, side, i, min, key) => act(() => { cfg = sideMove(cfg, k, side, i, min); }, key);
     const shrink = (k) => act(() => { if (!cfg.min.includes(k)) cfg.min.push(k); }, 'i:' + k);
@@ -10624,12 +10926,12 @@
       hd.addEventListener('touchmove', (e) => { w.style.transform = 'translateY(' + Math.max(0, e.touches[0].clientY - y) + 'px)'; }, { passive: true });
       hd.addEventListener('touchcancel', stop);
       b.addEventListener('touchcancel', stop);
-      hd.addEventListener('touchend', end((dx, dy) => { w.style.transform = ''; if (dy > 60) closePeek(true); }));
+      hd.addEventListener('touchend', end((dx, dy) => { if (dy > 60 && !still()) { closePeek(true); return; } if (dy > 0) anim(w, [{}, { transform: 'none' }], { duration: 160 }); w.style.transform = ''; if (dy > 60) closePeek(true); }));
       b.addEventListener('touchstart', start, { passive: true });
       b.addEventListener('touchend', end((dx, dy) => {
         const ks = dockKeys();
         if (Math.abs(dx) < 70 || Math.abs(dy) > 40 || ks.length < 2) return;
-        showPeek(ks[(ks.indexOf(k) + (dx < 0 ? 1 : -1) + ks.length) % ks.length], true);
+        showPeek(ks[(ks.indexOf(k) + (dx < 0 ? 1 : -1) + ks.length) % ks.length], true, dx < 0 ? 1 : -1);
       }));
     };
     const card = (k, peeking) => {
@@ -10703,8 +11005,10 @@
     const tick = () => {
       const now = nowAbs(); // hodiny hry: odpočet sedí s hrou, i když jdou hodiny počítače jinak
       document.querySelectorAll('.cgp-side [data-at],.cgp-wgp [data-at]').forEach((s) => {
-        const at = Number(s.dataset.at);
+        const at = Number(s.dataset.at), was = s.textContent;
         put(s, 'textContent', at > now ? s.dataset.pre + fmtLeft((at - now) / 1000) : 'teď');
+        if (MOT !== 'full' || at - now > 10000 || !was || was === s.textContent) return; // posledních deset vteřin tepe, konec poskočí
+        if (at > now) beat(s); else bump(s.closest('em,.s') || s);
       });
     };
     const place = () => {
@@ -10742,8 +11046,9 @@
     };
     const draw = () => {
       if (menu || drag || touching) return; // pod rukou nic neměnit
-      const a = document.activeElement, k = a && a.closest && a.closest('.cgp-side,.cgp-wgp') ? a.dataset.k : '';
+      const a = document.activeElement, k = a && a.closest && a.closest('.cgp-side,.cgp-wgp') ? a.dataset.k : '', was = spots();
       data = {};
+      document.documentElement.style.setProperty('--cgp-h', -(Date.now() % 2000) + 'ms'); // poplach po překreslení plynule pokračuje
       place();
       if (peek && peek.el.matches('.sheet') !== docked) closePeek();
       if (L.hidden && R.hidden && !docked) { closePeek(); return; } // není kam kreslit
@@ -10760,8 +11065,10 @@
       tick();
       document.querySelectorAll('.cgp-side .cgp-wgi[data-w]').forEach((i) => i.setAttribute('aria-label', SIDE_T[i.dataset.w] + ', ' + i.querySelector('em').textContent));
       if (k) byKey(k)?.focus({ preventScroll: true }); // obnova vezme fokus: vrátit
+      moved(was);
     };
     draw();
+    arrive();
     redrawSide = draw;
     addEventListener('resize', onResize);
     document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (menu) closeMenu(true); else if (peek) closePeek(peek.pin); });
@@ -10777,11 +11084,860 @@
       clearTimeout(drawT); // jiná karta po načtení zapíše víc klíčů naráz: překreslit jednou
       drawT = setTimeout(draw, 200);
     });
+    // kapsle nahoře: když se ukáže (útok, nová verze…), vyskočí
+    document.querySelectorAll('.cgp-tb').forEach((b) => new MutationObserver((rs) => rs.forEach((r) => { if (r.oldValue !== null && !r.target.hidden) anim(r.target, [{ opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1.12 }, { scale: 1 }], { duration: 380 }); })).observe(b, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden'] }));
     every(1000, tick); // jen odpočty z dat na stránce
     every(30000, draw); // nové výpočty z uložených dat, žádný dotaz na server
   }
 
   // ---------- start ----------
+
+  // ---------- Pohyb a animace (1.65.0) ----------
+  // Jen vzhled: nic neklikne a nic nenačítá. Prvky hry hýbe přes Web Animations API, takže jim nemění styly ani třídy.
+
+  const EASE = 'cubic-bezier(.2,.8,.2,1)';
+  const anim = (e, kf, o) => (still() || !e || !e.animate ? null : e.animate(kf, { duration: 220, easing: EASE, ...o }));
+  // Příchod prvku. Posun se přičítá k vlastnímu transform prvku (vycentrovaná okna by jinak uskočila).
+  const enter = (e, x, y, o) => {
+    anim(e, [{ opacity: 0 }, {}], { fill: 'backwards', ...o });
+    anim(e, [{ transform: 'translate(' + x + 'px,' + y + 'px)' }, { transform: 'none' }], { fill: 'backwards', composite: 'add', ...o });
+  };
+  const boxOf = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+  const seenBox = (b) => b.w > 0 && b.h > 0 && b.y + b.h > 0 && b.y < innerHeight && b.x + b.w > 0 && b.x < innerWidth;
+  const mid = (b, s = 1) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2, s });
+  // Letící prvek nad stránkou (jen plný režim): z bodu a do bodu b, pak zmizí. Bez pohybu se rovnou zavolá done.
+  const fly = (node, w, a, b, o, done) => {
+    if (MOT !== 'full' || !document.body.animate) { if (done) done(); return; }
+    node.classList.add('cgp-fx');
+    node.setAttribute('aria-hidden', 'true');
+    Object.assign(node.style, { width: w + 'px', height: w + 'px' });
+    document.body.append(node);
+    const at = (p) => 'translate(' + (p.x - w / 2) + 'px,' + (p.y - w / 2) + 'px) scale(' + p.s + ')';
+    const g = anim(node, [{ transform: at(a), opacity: a.o == null ? 1 : a.o }, { opacity: 1, offset: 0.2 }, { transform: at(b), opacity: b.o == null ? 1 : b.o }], { duration: 400, fill: 'both', ...o });
+    g.onfinish = g.oncancel = () => { node.remove(); if (done) done(); };
+  };
+  // Paměť přes načtení stránky (jen tahle karta prohlížeče): odkud přijíždí ukazatel, minulá planeta, minulá čísla
+  const ses = (k, v) => {
+    try {
+      if (v !== undefined) { sessionStorage.setItem('cgplus:mot:' + UNI + ':' + k, JSON.stringify(v)); return v; }
+      return JSON.parse(sessionStorage.getItem('cgplus:mot:' + UNI + ':' + k) || 'null');
+    } catch (e) { return null; }
+  };
+  // ---------- Kurzor a kliknutí (1.65.0) ----------
+  // Tvar kurzoru kreslí prohlížeč (cursor: url), míří tedy přesně a bez zpoždění. Pohyb jsou prvky vedle něj, jen v plném režimu.
+  const CLICK = 'a[href],button,summary,select,label[for],[role="button"],[role="tab"],[onclick],.cursor-pointer,.custom-grid-item';
+  // co klik udělá: [výběr, barva, značka u šipky]
+  const ACTS = {
+    atk: ['a[href*="mission=attack"],[onclick*="sendAttack"]', '#f85149', '<circle cx="22" cy="22" r="3.2"/><path d="M22 16v3M22 25v3M16 22h3M25 22h3"/>'],
+    rec: ['a[href*="mission=harvest"],[onclick*="sendHarvest"]', '#a371f7', '<path d="M18 21a4.200 4.200 0 0 1 7.500-1.500M26 17v3h-3M26 23a4.200 4.200 0 0 1-7.500 1.500M18 27v-3h3"/>'],
+    spy: ['[onclick*="SendSpy"],[onclick*="sendSpy"],[onclick*="quickSpy"],[onclick*="phalanxScan"],a[href*="mission=espionage"]', '#e3b341', '<path d="M17 22c2.500-4 7.500-4 10 0-2.500 4-7.500 4-10 0z"/><circle cx="22" cy="22" r="1"/>'],
+    sim: ['a[href*="combat-simulator"],#btn-simulate', '#58a6ff', '<path d="M20 18.500l5.500 3.500-5.500 3.500z"/>'],
+    go: ['#btn-send', '#3fb950', '<path d="M17.500 22l9-4-3.500 9-2-3.500z"/>'],
+  };
+  const actOf = (t) => (t.closest('a[href]')?.origin ?? location.origin) === location.origin && Object.values(ACTS).find((a) => t.closest(a[0]));
+  const sparks = [];
+  let sparkN = 0, waved = false;
+  const spark = (x, y, dx, dy, s, c, ms) => {
+    if (sparks.length < 24) { const n = el('i', 'cgp-fx cgp-cu'); n.setAttribute('aria-hidden', 'true'); document.body.append(n); sparks.push(n); }
+    const e = sparks[sparkN++ % sparks.length], at = (a, b, k) => 'translate(' + (a - 4) + 'px,' + (b - 4) + 'px) scale(' + k + ')';
+    e.style.background = c;
+    anim(e, [{ transform: at(x, y, s), opacity: 0.85 }, { transform: at(x + dx, y + dy, 0.1), opacity: 0 }], { duration: ms, easing: 'ease-out' });
+  };
+  // Vlna v místě kliknutí, i do prázdna
+  const wave = (x, y, t) => {
+    if (MOT !== 'full') return;
+    const a = CUR === 'act' && t && t.closest && actOf(t), c = a ? a[1] : CUR === 'ship' ? '#e3b341' : '#58a6ff', p = el('i', 'cgp-ping');
+    p.style.color = c;
+    fly(p, 40, { x, y, s: 0.15, o: 0.9 }, { x, y, s: a ? 1.5 : 1.1, o: 0 }, { duration: 380 });
+    if (CUR === 'comet' || CUR === 'ship') for (let i = 0; i < 6; i++) spark(x, y, Math.cos(i * 1.047) * 24, Math.sin(i * 1.047) * 24, 0.6, c, 360);
+  };
+  const setCursor = (v) => { CUR = v; document.documentElement.dataset.cgpc = v; document.querySelectorAll('.cgp-cr,.cgp-cb').forEach((e) => e.classList.remove('on')); };
+  function cursorFx() {
+    if (!window.matchMedia || !matchMedia('(any-hover:hover) and (any-pointer:fine)').matches) return; // telefon kurzor nemá
+    const svg = (b, x, y, f) => 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke-linejoin="round" stroke-linecap="round">' + b + '</svg>') + '") ' + x + ' ' + y + ',' + f;
+    const ship = (c) => '<path d="M2 2l23 9.500-9.500 4-4 9.500z" fill="#0d1117" stroke="' + c + '" stroke-width="2"/><path d="M6 6l7.500 7.500" stroke="' + c + '" stroke-width="1.500"/>';
+    const fire = '<path d="M17 17l9 9M20 15.500l7 4M15.500 20l4 7" stroke="#e3b341" stroke-width="2.500"/>';
+    const arrow = '<path d="M2 2l5.500 18 3.600-7.400 7.400-3.600z" fill="#f0f6fc" stroke="#0d1117" stroke-width="1.500"/>';
+    const dot = '<circle cx="16" cy="16" r="7" stroke="#0d1117" stroke-width="4"/><circle cx="16" cy="16" r="7" stroke="#58a6ff" stroke-width="1.800"/><circle cx="16" cy="16" r="2" fill="#f0f6fc" stroke="#0d1117"/>';
+    const H = (k) => 'html[data-cgpc="' + k + '"]', free = ':not(:disabled,.cgp-spied,.cgp-copy,.cgp-wgh,.cgp-lay-grip)', hot = (k) => H(k) + ' :is(' + CLICK + ')' + free;
+    document.head.append(el('style', '', [
+      H('ship') + ',' + H('ship') + ' .cursor-default{cursor:' + svg(ship('#58a6ff'), 2, 2, 'default') + '}', hot('ship') + '{cursor:' + svg(fire + ship('#79c0ff'), 2, 2, 'pointer') + '}',
+      H('aim') + ',' + H('aim') + ' .cursor-default{cursor:' + svg(dot, 16, 16, 'default') + '}', hot('aim') + '{cursor:' + svg(dot, 16, 16, 'pointer') + '}',
+      H('act') + ',' + H('act') + ' .cursor-default{cursor:' + svg(arrow, 2, 2, 'default') + '}', hot('act') + '{cursor:' + svg(arrow, 2, 2, 'pointer') + '}',
+      ...Object.values(ACTS).map(([q, c, g]) => H('act') + ' :is(' + q + ')' + free + '{cursor:' + svg(arrow + '<circle cx="22" cy="22" r="9" fill="#0d1117" stroke="' + c + '" stroke-width="1.800"/><g stroke="' + c + '" stroke-width="1.800">' + g + '</g>', 2, 2, 'pointer') + '}'),
+    ].join('\n')));
+    const ring = el('i', 'cgp-fx cgp-cr'), box = el('i', 'cgp-fx cgp-cb');
+    box.append(el('b'), el('b'), el('b'), el('b'));
+    [ring, box].forEach((e) => e.setAttribute('aria-hidden', 'true'));
+    document.body.append(ring, box);
+    let lx = 0, ly = 0, was = null;
+    const mouse = (e) => e.pointerType === 'mouse' && MOT === 'full';
+    document.addEventListener('pointermove', (e) => {
+      if (!mouse(e)) return;
+      const x = e.clientX, y = e.clientY;
+      if (CUR === 'aim') { ring.style.transform = 'translate(' + (x - 17) + 'px,' + (y - 17) + 'px)'; ring.classList.add('on'); return; }
+      if (CUR !== 'comet' && CUR !== 'ship') return;
+      const d = Math.hypot(x - lx, y - ly);
+      if (d < 9) return;
+      if (d < 400) { // větší skok = myš se vrátila do okna
+        const n = Math.min(3, Math.ceil(d / 14));
+        for (let i = 1; i <= n; i++) {
+          const px = lx + (x - lx) * i / n, py = ly + (y - ly) * i / n, j = Math.random() * 8 - 4;
+          if (CUR === 'ship') spark(px + 18, py + 18, 13 + j, 13 - j, 0.8, i % 2 ? '#e3b341' : '#f0883e', 340);
+          else spark(px + 2, py + 4, j, 5, 0.75, i % 2 ? '#58a6ff' : '#a5d6ff', 460);
+        }
+      }
+      lx = x; ly = y;
+    }, { passive: true });
+    document.addEventListener('pointerover', (e) => {
+      if (!mouse(e) || !e.target.closest) return;
+      if (CUR === 'aim') {
+        const t = e.target.closest(CLICK), b = t && boxOf(t), on = !!b && b.w > 0 && b.w < 460 && b.h < 150;
+        if (on) { Object.assign(box.style, { width: b.w + 10 + 'px', height: b.h + 10 + 'px', transform: 'translate(' + (b.x - 5) + 'px,' + (b.y - 5) + 'px)' }); }
+        box.classList.toggle('on', on);
+      } else if (CUR === 'act') {
+        const t = actOf(e.target);
+        if (t && t !== was) { const p = el('i', 'cgp-ping'), at = { x: e.clientX + 20, y: e.clientY + 20 }; p.style.color = t[1]; fly(p, 40, { ...at, s: 0.4, o: 0.9 }, { ...at, s: 1, o: 0 }, { duration: 320 }); }
+        was = t;
+      }
+    }, { passive: true });
+    const hide = () => { ring.classList.remove('on'); box.classList.remove('on'); };
+    document.documentElement.addEventListener('pointerleave', hide);
+    addEventListener('scroll', () => box.classList.remove('on'), { passive: true, capture: true });
+    document.addEventListener('pointerdown', (e) => {
+      if (!mouse(e) || e.button) return;
+      waved = true;
+      wave(e.clientX, e.clientY, e.target);
+      if (CUR === 'aim') anim(box, [{ scale: 1 }, { scale: 0.94 }, { scale: 1 }], { duration: 180 });
+    }, true);
+    setCursor(CUR);
+  }
+
+  // Krátká zpráva po instalaci a po aktualizaci (1.65.0). Hra načítá při každém kliknutí celou stránku, proto zůstává, dokud ji hráč nezavře.
+  function hello() {
+    let seen = '';
+    try { seen = localStorage.getItem(HELLO_KEY) || ''; } catch (e) { return; }
+    const kind = helloKind(MY_VER, seen, HAD_DATA), main = document.querySelector('main');
+    if (!kind || !main) return;
+    const keep = (v) => { try { localStorage.setItem(HELLO_KEY, v); } catch (e) { /* plné úložiště */ } };
+    if (kind === 'new') keep('0');
+    const box = el('div', 'cgp-back cgp-hello'), txt = el('span'), ok = el('button', '', 'Rozumím'), set = el('button', '', '⚙ Nastavení');
+    ok.type = set.type = 'button';
+    box.setAttribute('role', 'region');
+    box.setAttribute('aria-label', kind === 'new' ? 'Vítej v CozmoGame Plus' : 'CozmoGame Plus: co je nového');
+    txt.textContent = kind === 'new'
+      ? 'Vítej v CozmoGame Plus! Přidává do hry přehledy, výpočty a odpočty, flotily ale vždy odesíláš ty. Co nechceš, vypneš v Nastavení nahoře pod CG+.'
+      : 'CozmoGame Plus je teď ve verzi ' + MY_VER + '. ' + (NEWS.v === MY_VER ? NEWS.t : '');
+    const close = () => { keep(MY_VER); box.remove(); };
+    ok.addEventListener('click', close);
+    set.addEventListener('click', () => { close(); openSettings(); });
+    box.append(txt);
+    if (kind === 'upd') { const a = el('a', '', 'Všechny novinky'); a.href = REPO_URL + '/blob/main/CHANGELOG.md'; a.target = '_blank'; a.rel = 'noopener noreferrer'; box.append(a); }
+    box.append(set, ok);
+    main.prepend(box);
+  }
+
+  let lookEnd = 0; // do kdy motionBase sleduje, co se po kliknutí ukázalo
+  const setMotion = (v) => { MOT = v; document.documentElement.dataset.cgpm = v; };
+
+  // ---------- Pohyb do všeho (1.65.0) ----------
+  // Obecná vrstva pro každou stránku: posouvání, najetí myší, zavírání oken, přesuny řádků, formuláře, odpočty a pozadí.
+  const ROWS = 'main > *,main > * > *,main tbody tr,main .custom-grid-item,main [class*="-row"]:not([class*="flex-row"]),main [class*="-card"],main .border-b';
+  const NOROW = '#fleet-bar,#pirate-list,.fixed,.cgp-fx,.cgp-sky,svg,script,style'; // vlastní pohyb, nebo se nehýbe
+  const rowsOf = () => [...document.querySelectorAll(ROWS)].filter((e) => !e.closest(NOROW)).slice(0, 500);
+  // pruhy dojedou na svou hodnotu, křivky se dokreslí
+  const growBars = (root) => {
+    [...root.querySelectorAll('[style*="width"][style*="%"]:not(.construction-progress-fill)')].slice(0, 40).forEach((e) => {
+      const b = boxOf(e);
+      if (b.h > 14 || !seenBox(b)) return;
+      e.style.transformOrigin = '0 50%'; // v klíčových snímcích by animaci držel hlavní proces a posouvání by se sekalo
+      anim(e, [{ scale: '0 1' }, { scale: '1 1' }], { duration: 560 });
+    });
+    root.querySelectorAll('svg polyline').forEach((p) => { p.setAttribute('pathLength', '1'); anim(p, [{ strokeDasharray: '1 1', strokeDashoffset: 1 }, { strokeDasharray: '1 1', strokeDashoffset: 0 }], { duration: 800 }); });
+  };
+  // na místě zavřeného okna nebo widgetu se rozplyne stín
+  const ghost = (b, bg, r, to) => {
+    const g = el('i', 'cgp-fx');
+    g.setAttribute('aria-hidden', 'true');
+    Object.assign(g.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', background: bg, borderRadius: r });
+    document.body.append(g);
+    const m = anim(g, [{ opacity: 0.9 }, { opacity: 0, transform: to }], { duration: 190, easing: 'ease-out', fill: 'forwards' });
+    if (m) m.onfinish = m.oncancel = () => g.remove(); else g.remove();
+  };
+  const beat = (e) => anim(e, [{ color: '#fff', textShadow: '0 0 10px #e3b341' }, { textShadow: '0 0 0 rgba(227,179,65,0)' }], { duration: 700, easing: 'ease-out' });
+  const bump = (e) => anim(e, [{ scale: 1 }, { scale: 1.3 }, { scale: 1 }], { duration: 420 });
+  const shake = (e) => anim(e, [0, -6, 5, -4, 2, 0].map((x) => ({ translate: x + 'px 0' })), { duration: 320, easing: 'ease-out' });
+  const flash = (e) => anim(e, [{ boxShadow: '0 0 0 0 rgba(88,166,255,.75)' }, { boxShadow: '0 0 0 7px rgba(88,166,255,0)' }], { duration: 420, easing: 'ease-out' });
+
+  function motionAll() {
+    const main = document.querySelector('main');
+    if (!main) return;
+
+    // Posouvání stránky: co se objeví poprvé, přijede. Co je vidět hned, řeší pageEnter.
+    if (window.IntersectionObserver) {
+      const known = new WeakSet();
+      let burst = 0, burstAt = 0, y0 = scrollY, t0 = 0;
+      const io = new IntersectionObserver((xs) => {
+        // při rychlém posouvání (nad 1,2 px za ms) by příchody nikdo neviděl a telefon by zpomalily z 61 na 45 snímků
+        const now = new Set(), t = performance.now(), fast = Math.abs(scrollY - y0) > 1.2 * (t - t0);
+        y0 = scrollY;
+        t0 = t;
+        xs.forEach((x) => {
+          const e = x.target, first = !known.has(e);
+          known.add(e);
+          if (!x.isIntersecting) return;
+          io.unobserve(e);
+          if (first || fast || still() || Date.now() < lookEnd || x.boundingClientRect.height > innerHeight * 1.2) return;
+          for (let p = e.parentElement; p && p !== main; p = p.parentElement) if (now.has(p)) return;
+          if (t - burstAt > 350) { burst = 0; burstAt = t; }
+          if (++burst > 10) return;
+          now.add(e);
+          const o = { duration: 300, delay: Math.min(now.size - 1, 8) * 18, fill: 'backwards' }, y = x.boundingClientRect.top < innerHeight / 2 ? -14 : 14;
+          anim(e, [{ opacity: 0.2 }, {}], o);
+          anim(e, [{ translate: '0 ' + y + 'px' }, { translate: '0 0' }], o);
+          growBars(e);
+        });
+      });
+      const phone = !matchMedia('(any-hover:hover)').matches; // na telefonu jen bloky a karty, řádky tabulek by posouvání zpomalily
+      rowsOf().filter((e) => !phone || e.matches('main > *,main > * > *,.custom-grid-item,[class*="-card"]')).forEach((e) => io.observe(e));
+    }
+    growBars(main);
+
+    // Najetí myší: ikona se pohne podle významu, karta zazáří, řádek se rozsvítí
+    let over = null, overRow = null;
+    document.addEventListener('pointerover', (e) => {
+      if (e.pointerType !== 'mouse' || MOT !== 'full' || !e.target.closest) return;
+      const row = e.target.closest('main tr,main [class*="-row"]:not([class*="flex-row"])'), t = e.target.closest(CLICK + ',[data-tooltip-rich],.cgp-tb,.cgp-wgh');
+      if (row !== overRow && row && !row.closest('.cgp-fx')) anim(row, [{ backgroundColor: 'rgba(88,166,255,.13)' }, {}], { duration: 520 });
+      overRow = row;
+      if (t === over) return;
+      over = t;
+      if (!t || t.disabled) return;
+      const ic = t.matches('.bi') ? t : t.querySelector('.bi,svg,img,[class*="-icon"]');
+      if (ic && boxOf(ic).w < 140) anim(ic, ICON[icoKind(ic.dataset.i ?? String(ic.className.baseVal ?? ic.className))], { duration: 380, easing: 'ease-out', ...(ic.matches('.bi') ? { pseudoElement: '::before' } : {}) });
+      if (t.matches('.custom-grid-item,[class*="-card"]')) anim(t, [{}, { boxShadow: '0 0 0 1px rgba(88,166,255,.6),0 6px 22px rgba(88,166,255,.28)' }, {}], { duration: 620 });
+      else if (t.tagName === 'BUTTON') anim(t, [{ translate: '0 0' }, { translate: '0 -2px' }, { translate: '0 0' }], { duration: 260 });
+    }, { passive: true });
+
+    // Zavření okna: okno zmizí hned (hra ho schová), na jeho místě se rozplyne stín
+    const closing = () => {
+      const w = [...document.querySelectorAll('.fixed.inset-0,[aria-modal="true"],[role="dialog"]')].map((e) => ({ e, b: boxOf(e) })).filter((x) => seenBox(x.b) && !x.e.parentElement.closest('.fixed.inset-0,[aria-modal="true"]'));
+      if (!w.length) return;
+      w.forEach((x) => {
+        const full = x.b.w >= innerWidth * 0.95 && x.b.h >= innerHeight * 0.95, kids = [...x.e.querySelectorAll('*')].slice(0, 12);
+        const card = full ? kids.find((k) => { const c = boxOf(k); return c.w > 0 && c.w < innerWidth * 0.95 && c.h > 40; }) : x.e, clear = (c) => !c || /, 0\)$|^transparent$/.test(c);
+        x.bg = full ? [x.e, ...kids].filter((k) => k === x.e || boxOf(k).w >= innerWidth * 0.95).map((k) => getComputedStyle(k).backgroundColor).find((c) => !clear(c)) : '';
+        if (card) { const s = getComputedStyle(card); x.card = { b: boxOf(card), bg: clear(s.backgroundColor) ? '#161b22' : s.backgroundColor, r: s.borderRadius }; }
+      });
+      requestAnimationFrame(() => requestAnimationFrame(() => w.forEach((x) => {
+        if (x.e.isConnected && boxOf(x.e).w) return;
+        if (x.bg) ghost({ x: 0, y: 0, w: innerWidth, h: innerHeight }, x.bg, '0', 'none');
+        if (x.card) ghost(x.card.b, x.card.bg, x.card.r, 'translateY(10px) scale(.96)');
+      })));
+    };
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && !still()) closing(); }, true);
+
+    // Po kliknutí: řádky a bloky, které se posunuly (řazení, rozbalení), přejedou na nové místo a změněná pole blesknou
+    addEventListener('click', (e) => {
+      if (still() || !e.target.closest) return;
+      closing();
+      if (!e.target.closest('main')) return;
+      const y0 = scrollY, at = new Map(), near = (b) => b.w > 0 && b.h > 0 && b.y < innerHeight * 1.5 && b.y + b.h > -innerHeight / 2;
+      rowsOf().forEach((r) => { if (at.size < 260 && !r.contains(e.target)) { const b = boxOf(r); if (near(b)) at.set(r, b); } });
+      const vals = [...document.querySelectorAll('main input:not([type=checkbox]):not([type=radio]):not([type=hidden])')].slice(0, 150).map((i) => [i, i.value]);
+      const settle = (again) => {
+        if (scrollY !== y0) return;
+        const d = new Map();
+        let n = 0, moves = 0;
+        at.forEach((a, r) => {
+          if (!r.isConnected) return;
+          const b = boxOf(r);
+          if (!b.w) return;
+          let up = r.parentElement;
+          while (up && !d.has(up)) up = up.parentElement;
+          const p = up ? d.get(up) : [0, 0], x = a.x - b.x, y = a.y - b.y;
+          d.set(r, [x, y]);
+          if (Math.abs(x - p[0]) + Math.abs(y - p[1]) < 7) return; // drobný posun dělá i stisk tlačítka
+          n++;
+          if (moves < 24 && (seenBox(a) || seenBox(b)) && ++moves) anim(r, [{ translate: (x - p[0]) + 'px ' + (y - p[1]) + 'px' }, { translate: '0 0' }], { duration: 280 });
+        });
+        if (!n && again) setTimeout(settle, 140, false); // řazení, které hra dodělá o chvíli později
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => settle(true)));
+      setTimeout(() => vals.filter(([i, v]) => i.value !== v && i !== document.activeElement && seenBox(boxOf(i))).slice(0, 30).forEach(([i]) => flash(i)), 80);
+    }, true);
+
+    // Formuláře: pole se při vstupu rozsvítí, přepínač poskočí, špatně vyplněné pole zavrtí hlavou
+    document.addEventListener('focusin', (e) => { if (e.target.matches && e.target.matches('input:not([type=checkbox]):not([type=radio]),select,textarea')) flash(e.target); });
+    document.addEventListener('change', (e) => {
+      const t = e.target;
+      if (!t.matches || !t.matches('input[type=checkbox],input[type=radio],select')) return;
+      const s = seenBox(boxOf(t)) ? t : t.closest('label') || t.nextElementSibling;
+      anim(s, [{ scale: 1 }, { scale: t.tagName === 'SELECT' ? 1.03 : 1.14 }, { scale: 1 }], { duration: 240 });
+    });
+    document.addEventListener('invalid', (e) => shake(e.target), true);
+    const toasts = document.getElementById('game-toast-container');
+    if (toasts) new MutationObserver((rs) => rs.forEach((r) => r.addedNodes.forEach((n) => {
+      const ic = n.querySelector && n.querySelector('.bi');
+      if (!ic) return;
+      if (/bi-(x|exclamation)/.test(ic.className)) shake(ic); else anim(ic, [{ scale: 0.3 }, { scale: 1.25 }, { scale: 1 }], { duration: 420 });
+    }))).observe(toasts, { childList: true });
+
+    // Posledních deset vteřin odpočtu tepe
+    every(1000, () => {
+      if (MOT !== 'full') return;
+      [...document.querySelectorAll('.global-fleet-timer,[id*="countdown"],[class*="countdown"],[id*="timer"]')].filter((e) => !e.childElementCount && lastSec(e.textContent)).slice(0, 12).forEach((e) => { if (seenBox(boxOf(e))) beat(e); });
+    });
+
+    // Občas za stránkou proletí meteor (jen počítač, na telefonu není mezi panely vidět)
+    if (matchMedia('(min-width:1000px) and (any-hover:hover)').matches) every(11000, () => {
+      if (MOT !== 'full') return;
+      const m = el('i', 'cgp-met'), x = Math.random() * innerWidth, y = Math.random() * innerHeight * 0.4, a = 'translate(' + x + 'px,' + y + 'px) rotate(155deg)';
+      m.setAttribute('aria-hidden', 'true');
+      document.body.append(m);
+      const g = anim(m, [{ transform: a + ' translateX(0)', opacity: 0 }, { opacity: 0.8, offset: 0.25 }, { transform: a + ' translateX(520px)', opacity: 0 }], { duration: 1300, easing: 'ease-in' });
+      if (g) g.onfinish = g.oncancel = () => m.remove(); else m.remove();
+    });
+  }
+
+  // Záložky, přepínače a menu hry i doplňku: zvýraznění přejede ze staré na novou
+  const TABS = ['.nav-link', '.game-tab', '.seg-btn', '.inbox-main-tab', '.inbox-sub-tab', '.step-tab', '.speed-btn', '.detail-lane-pill', '.ov-lane-pill', '.cgp-set-nav button', '.cgp-st-bar button', '.cgp-chip'];
+  const tabOn = (e) => /(^|\s)(active|is-active|on|selected|[a-z-]+-active|(border|text)-accent-blue)(\s|$)/.test(e.className) ||
+    ['aria-selected', 'aria-pressed', 'aria-current'].some((a) => /^(true|page)$/.test(e.getAttribute(a) || '')) || /accent-blue/.test(e.getAttribute('style') || '');
+  const glide = (a, e) => {
+    const b = boxOf(e);
+    if (!a || !seenBox(a) || !seenBox(b) || (Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2)) return;
+    const g = el('i', 'cgp-fx cgp-gl');
+    Object.assign(g.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px', color: getComputedStyle(e).color });
+    document.body.append(g);
+    const m = anim(g, [{ transform: 'translate(' + (a.x - b.x) + 'px,' + (a.y - b.y) + 'px) scale(' + a.w / b.w + ',' + a.h / b.h + ')', opacity: 0.32 }, { transform: 'none', opacity: 0.28, offset: 0.75 }, { transform: 'none', opacity: 0 }], { duration: 360 });
+    if (!m) { g.remove(); return; }
+    m.onfinish = m.oncancel = () => g.remove();
+  };
+
+  // Klepnutí: stisk, vlnka, přejezd záložky a příchod toho, co se kliknutím ukázalo. Funguje na všech stránkách bez jejich znalosti:
+  // krátce po kliknutí se sleduje, které prvky přestaly být skryté nebo přibyly.
+  function motionBase() {
+    setMotion(MOT);
+    const OWN = '.cgp-help,.cgp-pop,.cgp-wgp,.cgp-wgm,.cgp-watch-toast,.cgp-ret,.cgp-fx,.cgp-ld,script,style'; // mají vlastní příchod
+    const IN = '#pirate-list,#fleet-bar,.cgp-fx,.cgp-side,svg';
+    let any = false, dir = 0;
+    // velký blok přijde po částech (rámeček zůstane stát, řádky a karty v něm přijedou za sebou)
+    const parts = (e, n) => { const kids = [...e.children].slice(0, 40).filter((x) => seenBox(boxOf(x))); return n < 4 && kids.length && boxOf(e).h > 160 ? kids.flatMap((x) => parts(x, n + 1)) : [e]; };
+    const reveal = (recs) => {
+      const s = new Set(), moved = new Set(recs.flatMap((r) => [...r.removedNodes])); // přesunutý prvek není nový, jeho přejezd dělá motionAll
+      recs.forEach((r) => {
+        const t = r.target, was = r.oldValue;
+        if (r.type === 'childList') { if (any || !r.removedNodes.length) r.addedNodes.forEach((n) => { if (n.nodeType === 1 && !moved.has(n)) s.add(n); }); return; }
+        if (r.attributeName === 'open') { if (was == null && t.open && t.tagName === 'DETAILS') [...t.children].slice(1).forEach((x) => s.add(x)); return; }
+        if (r.attributeName === 'hidden' ? was != null && !t.hidden : r.attributeName === 'class' ? /(^|\s)hidden(\s|$)/.test(was || '') && !t.classList.contains('hidden') : /display:\s*none/.test(was || '') && t.style.display !== 'none') s.add(t);
+      });
+      const out = [];
+      [...s].slice(0, 200).forEach((e) => {
+        if (!e.isConnected || e.matches(OWN) || e.closest(IN)) return;
+        for (let p = e.parentElement; p; p = p.parentElement) if (s.has(p)) return;
+        const b = boxOf(e);
+        if (b.h < 12 || !seenBox(b)) return;
+        if (b.w >= innerWidth * 0.95 && b.h >= innerHeight * 0.95 && getComputedStyle(e).position === 'fixed') { // okno přes celou stránku: pozadí se rozsvítí, karta přijede
+          anim(e, [{ opacity: 0 }, {}], { duration: 160 });
+          const card = [...e.querySelectorAll('*')].slice(0, 12).find((x) => { const c = boxOf(x); return c.w > 0 && c.w < innerWidth * 0.95 && c.h > 40; });
+          if (card) anim(card, [{ transform: 'translateY(14px) scale(.97)' }, { transform: 'none' }], { composite: 'add', duration: 240 });
+          return;
+        }
+        out.push(...parts(e, 0));
+      });
+      out.slice(0, 24).forEach((e, i) => enter(e, dir * 22, dir ? 0 : 8, { delay: Math.min(i, 10) * 22 }));
+    };
+    const mo = new MutationObserver(reveal);
+    let stop = 0;
+    const look = (ms, a, d) => {
+      any = a; dir = d; lookEnd = Date.now() + ms;
+      mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+      clearTimeout(stop);
+      stop = setTimeout(() => mo.disconnect(), ms);
+    };
+
+    document.addEventListener('click', (e) => {
+      if (still() || !e.target.closest) return;
+      if (e.detail && !waved) wave(e.clientX, e.clientY, e.target); // myš už vlnu udělala při stisku
+      waved = false;
+      const hit = e.target.closest('button,a,summary,.custom-grid-item,[role="button"]');
+      if (!hit || hit.disabled) return;
+      const b = boxOf(hit);
+      anim(hit, [{ scale: 1 }, { scale: 1 - Math.min(0.06, 6 / (b.w || 100)) }, { scale: 1 }], { duration: 170 });
+      const sel = TABS.find((x) => e.target.closest(x)), tab = sel && e.target.closest(sel);
+      if (!tab) { look(PAGE === 'galaxy' ? 1500 : 900, PAGE === 'galaxy', 0); return; }
+      const all = [...(tab.closest('nav,[role="tablist"]') || tab.parentElement).querySelectorAll(sel)], old = all.find(tabOn);
+      const from = old && boxOf(old), d = old && old !== tab ? Math.sign(all.indexOf(tab) - all.indexOf(old)) : 0;
+      if (tab.href && !/^#/.test(tab.getAttribute('href'))) { if (from) ses('tab', { sel, x: from.x + scrollX, y: from.y + scrollY, w: from.w, h: from.h, d, t: Date.now() }); return; }
+      look(1500, true, d);
+      if (old && old !== tab) requestAnimationFrame(() => requestAnimationFrame(() => { if (tabOn(tab) && !tabOn(old)) glide(from, tab); }));
+    }, true);
+    // Galaxie: šipky a WASD mění řádky bez kliknutí
+    if (PAGE === 'galaxy') document.addEventListener('keydown', (e) => { if (!still() && Date.now() > lookEnd - 1000) look(1500, true, /^(d|w|arrowright|arrowup)$/i.test(e.key) ? 1 : /^(a|s|arrowleft|arrowdown)$/i.test(e.key) ? -1 : 0); });
+
+    // Odchod na jinou stránku: hra ji načítá celou, tak aspoň hned ukázat, že se něco děje
+    let bar = null;
+    const back = () => { if (bar) bar.remove(); bar = null; document.querySelector('main')?.classList.remove('cgp-lv'); };
+    const leave = () => {
+      if (still() || bar) return;
+      bar = el('div', 'cgp-ld');
+      document.body.append(bar);
+      anim(bar, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(.7)', offset: 0.25 }, { transform: 'scaleX(.95)' }], { duration: 4000, fill: 'forwards' });
+      document.querySelector('main')?.classList.add('cgp-lv');
+      setTimeout(back, 8000); // stránka se nezměnila (stažení, zrušený odchod)
+    };
+    addEventListener('click', (e) => {
+      const a = !e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.target.closest && e.target.closest('a[href]');
+      if (!a || a.target === '_blank' || a.hasAttribute('download') || a.origin !== location.origin || (a.href.includes('#') && a.pathname === location.pathname && a.search === location.search)) return;
+      leave();
+    });
+    addEventListener('submit', (e) => { if (!e.defaultPrevented) leave(); });
+    addEventListener('pageshow', (e) => { if (e.persisted) back(); });
+  }
+
+  // Číslo dojede z hodnoty from na tu, která v textu je; když text mezitím změní hra, přestane
+  const rollNum = (e, was) => {
+    const w = document.createTreeWalker(e, 4);
+    let n = w.nextNode();
+    while (n && !/\d/.test(n.data)) n = w.nextNode();
+    if (!n || /\d\s*[a-z:]/.test(n.data)) return; // časy (5h 20m, 12:30) nechat
+    const full = n.data, re = /(\d[\d.\u00a0]*)(,\d+)?/, m = re.exec(full), num = (x) => parseFloat(x[1].replace(/[.\u00a0]/g, '') + (x[2] || '').replace(',', '.'));
+    const old = was == null ? null : re.exec(was);
+    if (was != null && (!old || was.replace(re, '').trim() !== full.replace(re, '').trim())) return;
+    const to = num(m), from = old ? num(old) : 0, dec = m[2] ? m[2].length - 1 : 0, t0 = performance.now();
+    if (from === to) return;
+    let last = full;
+    const step = (t) => {
+      if (n.data !== last) return;
+      const k = Math.min(1, Math.max(0, (t - t0) / 520)), [i, f] = (from + (to - from) * (1 - (1 - k) ** 3)).toFixed(dec).split('.');
+      last = n.data = k < 1 ? full.replace(re, i.replace(/\B(?=(\d{3})+$)/g, '.') + (f ? ',' + f : '')) : full;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+
+  // Přílet surovin: ikony doletí z lišty flotil do políček a ukáže se +X. Úbytek jen jako −X.
+  const resChip = (sum, land) => {
+    const src = document.querySelector('#fleet-bar .bi-rocket');
+    RES.forEach((k, i) => {
+      const v = sum[k], box = document.getElementById('resource-' + k)?.closest('.resource-box');
+      if (!v || !box || still()) return;
+      const show = () => {
+        box.classList.add('cgp-rb');
+        const c = el('span', 'cgp-plus', (v > 0 ? '+' : '−') + short(Math.abs(v)));
+        c.style.color = v > 0 ? '#7ee787' : '#f0883e';
+        box.append(c);
+        const g = anim(c, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none', offset: 0.08 }, { opacity: 1, transform: 'none', offset: 0.85 }, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 3200 });
+        g.onfinish = g.oncancel = () => c.remove();
+        if (v > 0) anim(box, [{ boxShadow: 'inset 0 0 0 0 rgba(126,231,135,0)' }, { boxShadow: 'inset 0 0 22px 0 rgba(126,231,135,.5)', offset: 0.2 }, { boxShadow: 'inset 0 0 0 0 rgba(126,231,135,0)' }], { duration: 900 });
+      };
+      const ic = box.querySelector('.resource-icon'), a = src && boxOf(src), b = ic && boxOf(ic);
+      if (!land || !(v > 0) || !a || !b || !seenBox(a) || !seenBox(b)) { show(); return; }
+      fly(el('i', 'resource-icon ' + k), 40, { ...mid(a, 0.3), o: 0 }, mid(b, b.w / 40), { delay: i * 70, easing: 'cubic-bezier(.4,0,.2,1)' }, show);
+    });
+  };
+
+  // Lety z lišty jednou za sekundu; ostatní části si berou FLY.list a události dopad / návrat
+  const FLY = { list: [], on: [] };
+  function flightsLive() {
+    const KEY = 'cgplus:skyt:' + UNI, mine = new Set(planetLinks().map((a) => coordKey(a.textContent))), was = new Map();
+    const glow = el('div', 'cgp-al');
+    glow.hidden = true;
+    glow.setAttribute('aria-hidden', 'true');
+    document.body.append(glow);
+    let rows = null, seen = loadObj(KEY);
+    const home = coordKey(planetLinks().find((a) => /inset/.test(a.getAttribute('style') || ''))?.textContent);
+    // měsíc má souřadnice své planety a let je nerozliší: pak radši nepřipsat nic než cizí náklad
+    const sole = planetLinks().filter((a) => coordKey(a.textContent) === home).length === 1;
+    FLY.on.push((f, what) => {
+      if (what !== 'home' || !sole || f.from !== home || !f.res || !RES.some((k) => f.res[k] > 0)) return;
+      ses('res', null);
+      FLY.landed = true;
+      if (typeof window.adjustResource === 'function') landRes(f.res, liveRes, window.adjustResource);
+      resChip(f.res, true);
+    });
+    const tick = () => {
+      const now = nowAbs(), r = fleetRows();
+      if (r !== rows) {
+        rows = r;
+        const f = skyFlights(r, mine, seen, now);
+        FLY.list = f.list;
+        if (r.length && JSON.stringify(f.seen) !== JSON.stringify(seen)) { seen = f.seen; saveObj(KEY, seen); }
+      }
+      FLY.list.forEach((f) => {
+        const st = skyPos(f, now).st, { st: old, go } = was.get(f.id) || {};
+        was.set(f.id, { st, go: f.go });
+        // odvolaná flotila se otočí před cílem (žádný zásah) a doma je jen to, co se vracelo
+        const what = old === 'out' && st !== 'out' && now >= go ? 'hit' : old === 'back' && st === 'done' ? 'home' : '';
+        if (what) FLY.on.forEach((fn) => fn(f, what));
+      });
+      const foes = isOn('glow') ? FLY.list.filter((f) => f.foe && f.go > now) : [], hot = new Set(foes.map((f) => f.to));
+      glow.hidden = !foes.length;
+      if (foes.length) glow.style.setProperty('--a', (0.2 + 0.6 * Math.max(0, 1 - (Math.min(...foes.map((f) => f.go)) - now) / 18e5)).toFixed(2));
+      planetLinks().forEach((a) => a.classList.toggle('cgp-hot', hot.has(coordKey(a.textContent))));
+    };
+    tick();
+    every(1000, tick);
+  }
+
+  // Letový prostor: mapa letů z otevřené planety pod hlavičkou Pohyby flotil
+  function sky() {
+    const bar = document.getElementById('fleet-bar'), head = bar && bar.firstElementChild, cur = planetLinks().find((a) => /inset/.test(a.getAttribute('style') || ''));
+    const home = cur ? coordKey(cur.textContent) : '';
+    if (!head || !home) return;
+    const KEY = 'cgplus:sky', kind = PAGE === '' ? 'home' : 'page', name = cur.querySelector('.truncate')?.textContent.trim() || home;
+    let open = loadObj(KEY)[kind];
+    if (typeof open !== 'boolean') open = kind === 'home'; // výchozí: otevřený jen na Přehledu
+    const b = el('button', 'cgp-skyb'), box = el('div', 'cgp-sky'), cv = el('canvas'), orb = el('span', cur.querySelector('.planet-icon')?.className || ''), none = el('p');
+    b.type = 'button';
+    b.append(el('i', 'bi bi-radar'));
+    b.setAttribute('aria-label', 'Letový prostor');
+    b.setAttribute('data-tooltip', 'Letový prostor');
+    cv.setAttribute('role', 'img');
+    box.append(orb, cv, none);
+    head.lastElementChild.before(b);
+    head.after(box);
+    const cx = cv.getContext && cv.getContext('2d');
+    if (!cx) return;
+
+    let W = 0, H = 0, pick = { list: [], more: 0, away: 0 }, on = false, vis = true, last = 0;
+    const lanes = new Map(), pings = new Map();
+    const hmsLeft = (ms) => { const x = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(x / 3600), m = Math.floor(x / 60) % 60, p = (v) => String(v).padStart(2, '0'); return (h ? h + ':' + p(m) : m) + ':' + p(x % 60); };
+    const quad = (a, c, z, k) => { const m = 1 - k; return [m * m * a[0] + 2 * m * k * c[0] + k * k * z[0], m * m * a[1] + 2 * m * k * c[1] + k * k * z[1]]; };
+    const line = (pts) => { cx.beginPath(); cx.moveTo(...pts[0]); if (pts.length > 2) cx.quadraticCurveTo(...pts[1], ...pts[2]); else cx.lineTo(...pts[1]); cx.stroke(); };
+    const paint = () => {
+      if (!W || !H) return;
+      const now = nowAbs(), at0 = [47, H / 2], lx = W - 92, L = pick.list, n = L.length, dpr = Math.min(2, devicePixelRatio || 1), far = Math.max(1, ...L.map((f) => (f.go || f.back) - f.s));
+      cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cx.clearRect(0, 0, W, H);
+      cx.font = '600 12px ui-sans-serif,system-ui,sans-serif';
+      cx.textBaseline = 'middle';
+      cx.lineCap = 'round';
+      L.forEach((f, i) => {
+        const y = n === 1 ? H / 2 : 24 + i * (H - 48) / (n - 1), o = lanes.get(f.id), Y = o == null || MOT !== 'full' ? y : o + (y - o) * 0.18; // příčka při změně pořadí přejede
+        lanes.set(f.id, Y);
+        const p = skyPos(f, now), c = f.foe ? '#ff3b30' : f.c || '#58a6ff', back = p.st === 'back', q = f.foe ? 1 - p.k : p.k, dur = (f.go || f.back) - f.s;
+        // dál od planety = delší let; nepřítel přilétá od kraje
+        const tx = 117 + (lx - 131) * (f.foe ? 1 : 0.55 + 0.45 * dur / far), end = [tx, Y], ct = [(47 + tx) / 2.2, Y + (Y - at0[1]) * 0.25];
+        cx.strokeStyle = cx.fillStyle = c;
+        cx.globalAlpha = 0.24; cx.lineWidth = 1.2; cx.setLineDash([2, 5]); line([at0, ct, end]); cx.setLineDash([]);
+        const d = f.foe || back ? 1 : -1; // ocas je za lodí
+        for (let s = 0; s < 14; s++) {
+          const u = q + d * s * 0.014, v = u + d * 0.014;
+          if (v < 0 || v > 1 || p.st === 'done') break;
+          cx.globalAlpha = (1 - s / 14) * 0.85; cx.lineWidth = (f.foe ? 4 : 2.6) * (1 - s / 18); line([quad(at0, ct, end, u), quad(at0, ct, end, v)]);
+        }
+        cx.globalAlpha = 1;
+        if (!f.foe) { cx.lineWidth = 1.5; cx.beginPath(); cx.arc(tx, Y, 3.5, 0, 7); cx.fillStyle = back ? c : '#090d14'; cx.fill(); cx.stroke(); cx.fillStyle = c; }
+        const pg = pings.has(f.id) ? (performance.now() - pings.get(f.id)) / 800 : 1;
+        if (pg < 1 && MOT === 'full') { cx.globalAlpha = 1 - pg; cx.beginPath(); cx.arc(tx, Y, 4 + pg * 24, 0, 7); cx.stroke(); cx.globalAlpha = 1; }
+        const P = quad(at0, ct, end, q), Z = quad(at0, ct, end, q - d * 0.01), r = f.foe ? 8 : f.n > 1 ? 7 : 5.5;
+        cx.save(); cx.translate(...P); cx.rotate(Math.atan2(Z[1] - P[1], Z[0] - P[0])); cx.shadowColor = c; cx.shadowBlur = 12;
+        cx.beginPath(); cx.moveTo(r, 0); cx.lineTo(-r * 0.8, r * 0.7); cx.lineTo(-r * 0.4, 0); cx.lineTo(-r * 0.8, -r * 0.7); cx.closePath(); cx.fill(); cx.restore();
+        cx.fillStyle = '#c9d1d9'; cx.fillText((f.n > 1 ? f.n + '× ' : '') + (f.foe ? 'na tebe' : f.to), lx, Y - 7);
+        cx.fillStyle = c; cx.fillText((back ? '↩ ' : f.stay ? '⏸ ' : '') + hmsLeft(p.left), lx, Y + 8);
+        if (f.foe) { cx.globalAlpha = 0.35 + 0.5 * p.k; cx.lineWidth = 2; cx.beginPath(); cx.arc(...at0, 28 + (1 - p.k) * 50, 0, 7); cx.stroke(); cx.globalAlpha = 1; }
+      });
+      if (pick.more) { cx.fillStyle = '#8b949e'; cx.fillText('a další ' + pick.more, 14, H - 12); }
+    };
+    // plný režim 30× za sekundu, jinak jen se sekundovým přepočtem; mimo obrazovku nebo zavřený stojí
+    const loop = (t) => {
+      if (!open || !vis || MOT !== 'full' || !pick.list.length) { on = false; return; }
+      requestAnimationFrame(loop);
+      if (t - last < 32) return;
+      last = t;
+      paint();
+    };
+    const go = () => { if (!on) { on = true; requestAnimationFrame(loop); } };
+    const fit = () => { const dpr = Math.min(2, devicePixelRatio || 1); W = box.clientWidth; H = box.clientHeight; if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; } paint(); };
+    const refresh = () => {
+      if (!open) return;
+      pick = skyPick(FLY.list, home, nowAbs(), 6);
+      const n = pick.list.length, h = n ? Math.max(104, Math.min(212, 48 + n * 30)) + 'px' : '72px';
+      put(box.style, 'height', h);
+      none.hidden = n > 0;
+      put(none, 'textContent', n ? '' : 'Z planety ' + name + ' teď nic neletí.' + (pick.away ? ' Z ostatních planet: ' + pick.away + '.' : ''));
+      const lab = 'Letový prostor planety ' + name + ': ' + pick.list.map((f) => (f.foe ? 'útok na tebe' : (f.n > 1 ? f.n + '× ' : '') + f.t + ' ' + f.to)).join(', ');
+      if (cv.getAttribute('aria-label') !== lab) cv.setAttribute('aria-label', lab);
+      [...lanes.keys()].forEach((id) => { if (!pick.list.some((f) => f.id === id)) lanes.delete(id); });
+      if (MOT === 'full' && n) go(); else paint();
+    };
+    const show = () => { box.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) { refresh(); fit(); } };
+    b.addEventListener('click', () => { open = !open; saveObj(KEY, { ...loadObj(KEY), [kind]: open }); show(); if (open) enter(box, 0, -8); });
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(box);
+    if (window.IntersectionObserver) new IntersectionObserver((x) => { vis = x[x.length - 1].isIntersecting; if (vis) refresh(); }).observe(box);
+    FLY.on.push((f, what) => { if (what === 'hit') pings.set(f.id, performance.now()); });
+    show();
+    every(1000, refresh);
+  }
+
+  // Fronty na Přehledu: obrázek se staví odspodu podle toho, kolik je hotovo
+  function jobsLive() {
+    const jobs = new Map(); // obrázek → pruh; u loděnice první pruh = kusy z celé objednávky
+    document.querySelectorAll('main [id^="overview-"][id*="-progress"]').forEach((bar) => {
+      const card = bar.closest('.border'), pic = card && card.querySelector('.confirm-form button > [class*="-icon"]');
+      if (!pic || jobs.has(pic)) return;
+      const f = el('i', 'cgp-bl');
+      pic.classList.add('cgp-rb');
+      pic.append(f);
+      jobs.set(pic, { bar, card, f, done: false });
+    });
+    const orb = document.querySelector('.overview-hero .planet-icon')?.parentElement;
+    if (orb) orb.append(el('i', 'cgp-moon'));
+    const tick = () => jobs.forEach((j) => {
+      const k = Math.min(1, (parseFloat(j.bar.style.width) || 0) / 100);
+      j.f.style.setProperty('--k', k.toFixed(4));
+      if (k >= 1 && !j.done) { j.done = true; anim(j.card, [{ boxShadow: '0 0 0 0 rgba(227,179,65,0)' }, { boxShadow: '0 0 30px 0 rgba(227,179,65,.6)', offset: 0.2 }, { boxShadow: '0 0 0 0 rgba(227,179,65,0)' }], { duration: 1000 }); }
+    });
+    tick();
+    every(1000, tick);
+  }
+
+  // Flotila: karta lodi se plní podle vybraného podílu, pruh ukazuje nosnost a po odeslání lodě odletí do lišty
+  function fleetMotion() {
+    const cards = [...document.querySelectorAll('.fleet-ship-card[data-ship-type]')].map((e) => {
+      const t = e.dataset.shipType, i = document.getElementById('ship-' + t), f = el('i', 'cgp-fk');
+      e.append(f);
+      return { e, t, i, f, max: Number(e.dataset.max) || 0, cap: Number(e.dataset.cargoUnit) || 0 };
+    }).filter((c) => c.i);
+    const grid = cards.length && cards[0].e.parentElement.parentElement;
+    if (!grid) return;
+    const cap = el('div', 'cgp-cap'), bar = el('i'), txt = el('span');
+    cap.append(bar, txt);
+    grid.append(cap);
+    const all = cards.reduce((a, c) => a + c.max * c.cap, 0), val = (c) => (typeof window.parseShipValueWithK === 'function' ? window.parseShipValueWithK(c.i.value) : parseNum(c.i.value)) || 0;
+    const draw = () => {
+      let sum = 0;
+      cards.forEach((c) => { const n = Math.min(c.max, val(c)); sum += n * c.cap; c.f.style.setProperty('--k', c.max ? n / c.max : 0); });
+      bar.style.setProperty('--k', all ? sum / all : 0);
+      put(txt, 'textContent', sum ? 'Vybrané lodě unesou ' + short(sum) : 'Vybrané lodě unesou 0');
+    };
+    const later = () => setTimeout(draw, 40); // hra doplní počty až po našem posluchači
+    ['click', 'input', 'change'].forEach((t) => document.addEventListener(t, later));
+    cards.forEach((c) => new MutationObserver(draw).observe(c.e, { attributes: true, attributeFilter: ['class'] })); // předvyplnění ze simulátoru a „Vše“
+    draw();
+    const ok = document.getElementById('send-success'), dst = document.querySelector('#fleet-bar .bi-rocket');
+    if (!ok || !dst) return;
+    new MutationObserver(() => {
+      if (ok.classList.contains('hidden')) return;
+      const a = boxOf(document.getElementById('btn-send') || ok), b = boxOf(dst), up = seenBox(b) ? mid(b, 0.2) : { x: innerWidth / 2, y: -30, s: 0.3 };
+      cards.filter((c) => val(c) > 0).slice(0, 5).forEach((c, i) => fly(el('i', 'ship-icon ' + c.t), 56, { x: a.x + a.w / 2 + (i - 2) * 46, y: a.y - 10, s: 1, o: 0 }, { ...up, o: 0.4 }, { duration: 360, delay: i * 30, easing: 'cubic-bezier(.5,0,.2,1)' }));
+      anim(document.getElementById('fleet-bar-slots'), [{ color: '#7ee787' }, {}], { duration: 500, delay: 100 });
+    }).observe(ok, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  // Piráti: radar v záhlaví, řádky přejíždějí na nové místo a po spodku řádku je vidět, jak daleko let je
+  function pirateMotion() {
+    const list = document.getElementById('pirate-list'), headr = document.querySelector('main .page-header');
+    if (!list) return;
+    const keyOf = (r) => coordKey(r.querySelector('.pr-coords')?.textContent), rowsNow = () => [...list.querySelectorAll('.pirate-row')];
+    const rad = el('div', 'cgp-rad'), beam = el('i'), dots = new Map();
+    rad.setAttribute('aria-hidden', 'true');
+    if (headr) { headr.classList.add('cgp-radh'); headr.append(rad); }
+    const sweep = () => {
+      if (MOT !== 'full') return;
+      anim(beam, [{ transform: 'rotate(0)', opacity: 1 }, { transform: 'rotate(360deg)', opacity: 1, offset: 0.9 }, { transform: 'rotate(400deg)', opacity: 0 }], { duration: 1400, easing: 'linear' });
+      dots.forEach((u) => { const a = u.a / 400; anim(u.e, [{ opacity: 0 }, { opacity: 0, offset: Math.max(0.01, a - 0.01) }, { opacity: 1, offset: Math.min(0.98, a + 0.02) }, {}], { duration: 1400, easing: 'linear' }); });
+    };
+    let old = null, first = true;
+    const flights = () => {
+      const now = nowAbs(), by = new Map();
+      FLY.list.forEach((f) => { const p = skyPos(f, now); if (!f.foe && p.st === 'out') { const k = (/spion|špion|espion/i.test(f.t || '') ? 's' : 'a') + f.to, x = by.get(k); if (!x || p.left < x.p.left) by.set(k, { p, c: f.c }); } });
+      rowsNow().forEach((r) => {
+        const c = keyOf(r);
+        [['a', '.cgp-trk', r], ['s', '.cgp-eye', r.querySelector('.spy-btn')]].forEach(([k, cls, host]) => {
+          if (!host) return;
+          const f = by.get(k + c);
+          let e = host.querySelector(cls);
+          if (!f) { if (e) e.remove(); return; }
+          if (!e) { e = el('span', cls.slice(1)); if (k === 'a') e.append(el('i')); host.append(e); host.style.position = 'relative'; }
+          e.style.setProperty('--k', f.p.k.toFixed(4));
+          if (k === 'a' && f.c) e.style.color = f.c;
+        });
+      });
+    };
+    const arrive = () => {
+      const rows = rowsNow(), far = Math.max(1, ...rows.map((r) => parseNum(r.querySelector('.pr-dist')?.textContent || '') || 0));
+      dots.clear();
+      rad.replaceChildren(beam, ...rows.map((r) => {
+        r.classList.add('cgp-pm');
+        const u = el('u', /\(t\)/.test(r.textContent) ? 't' : ''), [g, s, p] = keyOf(r).split(':').map(Number), a = ((g * 97 + s * 0.72 + p * 5) % 360 + 360) % 360 || 0, d = 8 + 34 * (parseNum(r.querySelector('.pr-dist')?.textContent || '') || 0) / far;
+        u.style.left = 46 + Math.sin(a * Math.PI / 180) * d + 'px';
+        u.style.top = 46 - Math.cos(a * Math.PI / 180) * d + 'px';
+        dots.set(keyOf(r), { e: u, a });
+        return u;
+      }));
+      if (!still()) {
+        const h = innerHeight;
+        let n = 0;
+        rows.forEach((r) => {
+          const y = boxOf(r).y, o = old && old.get(keyOf(r));
+          if (o != null) { if (Math.abs(o - y) > 1 && Math.min(o, y) < h && Math.max(o, y) > -60) anim(r, [{ transform: 'translateY(' + (o - y) + 'px)' }, { transform: 'none' }], { duration: 300 }); } // stejný pirát přejede na nové místo
+          else if ((first || old) && y < h && y > -60) enter(r, 0, 8, { delay: Math.min(n++, 12) * 18 });
+        });
+      }
+      if (first || old) sweep();
+      first = false;
+      old = null;
+      flights();
+    };
+    document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.seg-btn,[id^="pirate-hide"],#pirate-active-range')) old = new Map(rowsNow().map((r) => [keyOf(r), boxOf(r).y])); }, true);
+    list.addEventListener('pointerover', (e) => { const r = e.target.closest('.pirate-row'), k = r && keyOf(r); dots.forEach((u, c) => u.e.classList.toggle('h', c === k)); });
+    list.addEventListener('pointerleave', () => dots.forEach((u) => u.e.classList.remove('h')));
+    onPirateList(arrive);
+    every(1000, flights);
+    FLY.on.push((f, what) => {
+      if (what !== 'hit') return;
+      const r = rowsNow().find((x) => keyOf(x) === f.to);
+      if (r) anim(r, [{ backgroundColor: f.c || '#f85149' }, {}], { duration: 900 });
+    });
+  }
+
+  // Po načtení stránky: ukazatel menu přejede, planeta přeletí do záhlaví, obsah přijde po částech a čísla dojedou.
+  // Obsah se schovává jen před prvním vykreslením. Když už ho prohlížeč ukázal, zůstane na místě (jinak by bliknul).
+  function pageEnter() {
+    const main = document.querySelector('main'), paints = performance.getEntriesByType ? performance.getEntriesByType('paint') : [];
+    if (!main) return;
+    const fresh = !paints.length, tab = ses('tab'), cur = activePlanet().id, was = ses('pl');
+    ses('tab', null);
+    ses('pl', cur);
+    let dir = 0;
+    if (tab && Date.now() - tab.t < 15000) {
+      const now = [...document.querySelectorAll(tab.sel)].find(tabOn);
+      if (now) glide({ x: tab.x - scrollX, y: tab.y - scrollY, w: tab.w, h: tab.h }, now);
+      if (tab.sel !== '.nav-link') dir = tab.d;
+    }
+    const secs = [...main.children].slice(1).filter((e) => e.tagName !== 'SCRIPT' && seenBox(boxOf(e)));
+    if (fresh) {
+      secs.forEach((e, i) => { if (getComputedStyle(e).position !== 'fixed') enter(e, dir * 24, dir ? 0 : 10, { delay: Math.min(i, 8) * 35 }); });
+      [...document.querySelectorAll('main .custom-grid-item')].filter((e) => seenBox(boxOf(e))).slice(0, 36).forEach((e, i) => anim(e, [{ scale: 0.92 }, { scale: 1 }], { delay: 60 + i * 12, fill: 'backwards', duration: 260 }));
+    }
+    if (fresh) document.querySelectorAll('main h1').forEach((e) => { if (seenBox(boxOf(e))) anim(e, [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: 420, fill: 'backwards' }); });
+    document.querySelectorAll('main .construction-progress-fill').forEach((e) => anim(e, [{ transform: 'scaleX(0)', transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 600 }));
+    // čísla v záhlaví: poprvé od nuly, pak jen když se od minula změnila
+    const nums = ses('num') || {}, here = {}, before = nums[PAGE];
+    document.querySelectorAll('main .page-hud-value, main .text-lg.font-bold.tabular-nums').forEach((e, i) => {
+      here[i] = e.textContent.trim().slice(0, 40);
+      if (still() || !seenBox(boxOf(e))) return;
+      if (before && before[i] != null) rollNum(e, before[i]); else if (fresh) rollNum(e, null);
+    });
+    ses('num', { ...nums, [PAGE]: here });
+    // planeta přeletí ze seznamu do záhlaví Přehledu
+    const orb = document.querySelector('.overview-hero .planet-icon'), src = was && was !== cur && planetLinks().find((a) => planetIdOf(a) === cur)?.querySelector('.planet-icon');
+    if (orb && src && MOT === 'full') {
+      const a = boxOf(src), b = boxOf(orb);
+      if (seenBox(a) && seenBox(b)) {
+        if (fresh) anim(orb, [{ opacity: 0 }, { opacity: 0 }], { duration: 420 });
+        fly(el('span', orb.className.replace(/\S*(w|h)-\S+/g, '')), Math.round(b.w), mid(a, a.w / b.w), mid(b), { duration: 420 }, () => anim(orb, [{ scale: 1.08 }, { scale: 1 }], { duration: 260 }));
+      } else anim(orb, [{ scale: 0.7 }, { scale: 1 }], { duration: 320 });
+    }
+    // suroviny proti minulé stránce: o co přibylo víc než z výroby (přílet), nebo co se utratilo
+    const live = () => { const l = liveRes(); return { pid: cur, t: nowAbs(), v: RES.map((k) => l[k] || 0) }; };
+    if (!Object.keys(liveRes()).length) return; // stránka bez živých zásob: nula by se příště ukázala jako přílet
+    const o = ses('res'), n = live();
+    if (o && o.pid === cur && Array.isArray(o.v) && n.t >= o.t) {
+      const sum = {};
+      RES.forEach((k, i) => { const made = ((window.RESOURCE_FILL && window.RESOURCE_FILL[k]?.rate) || 0) * (n.t - o.t) / 36e5, d = n.v[i] - o.v[i]; const x = d > 0 ? d - made : d; if (Math.abs(x) > Math.max(1000, o.v[i] * 1e-4, made * 0.5)) sum[k] = x; });
+      if (Object.keys(sum).length) resChip(sum, RES.some((k) => sum[k] > 0));
+    }
+    ses('res', n);
+    addEventListener('pagehide', () => { if (!FLY.landed) ses('res', live()); });
+  }
+
+  // ---------- Návrat po odeslání (1.65.0) ----------
+  // Hra po úspěšném odeslání sama za půl vteřiny znovu načte Flotilu. Doplněk místo ní otevře další krok; nic neodesílá.
+  // Odkud jsem přišel, pozná z document.referrer; drží se jen v téhle kartě a jen dokud jsem ve Flotile nebo v simulátoru.
+  function backTrack() {
+    const from = (() => { try { const u = new URL(document.referrer); return u.origin === location.origin && u.pathname.split('/')[1] === UNI ? u : null; } catch (e) { return null; } })();
+    const page = from ? from.pathname.split('/').slice(2).join('/') : '', t = ses('back');
+    if (PAGE === 'fleet' || PAGE === 'combat-simulator') {
+      const q = new URLSearchParams(location.search), c = q.get('galaxy') ? ['galaxy', 'system', 'position'].map((k) => parseInt(q.get(k), 10) || 0).join(':') : '';
+      const old = page === 'fleet' && c && t && t.c && t.c !== c; // z Flotily odkazem na jiný cíl: starý návrat neplatí
+      const keep = page === 'notifications' ? { url: from.pathname + from.search, y: ses('ny') || 0 } : (page === 'fleet' || page === 'combat-simulator') && !old ? t || {} : {};
+      ses('back', PAGE === 'fleet' ? { ...keep, c: c || keep.c } : { ...keep, sim: 1 });
+      return;
+    }
+    if (PAGE === 'notifications') {
+      if (t && t.ret && t.y > 0) setTimeout(() => scrollTo(0, t.y), 0); // zpět na stejné místo seznamu
+      addEventListener('pagehide', () => ses('ny', Math.round(scrollY)));
+    }
+    if (t) ses('back', null);
+  }
+  // Kolik recyklátorů na cíl ještě poslat; fleet = útok, který právě odesílám. n null = nejde spočítat
+  const recFor = (c, fleet) => {
+    const fly = flyTo(c, nowAbs()), spy = /:16$/.test(c) ? aliSpy(c) : loadObj(SPYDB_KEY)[c];
+    let last = null;
+    try { last = JSON.parse(sessionStorage.getItem('cgp-simlast:' + UNI)); } catch (e) { /* bez simulace */ }
+    // počet ze simulace stejného cíle má přednost: je to číslo, které hráč viděl
+    const sim = last && Array.isArray(last.target) && last.target.join(':') === c && Date.now() - last.t < 72e5 && last.rec > 0 ? Math.ceil(last.rec) : 0;
+    // první vlna už dopadla: další je jen pro kořist, flotila obránce v bitvě nebude
+    const hit = attackStatus(c).back > 0, rows = hit ? fleetRows().filter((f) => f.to === c && isRecRow(f) && !f.ally) : [];
+    const been = rows.some((f) => f.back && f.cargo > 0 && !rows.some((x) => !x.back && x.id === f.id)); // vracejí se s troskami
+    const d = debrisRec(spy, loadObj(UNITS_KEY), SHIP_EXTRA, fly.first ? meIn(fly.first, c) : fleet && !hit ? { fleet, tech: loadObj(TECH_KEY) } : null, debRate(c).full);
+    // u hráče zpráva zná jen trosky, které tam už leží; co přibude z bitvy, řekne až simulace
+    const npc = !!spy && !!(spy.pir || spy.post || spy.ali), all = sim || (npc || !(fleet || fly.atk) ? d.n : 0);
+    return { n: been ? 0 : all > 0 || (npc && !d.debris) ? Math.max(0, all - fly.recN) : null, been, on: fly.recN, atk: fly.atk };
+  };
+  function backFlow() {
+    const ind = document.getElementById('step-indicator'), rec = document.getElementById('ship-recycler');
+    if (!ind || typeof window.sendFleet !== 'function') return;
+    const q = new URLSearchParams(location.search), tok = ses('back') || {};
+    const linked = /^(attack|harvest)$/.test(q.get('mission') || ''); // cíl přišel odkazem, ne ručně z menu
+    const at = () => ['galaxy', 'system', 'position'].map((k) => parseInt(document.getElementById('target-' + k)?.value, 10) || 0).join(':');
+    const mis = () => { let m = ''; try { m = selectedMission; } catch (e) { /* hra proměnnou nemá */ } return m || q.get('mission') || ''; }; // eslint-disable-line no-undef
+    let stay = false;
+    const plan = () => {
+      const c = at(), m = mis(), fleet = m === 'attack' ? window.getSelectedShips() : null, r = recFor(c, fleet);
+      const left = (Number(rec?.dataset.max) || 0) - ((fleet && fleet.recycler) || 0);
+      const go = stay || !linked ? '' : backPlan({ mission: m, map: /:16$/.test(c), msg: !!tok.url, sim: !!tok.sim, sent: tok.sent === c || r.atk > 0, need: r.n, have: left });
+      return { c, m, r, left, go };
+    };
+    const box = el('div', 'cgp-back'), txt = el('span'), warn = el('span', 'w'), fill = el('button', '', 'Vyplnit'), no = el('button', '', 'Zůstat ve Flotile');
+    fill.type = no.type = 'button';
+    box.setAttribute('role', 'status');
+    box.append(txt, warn, fill, no);
+    ind.before(box);
+    const END = { home: 'Přehled', msg: 'Zprávy', sim: 'Simulátor a útok' };
+    const have = () => (typeof window.parseQtyK === 'function' ? window.parseQtyK(rec.value) : parseNum(rec.value)) || 0;
+    let p = null;
+    const draw = () => {
+      p = plan();
+      const { r, m, left, go } = p, harv = m === 'harvest', want = Math.min(r.n || 0, left);
+      const end = END[go] || (go === 'rec' ? 'recyklátory → ' + (/:16$/.test(p.c) ? END.home : END.msg) : '');
+      const cnt = r.n === null ? 'Počet recyklátorů neznám, chybí špionáž nebo simulace cíle.' : r.n ? 'Potřeba ' + fmt(r.n) + ' recyklátorů' + (r.on ? ' (další ' + fmt(r.on) + ' už letí)' : '') + (r.n > left ? ', na planetě ' + fmt(left) : '') + '.' : r.been ? 'Recyklátory už tu trosky sebraly.' : r.on ? 'Recyklátorů už letí dost.' : 'Podle špionáže tu trosky nebudou.';
+      box.hidden = !harv && !go;
+      put(txt, 'textContent', (harv || go ? cnt + ' ' : '') + (end ? 'Po odeslání: ' + end : ''));
+      fill.hidden = !harv || !rec || !want || have() === want;
+      no.hidden = !go;
+      late();
+    };
+    // recyklátory, které doletí před bitvou, se vrátí prázdné
+    const late = () => {
+      const f = p && p.m === 'harvest' && p.r.atk ? parseClock(document.getElementById('info-flight-time')?.textContent || '') : 0;
+      const s = f > 0 ? Math.ceil((p.r.atk - nowAbs()) / 1000 - f) : 0;
+      put(warn, 'textContent', s > 0 ? '⏱ Dorazily by před bitvou, počkej ještě ' + durText(s) + '.' : '');
+    };
+    fill.addEventListener('click', () => { rec.value = fmt(Math.min(p.r.n, p.left)); if (typeof window.updateShipCardState === 'function') window.updateShipCardState('recycler'); draw(); });
+    no.addEventListener('click', () => { stay = true; draw(); });
+    let tm = 0;
+    ['click', 'input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (!box.contains(e.target)) { clearTimeout(tm); tm = setTimeout(draw, 250); } }));
+    setTimeout(draw, 0); // až hra vyplní lodě a cíl z odkazu
+    every(1000, late);
+
+    const orig = window.sendFleet;
+    window.sendFleet = async function () {
+      let s = null;
+      try { s = plan(); } catch (e) { console.warn('[CozmoGame Plus]', e); }
+      const out = await orig.apply(this, arguments), ok = document.getElementById('send-success');
+      if (s && s.go && !stay && ok && !ok.classList.contains('hidden')) {
+        const url = { home: '/' + UNI, msg: tok.url, sim: '/' + UNI + '/combat-simulator', rec: harvHref(activePlanet().id, s.c, Math.min(s.r.n || 0, s.left)) }[s.go];
+        ses('back', { ...tok, c: s.c, sent: s.m === 'attack' ? s.c : tok.sent, ret: s.go === 'msg' });
+        setTimeout(() => { location.href = url; }, 500); // časovač hry vznikl dřív a běží stejně dlouho, takže platí tahle adresa
+      }
+      return out;
+    };
+  }
 
   const run = (f) => { try { f(); } catch (e) { console.warn('[CozmoGame Plus]', e); } };
   if (PAGE === 'empire') run(empire); // ukládá data planet vždy, řádky „plný za“ jen se zapnutým „empire“
@@ -10852,4 +12008,17 @@
     if (inGame) run(radceUi); // po watch() (kapsle .cgp-tb) a po sběru dat
   }
   if (inGame && isOn('side')) run(sidePanels); // až po sběru dat (Přehled, Impérium, špionáž)
+  // Pohyb až nakonec: hýbe hotovou stránkou, nic na ní nepočítá
+  if (inGame) run(hello);
+  run(motionBase);
+  run(cursorFx);
+  run(motionAll);
+  if (inGame) run(flightsLive);
+  if (inGame && isOn('sky')) run(sky);
+  if (inGame && PAGE === '') run(jobsLive);
+  if (inGame && isOn('back')) run(backTrack);
+  if (inGame && PAGE === 'fleet' && isOn('back')) run(backFlow);
+  if (inGame && PAGE === 'fleet') run(fleetMotion);
+  if (inGame && PAGE === 'pirates') run(pirateMotion);
+  if (inGame) run(pageEnter);
 })();

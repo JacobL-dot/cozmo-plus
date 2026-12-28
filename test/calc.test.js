@@ -608,7 +608,10 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
 
 // FS bez fronty (1.17.0): skutečná výzkumná fronta 22. 11. 2026 (8 čekajících položek z 8:449:10)
 {
-  const { queueNeed, fsCargo } = require('../cozmo-plus.user.js');
+  const { queueNeed, queueAt, fsCargo } = require('../cozmo-plus.user.js');
+  assert.strictEqual(queueAt('Zahájeno z planety Alfa [1:2:3]', null), 'Alfa [1:2:3]');
+  assert.strictEqual(queueAt(null, '<span>Kov</span><span>1.000</span><span>Planeta</span><span class="v">A &amp; B [2:3:4]</span>'), 'A & B [2:3:4]');
+  assert.strictEqual(queueAt(null, '<span>Kov</span>'), '');
   const at = '8:449:10';
   const items = [['astrophysics', 13], ['ship_reaper', 12], ['ship_destroyer', 12], ['ship_death_star', 11], ['ship_death_star', 12], ['ship_battlecruiser', 12], ['ship_battleship', 12], ['ship_recycler', 12]].map(([type, lvl]) => ({ type, lvl, at }));
   // cena další úrovně za frontou ze stránky hry (měřítko 1 = vzorec sedí)
@@ -2706,3 +2709,105 @@ console.log('OK – hvězdné mapy: další krok, čas do konce, pirátské slot
   assert.deepStrictEqual(haulShips(5, 0, 10, 0), { need: 0, n: 0 }, 'neznámá nosnost');
 }
 console.log('OK – převoz: zápis množství a přesný počet lodí');
+
+// pohyb a letový prostor (1.65.0): odkud a jak daleko loď je, co se vejde na mapu, kdo má animace vypnuté v systému
+{
+  const { motMode, skyFlights, skyPick, skyPos } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual([motMode(undefined, false), motMode(undefined, true), motMode('full', true), motMode('nesmysl', true)], ['full', 'off', 'full', 'off']);
+  const mine = new Set(['1:1:1', '2:2:2']), T0 = 1e12;
+  const row = (id, back, at, o) => ({ id, back, at, from: '1:1:1', to: '1:9:9', mission: 'Útok', color: 'red', atk: true, cargoRes: { metal: 5, crystal: 0, deuterium: 0 }, ...o });
+  // tam za 60 s, zpět za 160 s → jedna cesta trvá 100 s, takže odstartoval před 40 s
+  const a = skyFlights([row('a', false, T0 + 60e3), row('a', true, T0 + 160e3)], mine, {}, T0);
+  assert.strictEqual(a.list.length, 1, 'dva řádky lišty = jeden let');
+  assert.strictEqual(a.list[0].s, T0 - 40e3);
+  assert.deepStrictEqual(skyPos(a.list[0], T0), { st: 'out', k: 0.4, left: 60e3 });
+  assert.deepStrictEqual(skyPos(a.list[0], T0 + 110e3), { st: 'back', k: 0.5, left: 50e3 }, 'po dopadu letí domů bez načtení stránky');
+  assert.strictEqual(skyPos(a.list[0], T0 + 161e3).st, 'done');
+  // po načtení stránky už je v liště jen návrat: doba letu z paměti, bez ní se počítá od prvního spatření
+  const b = skyFlights([row('a', true, T0 + 160e3)], mine, a.seen, T0 + 110e3);
+  assert.strictEqual(skyPos(b.list[0], T0 + 110e3).k, 0.5);
+  const c = skyFlights([row('x', true, T0 + 100e3)], mine, {}, T0);
+  assert.strictEqual(skyPos(c.list[0], T0).k, 1);
+  assert.strictEqual(skyPos(skyFlights([row('x', true, T0 + 100e3)], mine, c.seen, T0 + 50e3).list[0], T0 + 50e3).k, 0.5);
+  // právě odeslaná expedice s držením na místě: start nikdy není v budoucnu; doletělý řádek nespadne
+  assert.ok(skyFlights([row('e', false, T0 + 100e3), row('e', true, T0 + 110e3)], mine, {}, T0).list[0].s <= T0);
+  assert.strictEqual(skyPos(skyFlights([row('d', false, T0 - 5)], mine, {}, T0).list[0], T0).st, 'done');
+  // paměť drží jen lety z lišty
+  assert.deepStrictEqual(Object.keys(skyFlights([row('b', true, T0 + 1)], mine, a.seen, T0).seen), ['b']);
+  // mapa: nepřítel první, hromadná expedice jednou s počtem, let z jiné planety a cizí let ACS ne
+  const exp = [1, 2, 3].map((i) => row('m' + i, false, T0 + 30e3 + i, { to: '1:1:16', mission: 'Expedice', atk: false }));
+  const foe = row('n', false, T0 + 500e3, { from: '5:5:5', to: '1:1:1' });
+  const L = skyFlights([...exp, foe, row('j', false, T0 + 9e3, { from: '2:2:2' }), row('s', false, T0 + 9e3, { from: '7:7:7', ally: true }), null], mine, {}, T0).list;
+  const p = skyPick(L, '1:1:1', T0, 6);
+  assert.deepStrictEqual(p.list.map((f) => [f.foe, f.to, f.n]), [[true, '1:1:1', 1], [false, '1:1:16', 3]]);
+  assert.strictEqual(p.away, 1);
+  assert.deepStrictEqual([skyPick(L, '1:1:1', T0, 1).list.length, skyPick(L, '1:1:1', T0, 1).more], [1, 3], 'co se nevejde, se sečte');
+  assert.deepStrictEqual(skyPick([], '1:1:1', T0, 6), { list: [], more: 0, away: 0 });
+}
+console.log('OK – letový prostor: poloha lodí, seskupení, nepřítel, režim pohybu');
+
+// Návrat po odeslání (1.65.0)
+{
+  const { backPlan } = require('../cozmo-plus.user.js'), p = (o) => backPlan({ mission: 'attack', map: false, msg: true, sim: true, sent: false, need: 5, have: 9, ...o });
+  assert.strictEqual(p({}), 'rec');
+  assert.strictEqual(p({ need: null }), 'rec'); // počet neznám: otevřít Sběr trosek, doplní hráč
+  assert.strictEqual(p({ need: 0 }), 'msg'); // recyklátory už letí nebo nebude co sbírat
+  assert.strictEqual(p({ have: 0 }), 'msg');
+  assert.strictEqual(p({ map: true }), 'rec');
+  assert.strictEqual(p({ map: true, msg: false, need: 0 }), 'home');
+  assert.strictEqual(p({ mission: 'harvest', sent: true }), 'msg');
+  assert.strictEqual(p({ mission: 'harvest', sent: true, map: true }), 'home');
+  assert.strictEqual(p({ mission: 'harvest' }), 'sim'); // recyklátory napřed, útok zbývá
+  assert.strictEqual(p({ mission: 'harvest', sim: false }), 'msg');
+  assert.strictEqual(p({ msg: false }), '');
+  assert.strictEqual(p({ mission: 'transport' }), '');
+  console.log('OK – návrat po odeslání: recyklátory, zprávy, Přehled');
+}
+
+// Přílet surovin se připíše do počítadla hry (1.65.0). Počítadlo jako ve hře: nad stropem se výroba od načtení nepočítá.
+{
+  const { landRes } = require('../cozmo-plus.user.js');
+  const run = (base, cap, made, add) => { const b = { metal: base }; landRes({ metal: add, crystal: 0 }, () => ({ metal: b.metal >= cap ? b.metal : Math.min(b.metal + made, cap) }), (k, d) => { b[k] = (b[k] || 0) + d; }); return b; };
+  assert.deepStrictEqual(run(100, 1000, 50, 200), { metal: 300 }); // vejde se, výroba běží dál (300 + 50)
+  assert.deepStrictEqual(run(5000, 1000, 50, 200), { metal: 5200 }); // sklad už byl plný
+  assert.deepStrictEqual(run(900, 1000, 50, 200), { metal: 1150 }); // přelilo se: 950 + 200
+  assert.deepStrictEqual(run(100, 1000, 50, 0), { metal: 100 });
+  landRes({ metal: 5 }, () => ({}), () => assert.fail('bez živých zásob nic nepřipisovat'));
+  console.log('OK – přílet surovin se připíše hned');
+}
+
+// Zpráva po instalaci a aktualizaci, výběr kurzoru (1.65.0)
+{
+  const { helloKind, curKind, NEWS } = require('../cozmo-plus.user.js'), src = require('fs').readFileSync(require('path').join(__dirname, '../cozmo-plus.user.js'), 'utf8');
+  assert.strictEqual(helloKind('1.65.3', '', false), 'new');
+  assert.strictEqual(helloKind('1.65.3', '0', true), 'new'); // uvítání ještě nezavřel, data už tu jsou
+  assert.strictEqual(helloKind('1.65.3', '', true), 'upd'); // starší verze zprávu neměla
+  assert.strictEqual(helloKind('1.65.10', '1.65.9', true), 'upd');
+  assert.strictEqual(helloKind('1.65.3', '1.65.3', true), '');
+  assert.strictEqual(helloKind('1.65.3', '1.66.0', true), ''); // návrat ke starší verzi
+  assert.strictEqual(helloKind('', '', false), '');
+  assert.strictEqual(NEWS.v, /@version\s+(\S+)/.exec(src)[1], 'nová verze: přepiš větu v NEWS');
+  assert.ok(NEWS.t.length < 220 && NEWS.t.split(/[.!] /).length <= 2, 'jen jedna až dvě věty');
+  assert.deepStrictEqual(['ship', 'game', 'x', null].map(curKind), ['ship', 'game', 'act', 'act']);
+  console.log('OK – zpráva po instalaci a aktualizaci, výběr kurzoru');
+}
+
+// Počet položek ve frontě (1.65.0): údaj stránky má přednost, paralelní fronty = null
+{
+  const { queueTotal } = require('../cozmo-plus.user.js');
+  assert.deepStrictEqual([['Stavební fronta', 3], ['Stavební fronta', 0], ['Fronta 2 / 10', undefined], ['Fronta 2 / 10', 3], ['Paralelní fronty Fronta 1', undefined], ['', NaN]].map((x) => queueTotal(...x)), [3, 0, 2, 3, null, null]);
+  console.log('OK – počet položek ve frontě');
+}
+
+// Pohyb do všeho (1.65.0)
+{
+  const { valMoved, lastSec, icoKind, ICON } = require('../cozmo-plus.user.js');
+  // Widgety (1.65.0): pohybem se ukáže jen skutečná změna, ne běžící odpočet
+  assert.deepStrictEqual([['2', '3'], ['klid', 1e12], [1e12, 1e12 + 9000], ['1 teď', '2 teď'], ['1 stojí', '2 stojí'], ['3,1B', '2B']].map((x) => valMoved(...x)), [true, true, true, true, true, true]);
+  assert.deepStrictEqual([[undefined, '3'], [null, '3'], ['3', '3'], [1e12, 1e12 + 900], ['za 12 min', 'za 11 min'], ['1,2 h', '35 min'], ['1:05:10', '0:59']].map((x) => valMoved(...x)), [false, false, false, false, false, false, false]);
+  assert.deepStrictEqual(['5s', '0m 5s', '0h 0m 09s', '00:00:10', '0:01', ' 3s '].map(lastSec), [5, 5, 9, 10, 1, 3]);
+  assert.deepStrictEqual(['1m 5s', '11s', '00:00:11', '01:00:05', '0s', '5', '5h', 'Arrived', '', '1:05'].map(lastSec), Array(10).fill(0));
+  assert.deepStrictEqual(['bi bi-gear-fill', 'bi bi-rocket', 'bi bi-chevron-down', 'bi bi-arrow-right', 'bi bi-chevron-left', 'bi bi-bell-fill', 'ship-icon reaper', ''].map(icoKind), ['spin', 'up', 'down', 'right', 'left', 'ring', 'pop', 'pop']);
+  assert.ok(['spin', 'up', 'down', 'right', 'left', 'ring', 'pop'].every((k) => ICON[k].length > 2));
+  console.log('OK – pohyb do všeho: odpočty a ikony');
+}

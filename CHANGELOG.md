@@ -1,5 +1,19 @@
 # Changelog – CozmoGame Plus
 
+## 1.65.0 – 2026-12-28
+- **Hra se hýbe.** Záložky přejíždějí, okna, karty a řádky přijíždějí za sebou, čísla dojedou na svou hodnotu a okna se při zavření rozplynou. Ikona pod myší se pohne podle toho, co znázorňuje: raketa vzlétne, ozubené kolo se otočí. Posledních deset vteřin odpočtu tepe.
+- **Widgety taky.** Nové číslo poskočí, nový řádek přijede a rozsvítí se, okénko vyroste z ikony, na kterou klikneš. Co se nezměnilo, stojí. Při útoku na tebe se widget zatřese a tepe červeně.
+- **Letový prostor.** Pod lištou Pohyby flotil vidíš lety z otevřené planety: kam letí, kde právě jsou a kdy dorazí. Na Přehledu je otevřený, jinde ho otevřeš tlačítkem v liště.
+- **Příchozí útok:** okraj obrazovky zčervená a s blížícím se dopadem sílí. Napadená planeta v seznamu bliká.
+- **Flotila, Piráti a Přehled:** karta lodi se plní podle toho, kolik lodí vybereš, a dole vidíš, kolik unesou. Piráti mají v záhlaví malý radar a u napadených čáru letu. Obrázek ve frontě se staví podle toho, kolik je hotovo.
+- **Kurzor Podle akce:** u šipky vidíš, jestli klik otevře útok, špionáž, sběr trosek, simulaci, nebo flotilu odešle. Na výběr je i Kometa, Stíhačka, Zaměření nebo obyčejný kurzor. Kliknutí má animaci všude.
+- **Útok → recyklátory → zpátky do zpráv.** Když otevřeš útok ze zpráv (rovnou, nebo přes simulátor) a odešleš ho, otevře se Sběr trosek na stejný cíl s vyplněnými recyklátory. Po jejich odeslání se vrátíš do zpráv na stejné místo. U hvězdné mapy skončíš na Přehledu. Odesíláš vždy ty. Tlačítko „Zůstat ve Flotile“ návrat jednou vynechá, úplně ho vypneš v Nastavení CG+ → Flotila → Návrat po odeslání.
+- **Kolik recyklátorů poslat, uvidíš přímo ve Flotile:** potřebný počet, kolik jich už letí, a varování, když by dorazily před bitvou. Když je pošleš jako první, vrátíš se do simulátoru, který si útok pamatuje.
+- **Krátká zpráva po instalaci a po aktualizaci:** jedna až dvě věty, co doplněk umí nebo co je nového. Zavřeš ji tlačítkem Rozumím.
+- **Nastavení CG+ → Lišta a panely:** Pohyb Plný, Úsporný nebo Vypnutý, Kurzor, Letový prostor a červený okraj zvlášť. Když máš pohyb omezený v systému, doplněk to respektuje.
+- **Oprava: „volné“ suroviny zase počítají s celou frontou.** Hra změnila stránky Budovy a Výzkum, doplněk na nich čekající položky nenašel a ukazoval otazník nebo starý údaj. Stejný údaj používá Max v Budovách, Výzkumu, Loděnici a Obraně i „Max bez fronty“ ve Flotile.
+- **Oprava: po příletu flotily se zásoby hned zvýší.** Dřív číslo nahoře zůstalo staré, dokud jsi stránku neobnovil.
+
 ## 1.64.0 – 2026-12-28
 - **Flotila: ✎ Zadat suroviny.** Pod loděmi napíšeš, kolik kovu, krystalu a deuteria chceš poslat (jde i 500k, 20M nebo 1,5B), a vybereš, čím: malé a velké nákladní, recyklátory, Pathfinder nebo Prospektor. U každé lodi vidíš přesný počet. Když jeden typ nestačí, doplníš zbytek dalším. Náklad se vyplní i ve druhém kroku, odesíláš ty.
 - **Stránka Piráti bez žebříčku 💰 Nejvýnosnější vyšpehovaní piráti.** Všechno potřebné je ve zprávách ze špionáže. S ním zmizelo i tlačítko „Vyřadit piráta“ v okně falangy, které patřilo jen k němu. Doba letu u pirátů a widget Nejlepší piráti zůstávají.
