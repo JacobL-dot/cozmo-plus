@@ -38,7 +38,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 
 | Kde | Co |
 |---|---|
-| Horní lišta | Odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⚠ útok, ✈ přílet flotily, 🔊 zvuk, 💬 Discord, ⬆ nová verze (každé jde vypnout) |
+| Horní lišta | Název CozmoGame (klik = lobby), Wiki a Pravidla jako ikony, odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⚠ útok, ✈ přílet flotily (když ho neukazuje boční panel), 🔊 zvuk (když je vypnutý nebo letí útok), ⬆ nová verze (každé jde vypnout) |
 | Seznam planet vpravo | Lišta ⚙ ⟳ 🏗 ? (nastavení, aktualizace jedním klikem), kompaktní seznam (vejde se víc planet), kov · krystal · deuterium každé planety, odpočty 🏗 stavby a 🚀 loděnice, 🔬 výzkum v záhlaví |
 | Detail stavby | ➕ Do plánu, ▾ na více planet (cena podle úrovně každé planety) |
 | Seznam planet → 📋 | Plán planety: co chybí, odkud poslat (🚚 předvyplněný Transport), Poslat vše, 🏗 Postavit |

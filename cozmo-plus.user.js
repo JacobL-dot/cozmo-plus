@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.68.0
+// @version      1.69.0
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -1130,7 +1130,7 @@
   // had = doplněk už tu má data, takže nejde o novou instalaci.
   const helloKind = (ver, seen, had) => (!ver || seen === ver ? '' : seen === '0' || (!seen && !had) ? 'new' : !seen || verNewer(seen, ver) ? 'upd' : '');
   // Jedna až dvě věty o tom, co je nového. Test hlídá, že se při vydání nové verze přepsaly.
-  const NEWS = { v: '1.68.0', t: 'Statistiky ukazují zisk, ztráty, lodě i doly v jednom velkém okně a dny vybereš v kalendáři. Letový prostor má nový vzhled a letící útoky vidíš na každé stránce.' };
+  const NEWS = { v: '1.69.0', t: 'Nahoře v menu jsou místo loga dnešní Statistiky, název CozmoGame je vlevo nahoře a vede do lobby. Horní lišta ukazuje jen to, co jinde nevidíš.' };
   const motMode = (v, reduced) => (['full', 'eco', 'off'].includes(v) ? v : reduced ? 'off' : 'full');
   // Lety z lišty jako úseky { s = start, go = dopad, back = návrat }. Start lišta nezná: tam a zpět je stejná doba, takže start = dopad − (návrat − dopad).
   // Kdo má jen jeden řádek (vracející se flotila, nepřítel), bere uloženou dobu, jinak čas, kdy ho doplněk viděl poprvé.
@@ -2677,7 +2677,7 @@
     .cgp-atkbar{margin-top:8px;background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:4px 8px 6px;font-size:11px;color:#c9d1d9}
     .cgp-atkbar-h{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:#8b949e;min-height:20px}.cgp-atkbar-h b{color:#f0f6fc}
     .cgp-atkbar-h input{width:46px;padding:0 3px;background:#161b22;border:1px solid #30363d;border-radius:4px;color:#f0f6fc;font-size:11px}
-    .cgp-atkbar-off{padding:0;border:0;background:none}.cgp-atkbar-off .cgp-atk-chip{margin-top:0}.cgp-atkbar-cs{display:flex;flex-wrap:wrap;gap:4px 6px;padding:2px 0}.cgp-atkbar-cs .cgp-atkbar-go{padding:0 2px;border:0}.cgp-atk-chip.cgp-atk-due{background:#3fb950;border-color:#3fb950;color:#0d1117}
+    .cgp-atkbar-cs{display:flex;flex-wrap:wrap;gap:4px 6px;padding:2px 0}.cgp-atkbar-cs .cgp-atkbar-go{padding:0 2px;border:0}.cgp-atk-chip.cgp-atk-due{background:#3fb950;border-color:#3fb950;color:#0d1117}
     .cgp-atkbar-sc{position:relative;height:13px;margin:2px 140px 0 128px;font-size:10px;color:#8b949e}.cgp-atkbar-sc span{position:absolute;transform:translateX(-50%);white-space:nowrap}
     .cgp-atkbar-l{display:grid;grid-template-columns:120px 1fr 132px;gap:8px;align-items:center;height:26px}
     .cgp-atkbar-lb{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cgp-atkbar-lb b{color:#f0f6fc}
@@ -2964,19 +2964,20 @@
     @media (prefers-reduced-motion:reduce){.cgp-ret,.cgp-ret.ring .cgp-ret-x{animation:none}}
     .cgp-watch-x{position:absolute;top:6px;right:8px;background:none;border:0;color:#8b949e;font-size:16px;cursor:pointer;min-width:24px;min-height:24px}
     .cgp-watch-x:hover,.cgp-watch-x:focus-visible{color:#fff}
+    #cgp-name{font-weight:600;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#e6edf3;white-space:nowrap}#cgp-name:hover,#cgp-name:focus-visible{color:#79c0ff}.cgp-top>a{position:relative}.cgp-top>a::after{content:"";position:absolute;inset:-9px -5px}.cgp-top>a>i+span{display:none}
+    @media(max-width:640px){.cgp-top{gap:9px!important}#cgp-name{font-size:12px;letter-spacing:.04em}.cgp-ver,.cgp-atkon>:last-child>:last-child{display:none}}@media(max-width:359px){#cgp-name span{display:none}}
     .cgp-tb{display:flex;align-items:center;gap:6px;min-width:0}
     .cgp-tb button{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-family:inherit;font-variant-numeric:tabular-nums;color:#8b949e;background:#0d1117;border:1px solid #30363d;border-radius:999px;padding:1px 9px;min-height:22px;cursor:pointer;white-space:nowrap}
     .cgp-tb button[hidden]{display:none}
     .cgp-tb button:hover,.cgp-tb button:focus-visible{color:#e6edf3;border-color:#484f58}
     .cgp-tb .off{opacity:.55}
     .cgp-tb .soon{color:#e3b341;border-color:#6b5316}
-    .cgp-tb .dc i{color:#3fb950;font-style:normal}
     .cgp-tb .upd{color:#f0883e;border-color:#9e5b1f}
     .cgp-dot.upd{background:#f0883e;box-shadow:0 0 6px #f0883e}
     .cgp-tb .atk,.cgp-tb .atk:hover{color:#fff;background:#3d1214;border-color:#f85149;animation:cgp-tb-pulse 1.2s ease-in-out 10}
     @keyframes cgp-tb-pulse{50%{box-shadow:0 0 0 3px rgba(248,81,73,.25)}}
     @media (prefers-reduced-motion:reduce){.cgp-tb .atk{animation:none}}
-    @media (max-width:1100px){.cgp-tb .snd,.cgp-tb .dc{display:none}}
+    @media (max-width:1100px){.cgp-tb .snd{display:none}}
     @media (max-width:860px){.cgp-tb .fl{display:none}}
     .cgp-tb .radce{display:inline-block;max-width:340px;overflow:hidden;text-overflow:ellipsis}
     .cgp-tb .radce.go{color:#7ee787;border-color:rgba(63,185,80,.55);background:rgba(63,185,80,.14);font-weight:600}
@@ -3186,7 +3187,8 @@
     .cgp-tgt-me b{color:var(--c-primary,#58a6ff)}
     .cgp-atk{margin-top:8px}
     .cgp-atk-h{display:flex;align-items:center;gap:8px}.cgp-atk-tg{margin-left:auto;background:none;border:0;color:#8b949e;cursor:pointer;font-size:11px;padding:0 4px}.cgp-atk-tg~.cgp-atk-tg{margin-left:0}.cgp-atk-tg:hover{color:#f0f6fc}
-    .cgp-atk-chip{margin-top:8px;background:#161b22;border:1px solid #f85149;border-radius:12px;color:#f85149;cursor:pointer;font-size:12px;font-weight:600;padding:2px 10px;font-variant-numeric:tabular-nums}
+    .cgp-atks{display:flex;gap:6px;min-width:0}main .cgp-atks{flex-wrap:wrap}main .cgp-atks:has(>:not([hidden])){margin-bottom:8px}
+    .cgp-atk-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#161b22;border:1px solid #f85149;border-radius:12px;color:#f85149;cursor:pointer;font-size:12px;font-weight:600;padding:2px 10px;font-variant-numeric:tabular-nums}
     .cgp-atk-chip b{font-weight:inherit}#cgp-atk+*{margin-top:8px}@media(max-width:1023px){.cgp-atk-tg{min-height:36px;padding:0 10px}.cgp-atk-chip{min-height:36px;border-radius:18px;padding:2px 14px}}
     .cgp-atk[hidden],.cgp-atk-chip[hidden]{display:none}.cgp-atk-cl{display:none}.cgp-atk.cgp-atk-min:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}.cgp-atk-min .cgp-atk-r{display:none}.cgp-atk-min .cgp-atk-cl{display:contents}.cgp-atk-min .page-hud-label{flex:1 0 100%;margin:0}
     .cgp-atk-c{white-space:nowrap;font-size:11.5px;border:1px solid rgba(248,81,73,.55);border-radius:10px;padding:1px 8px;font-variant-numeric:tabular-nums}
@@ -3413,9 +3415,9 @@
     .cgp-lay-ghost>.cgp-lay-bar>.cgp-lay-note{display:inline}
     /* Simulátor (1.15.0): zapnuté „Bojové“ a běžící hledač */
     /* Statistiky (1.11.0) */
-    .cgp-stc{display:block;width:calc(100% - 16px);margin:10px 8px;padding:8px;background:var(--c-dark-800,#161b22);border:1px solid var(--c-dark-500,#30363d);border-radius:6px;cursor:pointer;text-align:left;color:inherit;font:inherit}
+    .cgp-stc{flex:none;display:block;width:calc(100% - 12px);margin:6px;padding:6px;background:var(--c-dark-800,#161b22);border:1px solid var(--c-dark-500,#30363d);border-radius:6px;cursor:pointer;text-align:left;color:inherit;font:inherit}
     .cgp-stc:hover,.cgp-stc:focus-visible{border-color:var(--c-primary,#58a6ff)}
-    .cgp-stc-t{text-align:center;color:var(--c-primary,#58a6ff);font-weight:700;font-size:12px;margin-bottom:6px}
+    .cgp-stc-t{padding-left:3px;white-space:nowrap;color:var(--c-primary,#58a6ff);font-weight:700;font-size:12px;margin-bottom:6px}
     .cgp-stc-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
     .cgp-stc-g>span{background:var(--c-dark-900,#0d1117);border:1px solid var(--c-dark-600,#21262d);border-radius:4px;padding:3px 2px;text-align:center;font:600 11px ui-monospace,monospace;white-space:nowrap;overflow:hidden}
     .cgp-stc-g small{display:block;font:10px system-ui,sans-serif;color:var(--c-dark-400,#484f58)}
@@ -3711,7 +3713,7 @@
       ['spy', 'Tabulka špionáže', 'Kořist, trosky, flotila, obrana, kdy pirát zmizí, ikonky akcí.'],
       ['arch', 'Archiv zpráv', '📁 v tabulce špionáže (místo koše) a u bojové zprávy ji uloží do prohlížeče. Kopie zůstane, i když hra starou zprávu smaže. Když ji smažeš košem ty, zmizí i kopie. 📁 Archiv vedle záložek Boj, Expedice: tabulka, hledání, celá zpráva, smazat vše.'],
       ['maps', 'Hvězdné mapy', 'Stránka Vlny: u čekající vlny kolik čeho poslat, odkud, kolik recyklátorů a kdy, a jestli mapu stihneš. V inventáři upozorní, když mapu otevíráš z planety bez bojových lodí.', 'mimozemšťané vlny recyklátory'],
-      ['stats', 'Statistiky', 'Karta pod menu a velký přehled: zisk a ztráty, doly, sklady, vyrobené a zničené lodě, co můžeš postavit. Kalendář s výběrem dnů.']]]] },
+      ['stats', 'Statistiky', 'Karta nahoře v menu (místo loga) a velký přehled: zisk a ztráty, doly, sklady, vyrobené a zničené lodě, co můžeš postavit. Kalendář s výběrem dnů.']]]] },
     { i: '▭', n: 'Lišta a panely', s: [
       ['Pohyb a animace', [
         ['@mot', 'Animace', 'Plný = všechno. Úsporný = krátké přechody bez létajících prvků a pulzování, šetří baterii. Vypnutý = bez animací, mapa letů jen každou sekundu ukáže novou polohu.', 'pohyb přechody efekty baterie'],
@@ -3720,9 +3722,8 @@
         ['glow', 'Červený okraj při útoku', 'Když na tebe někdo letí, okraj stránky svítí červeně, čím blíž je dopad, tím víc. Napadená planeta v seznamu bliká.', 'poplach hlídka']]],
       ['Horní lišta vedle CG+', [
         ['tb_atk', '⚠ Útok', 'Červený odpočet do dopadu cizího útoku na tvou planetu.'],
-        ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Klik ukáže lištu flotil.'],
-        ['tb_snd', '🔊 Tlačítko zvuku', 'Klik ztlumí nebo zapne zvuk upozornění.'],
-        ['tb_dc', '💬 Tečka Discordu', 'Zelená tečka, když je webhook nastavený.'],
+        ['tb_fleet', '✈ Přílet', 'Za kolik doletí nebo se vrátí tvoje nejbližší flotila. Ukáže se, jen když to nevidíš v bočním panelu Moje flotily.'],
+        ['tb_snd', '🔊 Tlačítko zvuku', 'Ukáže se, když je zvuk vypnutý nebo na tebe letí útok. Klik ho ztlumí nebo zapne.'],
         ['tb_upd', '⬆ Nová verze', 'Tlačítko, když je na GitHubu novější verze. Klik otevře instalaci v Tampermonkey.']]],
       ['Na všech stránkách', [
         ['side', 'Boční panely', 'Vlevo a vpravo vedle hry: útoky na tebe, rádce, letící flotily, expedice a sloty, fronty planet, hvězdné mapy s recyklátory a pirátskými sloty, zničené a vyrobené lodě, piráti s historií útoků, štítky. Čárka v hlavičce zmenší widget na ikonu, menu ⋯ ho přesune nebo schová.'],
@@ -6785,7 +6786,7 @@
     };
   }
 
-  // Karta pod levým menu: dnešní souhrn, klik otevře kalendář
+  // Karta nahoře v levém menu místo loga hry: dnešní souhrn, klik otevře velký přehled.
   function statsCard() {
     const nav = document.querySelector('a[href$="/' + UNI + '/buildings"]')?.closest('nav');
     if (!nav || document.getElementById('cgp-stc')) return;
@@ -6815,11 +6816,12 @@
         return s;
       }));
       prev = cells.map((c) => c[0]);
-      card.replaceChildren(el('div', 'cgp-stc-t', '📊 ' + czDay(today)), g);
+      card.replaceChildren(el('div', 'cgp-stc-t', '📊 Dnes ' + Number(today.slice(8)) + '. ' + Number(today.slice(5, 7)) + '.'), g);
       card.title = 'Statistiky dne: expedice, nájezdy, sběr trosek, těžba asteroidů, spotřeba (bez výroby dolů). Klik otevře velký přehled se zisky, ztrátami, loděmi, doly a kalendářem.';
       card.onclick = () => openStats(today);
     };
-    nav.after(card);
+    nav.before(card);
+    if (document.getElementById('cgp-name')) nav.parentElement.querySelector(':scope>a[href*="/lobby"]')?.remove(); // lobby už má název v horní liště
     draw();
     document.addEventListener('cgp-stats', draw);
     every(60000, draw); // jen překreslení z uložených dat, žádný dotaz na server
@@ -8691,6 +8693,21 @@
     every(5000, draw); // jen odpočet z dat na stránce, žádný dotaz na server
   }
 
+  // Štítky skrytých panelů útoků vedle sebe: na počítači ve volném místě horní lišty (mezi ikonami a jménem), na telefonu nad surovinami
+  let atkBox = null;
+  const atkDock = () => {
+    if (atkBox) return atkBox;
+    atkBox = el('div', 'cgp-atks');
+    const bar = document.querySelector('a[href$="/notes"]')?.parentElement.parentElement, wide = matchMedia('(min-width:1024px)');
+    const place = () => {
+      const under = document.querySelector('.resource-box')?.parentElement || document.getElementById('fleet-bar');
+      if (wide.matches && bar?.children.length >= 2 && !bar.closest('main')) bar.lastElementChild.before(atkBox); else if (under) under.before(atkBox);
+    };
+    place();
+    wide.addEventListener('change', () => { atkBox.remove(); place(); });
+    return atkBox;
+  };
+
   // Každá stránka, nad surovinami: buňka „Letící útoky“ ve stylu hry (page-hud-cell) s tlačítky + VLNA a ♻ RECYKLÁTORY.
   // Tlačítka jsou odkazy hry (fleet?…&mission=…&ships[…]=N): jen předvyplní formulář, odešle hráč (pravidlo 7).
   function fleetAttacks() {
@@ -8720,7 +8737,7 @@
     const chip = el('button', 'cgp-atk-chip');
     chip.type = 'button';
     chip.title = 'Ukázat Letící útoky';
-    let view = panelView('atk'), timers = [], allAts = [], sig = '';
+    let view = panelView('atk'), timers = [], allAts = [], sig = null; // null: první tick kreslí vždy, i bez útoků
     const set = (o) => { view = { ...view, ...o }; saveLayout('atk', view); draw(); tick(); (view.collapsed ? chip : cell.querySelector('.cgp-atk-tg')).focus(); };
     chip.addEventListener('click', () => set({ collapsed: false }));
     const draw = () => {
@@ -8795,7 +8812,8 @@
     });
     if (focus) [...cell.querySelectorAll('a')].find((a) => a.href === focus)?.focus();
     };
-    if (grid) grid.after(chip, cell); else resGrid.before(chip, cell);
+    if (grid) grid.after(cell); else resGrid.before(cell);
+    atkDock().prepend(chip); // vždy před Sledovanými, i pro Tab
     onStored(LAYOUT_KEY, () => { view = panelView('atk'); draw(); tick(); });
     const tick = () => {
       const now = nowMs(), s = flying().map((f) => f.id + '@' + f.at).join();
@@ -10011,9 +10029,21 @@
       badge.id = 'cgp-badge';
       badge.type = 'button';
       badge.title = 'CozmoGame Plus je aktivní. Klikni pro nastavení.';
-      badge.append(el('span', 'cgp-dot'), el('span', '', 'CG+' + ver));
+      badge.append(el('span', 'cgp-dot'), el('span', '', 'CG+'), el('span', 'cgp-ver', ver.trim()));
       badge.addEventListener('click', openSettings);
       wiki.parentElement.append(badge);
+      // Vlevo název hry s odkazem do lobby (bere adresu z loga v menu), Wiki a Pravidla jen jako ikony
+      const lobby = document.querySelector('aside a[href*="/lobby"]');
+      if (lobby) {
+        const name = el('a', '', 'Cozmo');
+        name.append(el('span', '', 'Game'));
+        name.setAttribute('aria-label', 'CozmoGame, lobby');
+        name.id = 'cgp-name';
+        name.href = lobby.href;
+        name.title = 'Lobby CozmoGame';
+        wiki.parentElement.prepend(name);
+      }
+      wiki.parentElement.classList.add('cgp-top');
       // Nastavení změněné v jiné kartě: otevřené okno se načte znovu, jinak by dalším kliknutím vrátilo starý stav
       onStored(SET_KEY, () => { const s = document.querySelector('.cgp-set'); if (s) { s.remove(); openSettings(); } });
     }
@@ -10211,13 +10241,20 @@
     const strip = el('div', 'cgp-atkbar');
     strip.hidden = true;
     bar.before(strip);
+    const chip = el('button', 'cgp-atk-chip cgp-atk-chip2');
+    chip.type = 'button';
+    chip.title = 'Ukázat Sledované útoky';
+    chip.hidden = true;
+    chip.addEventListener('click', () => set({ collapsed: false }));
+    atkDock().append(chip);
     let ssig = '', view = panelView('bar');
-    const set = (o) => { view = { ...view, ...o }; saveLayout('bar', view); tick(); strip.querySelector('button')?.focus(); };
+    const set = (o) => { view = { ...view, ...o }; saveLayout('bar', view); tick(); (view.collapsed ? chip : strip.querySelector('button'))?.focus(); };
     onStored(LAYOUT_KEY, () => { view = panelView('bar'); tick(); });
     const STEPS = [5, 10, 15, 30, 60, 120, 240];
     const drawStrip = (c, groups, t, gsig) => {
       const pl = groups.filter((g) => g.pinned);
-      put(strip, 'hidden', !pl.length);
+      put(strip, 'hidden', !pl.length || view.collapsed);
+      put(chip, 'hidden', !pl.length || !view.collapsed);
       if (!pl.length) return;
       const maxAt = Math.max(...pl.map((g) => Math.max(...g.waves.map((f) => f.at), ...g.recsGo.map((f) => f.at))));
       const step = STEPS.find((m) => (maxAt - t) / 60000 / m <= 7) || 480;
@@ -10227,17 +10264,14 @@
       if (s2 !== ssig) { ssig = s2; renderStrip(c, pl, span, step); }
       strip.querySelectorAll('[data-x]').forEach((m) => { m.style.left = x(Number(m.dataset.x)) + '%'; });
       strip.querySelectorAll('[data-x2]').forEach((m) => { m.style.right = (100 - x(Number(m.dataset.x2))) + '%'; });
-      strip.querySelectorAll('[data-cd]').forEach((m) => { m.textContent = left(Number(m.dataset.cd) - t); });
+      [...strip.querySelectorAll('[data-cd]'), ...chip.querySelectorAll('[data-cd]')].forEach((m) => { m.textContent = left(Number(m.dataset.cd) - t); });
     };
     const renderStrip = (c, pl, span, step) => {
-      strip.classList.toggle('cgp-atkbar-off', view.collapsed);
       if (view.collapsed) {
-        const next = pl.reduce((a, g) => (g.first.at < a.first.at ? g : a)), due = pl.some((g) => !g.done && g.state === 'send'), b = el('button', 'cgp-atk-chip' + (due ? ' cgp-atk-due' : ''));
-        b.type = 'button';
-        b.title = 'Ukázat Sledované útoky';
-        b.append('⚔ Sledované útoky ' + pl.length + ' · ', next.hit ? 'dopadlo' : cd(next.first.at), due ? ' · ♻ ODESLAT' : '');
-        b.addEventListener('click', () => set({ collapsed: false }));
-        strip.replaceChildren(b);
+        const next = pl.reduce((a, g) => (g.first.at < a.first.at ? g : a)), due = pl.some((g) => !g.done && g.state === 'send');
+        chip.classList.toggle('cgp-atk-due', due);
+        chip.replaceChildren('⚔ Sledované útoky ' + pl.length + ' · ', next.hit ? 'dopadlo' : cd(next.first.at), due ? ' · ♻ ODESLAT' : '');
+        strip.replaceChildren();
         return;
       }
       const head = el('div', 'cgp-atkbar-h');
@@ -10521,13 +10555,10 @@
       tick();
     });
     pSnd.title = 'Zvuk při útoku. Klik: ztlumit nebo zapnout. Tón a hlasitost: ⚙ Nastavení → Upozornění.';
-    const pDc = pill('dc', openSettings);
-    pDc.title = 'Discord webhook je nastavený. Klik: Nastavení.';
-    pDc.append(el('i', '', '●'), el('span', '', 'Discord'));
     const pUpd = pill('upd', () => window.open(REPO_RAW + '?v=' + updState.ver, '_blank', 'noopener'));
     pUpd.title = 'Na GitHubu je nová verze. Klik otevře instalaci v Tampermonkey.';
     const tb = el('div', 'cgp-tb');
-    tb.append(pAtk, pFl, pSnd, pDc, pUpd);
+    tb.append(pAtk, pFl, pSnd, pUpd);
     const wiki = document.querySelector('a[title="Wiki"]');
     const top = wiki && wiki.parentElement && wiki.parentElement.parentElement;
     if (top && top.children.length >= 2 && !document.querySelector('.cgp-tb')) top.insertBefore(tb, top.lastElementChild);
@@ -10539,21 +10570,22 @@
       const off = loadSettings().off || {}; // přepínače lišty platí hned
       const atk = hostile.filter((f) => f.at > now).sort((a, b) => a.at - b.at);
       put(pAtk, 'hidden', off.tb_atk === true || !atk.length);
-      if (atk.length) pAtk.textContent = '⚠ Útok na ' + (names[atk[0].to] || '[' + atk[0].to + ']') + ' za ' + fmtLeft((atk[0].at - now) / 1000) + (atk.length > 1 ? ' (+' + (atk.length - 1) + ')' : '');
-      const nx = ownNext(rows, mine, now);
-      put(pFl, 'hidden', off.tb_fleet === true || !nx);
+      top.classList.toggle('cgp-atkon', !pAtk.hidden); // telefon: útok dostane místo po hodinách
+      if (atk.length) pAtk.textContent = NARROW.matches ? '⚠ ' + fmtLeft((atk[0].at - now) / 1000) : '⚠ Útok na ' + (names[atk[0].to] || '[' + atk[0].to + ']') + ' za ' + fmtLeft((atk[0].at - now) / 1000) + (atk.length > 1 ? ' (+' + (atk.length - 1) + ')' : '');
+      const nx = ownNext(rows, mine, now), seen = [...document.querySelectorAll('.cgp-side [data-w="flotily"]')].some((x) => x.getClientRects().length); // odpočet už ukazuje boční panel
+      put(pFl, 'hidden', off.tb_fleet === true || !nx || seen);
       if (nx) {
         pFl.textContent = '✈ ' + (nx.back ? 'návrat' : 'přílet') + ' za ' + fmtLeft((nx.at - now) / 1000);
         put(pFl, 'title', 'Nejbližší ' + (nx.back ? 'návrat' : 'přílet') + ' tvé flotily: [' + nx.from + '] → [' + nx.to + ']' + (nx.mission ? ' · ' + nx.mission : '') + '. Klik ukáže lištu flotil.');
       }
-      put(pSnd, 'hidden', off.tb_snd === true);
+      put(pSnd, 'hidden', off.tb_snd === true || (wc.sound && !atk.length));
       put(pSnd, 'textContent', wc.sound ? '🔊 ' + TONES[wc.tone][0] + ' ' + wc.vol + ' %' : '🔇 Zvuk vypnutý');
       pSnd.classList.toggle('off', !wc.sound);
-      put(pDc, 'hidden', off.tb_dc === true || !wc.hook);
       put(pUpd, 'hidden', off.tb_upd === true || !updNewer());
       if (!pUpd.hidden) put(pUpd, 'textContent', '⬆ Nová verze ' + updState.ver);
     };
     tick();
+    Promise.resolve().then(tick); // boční panely vzniknou až po liště: přepočítat dřív, než se stránka vykreslí
     every(1000, tick, true); // jen čte stránku a hodiny, nic neposílá
   }
 

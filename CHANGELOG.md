@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.69.0 – 2026-12-28
+- **Skryté útoky v horní liště.** Štítky Letící útoky a Sledované útoky jsou vedle sebe ve volném místě mezi ikonami a tvým jménem. Na telefonu jsou v jedné řadě nad surovinami.
+- **Statistiky nahoře v menu.** Karta s dneškem je místo loga CozmoGame, nemusíš za ní dolů.
+- **Úhlednější horní lišta.** Vlevo je název CozmoGame s odkazem do lobby, Wiki a Pravidla jsou jen ikony. Nejbližší přílet se ukáže, jen když ho nevidíš v bočním panelu, a tlačítko zvuku, jen když je zvuk vypnutý nebo na tebe letí útok. Tečka Discordu zmizela, stav najdeš v Nastavení.
+- **Oprava:** když nic neletí, nezůstane nad surovinami prázdný proužek ani štítek „Letící útoky 0“.
+
 ## 1.68.0 – 2026-12-28
 - **Statistiky v jednom velkém okně.** Vlevo co jsi získal (doly, nájezdy, sběr trosek, asteroidy, expedice), vpravo o co jsi přišel, uprostřed čistý zisk. Pod tím vyrobené a zničené lodě, doly a sklady všech planet a co můžeš hned postavit. Klik na řádek ukáže podrobnosti, šipka ▲▼ porovnává s předchozím stejně dlouhým obdobím.
 - **Kalendář ve Statistikách.** Klikni na datum a vyber den, víc dnů tažením. Vedle Dne, Týdne a Měsíce napíšeš i vlastní počet dnů. Měsíc je teď posledních 30 dnů, kalendářní měsíc vybereš v kalendáři.
