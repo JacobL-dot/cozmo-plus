@@ -1,5 +1,9 @@
 # Changelog – CozmoGame Plus
 
+## 1.66.0 – 2026-12-28
+- **Zničené lodě: vidíš celkové ztráty a hned vedle, jestli jsi v plusu, nebo v minusu.** Ztratíš 1 000 lodí, objednáš 1 100 a uvidíš „−1 000 (+100)“. Dřív se lodě navíc nikam nezapsaly. Počítají se i lodě objednané ten den dřív, než jsi o nějaké přišel. Platí v Loděnici pro vybrané dny, v Historii i ve Statistikách (den, týden, měsíc, vše), kde je nově i součet všech ztracených lodí. Počítají se objednávky od této verze.
+- **Doplněk méně zatěžuje počítač i telefon.** Když na stránce nic neděláš, přidává ke hře zhruba o polovinu méně práce než dřív. Stránky se na telefonu rozběhnou asi o pětinu až třetinu rychleji. Vzhled, animace i funkce zůstaly stejné.
+
 ## 1.65.0 – 2026-12-28
 - **Hra se hýbe.** Záložky přejíždějí, okna, karty a řádky přijíždějí za sebou, čísla dojedou na svou hodnotu a okna se při zavření rozplynou. Ikona pod myší se pohne podle toho, co znázorňuje: raketa vzlétne, ozubené kolo se otočí. Posledních deset vteřin odpočtu tepe.
 - **Widgety taky.** Nové číslo poskočí, nový řádek přijede a rozsvítí se, okénko vyroste z ikony, na kterou klikneš. Co se nezměnilo, stojí. Při útoku na tebe se widget zatřese a tepe červeně.

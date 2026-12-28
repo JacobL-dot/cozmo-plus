@@ -2286,21 +2286,33 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   [['4:1:1', T, { large_cargo: 9 }], ['4:50:11', T + 2e5, { large_cargo: 9 }], ['4:50:11', T, { large_cargo: 8 }], ['4:50:11', T, { recycler: 1 }]].forEach((a) => assert.strictEqual(sentFind(sent, ...a), null));
   assert.strictEqual(sentFind(undefined, '4:1:1', T, {}), null);
   // co ještě postavit
-  const { rebuildTake, lostList } = require('../cozmo-plus.user.js');
+  const { rebuildTake, rebuildPlus, lostList } = require('../cozmo-plus.user.js');
   const Y = { ...A, id: '4', t: T - D, ships: { destroyer: 100, reaper: 2 } }, all = [B, A, old, Y], open = rebuildLeft(all, {});
   assert.deepStrictEqual(open.map((r) => [r.id, r.left]), [['1', { destroyer: 247 }], ['4', { destroyer: 100, reaper: 2 }]], 'jen boje se ztrátou');
   const one = rebuildTake(rebuildTake({}, all, 'destroyer', 150, dayNo(Y.t)), all, 'destroyer', 50, dayNo(T));
-  assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 } }, 'jen vybraný den, zbytek objednávky jiný den neodškrtne');
-  assert.deepStrictEqual(lostList(rebuildLeft(all, one)), [['destroyer', 347, 197], ['reaper', 2, 2]]);
+  const dT = 'd' + dayNo(T), dY = 'd' + dayNo(Y.t);
+  assert.deepStrictEqual(one, { 4: { destroyer: 100 }, 1: { destroyer: 50 }, [dY]: { destroyer: 50 } }, 'jen vybraný den, zbytek objednávky jiný den neodškrtne, ale zapíše se jako navíc');
+  assert.deepStrictEqual(lostList(rebuildLeft(all, one)), [['destroyer', 347, 197, 0], ['reaper', 2, 2, 0]]);
   // víc dnů najednou (1.57.0): od nejstaršího boje, den mimo výběr zůstane
   const Z = { ...Y, id: '6', t: T - 2 * D, ships: { destroyer: 10 } }, three = [...all, Z];
   assert.deepStrictEqual(rebuildTake({}, three, 'destroyer', 150, dayNo(Y.t), dayNo(T)), { 4: { destroyer: 100 }, 1: { destroyer: 50 } });
   assert.deepStrictEqual(rebuildTake({}, three, 'destroyer', 357, dayNo(Z.t), dayNo(T)), { 6: { destroyer: 10 }, 4: { destroyer: 100 }, 1: { destroyer: 247 } });
   const full = rebuildTake(one, all, 'destroyer', 9999, dayNo(T));
-  assert.deepStrictEqual(full, { 4: { destroyer: 100 }, 1: { destroyer: 247 } }, 'víc kusů než ztrát nepřeteče');
-  assert.deepStrictEqual(lostList(rebuildLeft(all, full)), [['destroyer', 347, 0], ['reaper', 2, 2]]);
+  assert.deepStrictEqual(full, { 4: { destroyer: 100 }, 1: { destroyer: 247 }, [dY]: { destroyer: 50 }, [dT]: { destroyer: 9999 - 197 } }, 'víc kusů než ztrát = navíc ten den');
+  assert.deepStrictEqual(lostList(rebuildLeft(all, full), rebuildPlus(full, () => true)), [['destroyer', 347, 0, 50 + 9802], ['reaper', 2, 2, 0]]);
+  { // výroba minus ztráty (1.66.0) = navíc − zbývá
+    const L = [{ ...A, id: '7', ships: { destroyer: 1000 } }], day = dayNo(T), net = (list, reb, inDay = (d) => d === day) => { const [, , left, plus] = lostList(rebuildLeft(list, reb), rebuildPlus(reb, inDay))[0]; return [left, plus - left]; };
+    const buy = (reb, list, n, d = day) => JSON.parse(JSON.stringify(rebuildTake(reb, list, 'destroyer', n, d)));
+    assert.deepStrictEqual(net(L, buy({}, L, 1100)), [0, 100], 'ztráta 1000, výroba 1100');
+    assert.deepStrictEqual(net(L, buy({}, L, 600)), [400, -400]);
+    assert.deepStrictEqual(net(L, buy(buy({}, L, 600), L, 500)), [0, 100], 'na dvakrát');
+    assert.deepStrictEqual(net(L, buy({}, [], 1100)), [1000, 100], 'objednáno ráno, ztráta až potom');
+    assert.deepStrictEqual(net(L, buy(buy({}, L, 1100), L, 30, day - 1), (d) => d >= day - 6 && d <= day), [0, 130], 'týden sečte i den beze ztrát');
+    assert.deepStrictEqual(buy({ ['d' + (day - 92)]: { destroyer: 5 }, ['d' + (day - 90)]: { destroyer: 6 }, dx: { destroyer: 7 }, [dT]: { x: 1, destroyer: -4 } }, [], 1), { ['d' + (day - 90)]: { destroyer: 6 }, [dT]: { destroyer: 1 } }, 'staré dny a cizí tvary pryč');
+    [null, undefined, 'x', { [dT]: 'x' }, { d1: null }].forEach((bad) => assert.deepStrictEqual(rebuildPlus(bad, () => true), {}));
+  }
   assert.deepStrictEqual(rebuildLeft([...all, { ...A, id: '5', ships: { destroyer: 3 } }], full).pop().left, { destroyer: 3 }, 'zpráva přečtená později');
-  assert.deepStrictEqual(rebuildTake({ 99: { reaper: 1 }, destroyer: [T, 3] }, all, 'reaper', 2, dayNo(T)), {}, 'cizí a staré klíče pryč');
+  assert.deepStrictEqual(rebuildTake({ 99: { reaper: 1 }, destroyer: [T, 3] }, all, 'reaper', 2, dayNo(T)), { [dT]: { reaper: 2 } }, 'cizí a staré klíče pryč');
   [null, undefined, 'x', { 1: 'x' }].forEach((bad) => assert.deepStrictEqual(rebuildLeft([A], bad)[0].left, { destroyer: 247 }));
   // hodnota lodí jako ve zprávě (19. 12.: 859 recyklátorů + 1 Hvězda smrti), obrana a neznámé klíče nic
   const { shipsCost, dayTotal, fixDay } = require('../cozmo-plus.user.js');
@@ -2351,7 +2363,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   const def = { ...A, id: '8', c: '4:20:6', who: 'Mimozemšťané', res: [0, 0, 0], deb: 0, player: false, def: true, ships: { recycler: 859 }, fuel: 0, from: '', pct: 0 };
   const kept = histClean(JSON.parse(JSON.stringify(histPack([def]))), now);
   assert.deepStrictEqual(kept, [def]);
-  assert.deepStrictEqual([histRaids(kept), lostList(rebuildLeft(kept, {}))], [[], [['recycler', 859, 859]]]);
+  assert.deepStrictEqual([histRaids(kept), lostList(rebuildLeft(kept, {}))], [[], [['recycler', 859, 859, 0]]]);
 }
 
 // Historie nájezdů (1.45.0)

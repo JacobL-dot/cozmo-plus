@@ -46,18 +46,20 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy', 'Bwait']) for (const pag
   });
   // odkaz na Budovy = jsme ve hře (inGame), aby běžely i části horní lišty a seznamu planet
   doc.querySelector = (sel) => (sel === '.cgp-tb' ? tb : /buildings"\]$/.test(sel) ? node() : null);
+  let secs = 0;
   const win = {
     document: doc,
     location: { pathname: '/aurora' + (page ? '/' + page : ''), href: '' },
     localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; }, key: () => null, length: 0 },
     console: { warn: (...a) => warnings.push(a.map(String).join(' ')), log() {} },
-    setInterval: () => 0, setTimeout: () => 0, addEventListener() {}, fetch: () => new Promise(() => {}), alert() {}, confirm: () => false, prompt() {},
+    setInterval: (f, ms) => { if (ms === 1000) secs++; return 0; }, setTimeout: () => 0, addEventListener() {}, fetch: () => new Promise(() => {}), alert() {}, confirm: () => false, prompt() {},
     MutationObserver: function () { return { observe() {} }; },
     navigator: {}, performance, URLSearchParams, Blob: function () {}, URL: { createObjectURL: () => '', revokeObjectURL() {} }, FileReader: function () {},
   };
   win.window = win;
   vm.createContext(win);
   vm.runInContext(src, win, { filename: 'cozmo-plus.user.js' });
+  assert.ok(secs <= 1, page + ': vteřinové odpočty musí tikat naráz (every), je jich ' + secs);
   const rc = tbKids.filter((k) => /\bradce\b/.test(k.className || ''));
   // klik na kapsli vykreslí panel (A i B): bez chyby a bez undefined/null/NaN v textech, odkazech a šířkách bloků
   if (rc.length === 1) {
@@ -80,6 +82,7 @@ for (const radce of [false, true, 'idle', 'B', 'Bbusy', 'Bwait']) for (const pag
     assert.ok(want.test(rc[0].textContent) && !/undefined|null|NaN/.test(rc[0].textContent), page + ': ' + rc[0].textContent);
   }
 }
+assert.ok(!/(body|html|div|main):has\([^)]/.test(src), 'široké :has() nutí prohlížeč přepočítat celou stránku při každém tiknutí odpočtů');
 console.log('OK – start na ' + pages.length + ' stránkách (i se zapnutým rádcem) bez chyby');
 
 // Stránka Piráti (27. 12. 2026): řádek nemá data-tiny, drobného pozná jen štítek „(t)“. Filtr, řazení a „Načíst další“
