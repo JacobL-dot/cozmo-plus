@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         CozmoGame Plus
 // @namespace    cozmo-plus
-// @version      1.71.1
+// @version      1.71.2
 // @description  Pomůcky ve stylu OGLight jen pro čtení: suroviny a odpočty planet, detail staveb, tabulka špionáže, varování před dlouhým útokem, poznámky, plán staveb.
 // @match        https://www.cozmogame.com/*
 // @match        https://cozmogame.com/*
@@ -28,9 +28,9 @@
   };
   // Zkrácené číslo hry („1,9B“, „691M“, „38,8K“) → číslo; bez zkratky jako parseNum („38.587.723“).
   const parseAmt = (s) => {
-    const m = /(\d[\d\s.]*(?:,\d+)?)\s*([KMBT])\b/.exec(String(s == null ? '' : s));
+    const m = /(\d[\d\s.,]*)([KMBT])\b/.exec(String(s == null ? '' : s));
     if (!m) return parseNum(s);
-    return Math.round(Number(m[1].replace(/[\s.]/g, '').replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[2]]);
+    return Math.round(Number(m[1].replace(/\s|[.,](?=\d{3}(\D|$))/g, '').replace(',', '.')) * { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[m[2]]);
   };
 
   // Hodiny do plného skladu. 0 = už je plný, Infinity = neplní se.
@@ -958,38 +958,26 @@
   const waveWindow = (aim) => (aim.before ? [aim.at - 1000, aim.at] : [aim.at, aim.at + 1000]);
 
   // ---- Statistiky (1.11.0): denní součty ze zpráv ----
-  // Výsledek expedice z nadpisu a textu zprávy (ověřeno na zprávách 21. 11. 2026).
+  // Suroviny ze zprávy podle ikon, ne podle textu: hra nulovou surovinu vynechá a jazyk i oddělovač tisíců si hráč volí.
+  const icoNum = (i) => parseNum(i?.nextElementSibling?.textContent) || 0;
+  const iconRes = (box) => Object.fromEntries(RES.map((k) => [k, icoNum(box?.querySelector('.resource-icon.' + k))]));
+  const resOrNull = (v) => (v.metal + v.crystal + v.deuterium > 0 ? v : null);
+  // Výsledek expedice; empty = nenašla nic.
   // o = druh: res (suroviny), ships (lodě), dm (temná hmota), tech (mimozemské znalosti), nothing (nic), other (vše ostatní).
-  const parseExpedition = (title, body) => {
-    const t = String(title || '');
-    const b = String(body || '');
-    const num = (re) => { const m = re.exec(b); return m ? parseNum(m[1]) || 0 : 0; };
-    const out = {
-      o: /lodě/i.test(t) ? 'ships' : /suroviny/i.test(t) ? 'res' : /temnou hmotu/i.test(t) ? 'dm' : /znalosti/i.test(t) ? 'tech' : /nenašla nic/i.test(b) ? 'nothing' : 'other',
-      metal: num(/Kov:\s*([\d.]+)/), crystal: num(/Krystal:\s*([\d.]+)/), deuterium: num(/Deuterium:\s*([\d.]+)/),
-      dm: num(/Temná hmota:\s*([\d.]+)/), sv: num(/hodnota flotily:\s*([\d.]+)/), ships: {},
-    };
-    const sm = /Nalezené lodě:([\s\S]*?)Celková hodnota/i.exec(b);
-    if (sm) for (const x of sm[1].matchAll(/([^\d:]+?):\s*([\d.]+)/g)) {
-      const k = x[1].trim();
-      if (k) out.ships[k] = (out.ships[k] || 0) + (parseNum(x[2]) || 0);
-    }
-    return out;
+  const parseExpedition = (title, it, empty) => {
+    const res = iconRes(it), dm = icoNum(it.querySelector('.resource-icon.dark-matter')), ships = {}, n = {};
+    it.querySelectorAll('.ship-icon').forEach((i) => {
+      if (!/^\s*\d[\d.,]*\s*$/.test(i.nextElementSibling?.textContent || '')) return; // nalezený velitel má ikonu lodě taky, ale bez počtu
+      const k = [...i.classList].find((c) => Object.hasOwn(CG_U, c)), name = i.getAttribute('data-tooltip') || (k && CG_U[k][8]);
+      if (name) ships[name] = (ships[name] || 0) + icoNum(i);
+      if (k) n[k] = (n[k] || 0) + icoNum(i);
+    });
+    return { o: Object.keys(ships).length ? 'ships' : resOrNull(res) ? 'res' : dm ? 'dm' : /znalosti/i.test(title || '') ? 'tech' : empty ? 'nothing' : 'other', ...res, dm, sv: shipsCost(n), ships };
   };
-  // Sběr trosek: „SESBÍRÁNO: celkem kov krystal deuterium“. null = ve zprávě není.
-  const parseHarvest = (text) => {
-    const m = /Sesbíráno:\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/i.exec(String(text || '').replace(/\s+/g, ' '));
-    return m ? { metal: parseNum(m[2]) || 0, crystal: parseNum(m[3]) || 0, deuterium: parseNum(m[4]) || 0 } : null;
-  };
-  // Těžba asteroidu: „Vytěžená ruda: Kov: 730.647.732“ (nebo Krystal / Deuterium). null = ve zprávě není.
-  const parseAsteroid = (text) => {
-    const s = String(text || '').replace(/\s+/g, ' ');
-    const i = s.search(/Vytěžená ruda:/i);
-    if (i < 0) return null;
-    const t = s.slice(i);
-    const num = (re) => { const m = re.exec(t); return m ? parseNum(m[1]) || 0 : 0; };
-    return { metal: num(/Kov:\s*([\d.]+)/i), crystal: num(/Krystal:\s*([\d.]+)/i), deuterium: num(/Deuterium:\s*([\d.]+)/i) };
-  };
+  // Sběr trosek: první rámeček bez lodí je „Sesbíráno“, druhý „Zbývající trosky“. null = nic nesesbíráno.
+  const parseHarvest = (it) => resOrNull(iconRes([...it.querySelectorAll('.p-3')].find((b) => !b.querySelector('.ship-icon'))));
+  // Těžba asteroidu: vytěžená ruda. null = ve zprávě není.
+  const parseAsteroid = (it) => resOrNull(iconRes(it));
   // Den: e = expedice, r = nájezdy (moje útoky), h = sběr trosek, a = těžba asteroidů, f = spotřeba deuteria při odeslání flotil
   const emptyDay = () => ({
     e: { n: 0, metal: 0, crystal: 0, deuterium: 0, dm: 0, sv: 0, o: {}, ships: {} },
@@ -1138,7 +1126,7 @@
   // had = doplněk už tu má data, takže nejde o novou instalaci.
   const helloKind = (ver, seen, had) => (!ver || seen === ver ? '' : seen === '0' || (!seen && !had) ? 'new' : !seen || verNewer(seen, ver) ? 'upd' : '');
   // Jedna až dvě věty o tom, co je nového. Test hlídá, že se při vydání nové verze přepsaly.
-  const NEWS = { v: '1.71.1', t: 'Nový Plán: klikáš na karty budov jako ve hře a Rádce pak ukáže, co postavit, jakmile dorazí suroviny. Jednodušší je i detail stavby a karta dneška v menu.' };
+  const NEWS = { v: '1.71.2', t: 'Statistiky počítají i sběr trosek bez deuteria a zprávy s čárkami v číslech. Chybějící sběry doplníš otevřením Oznámení → Sběr.' };
   const motMode = (v, reduced) => (['full', 'eco', 'off'].includes(v) ? v : reduced ? 'off' : 'full');
   // Lety z lišty jako úseky { s = start, go = dopad, back = návrat }. Start lišta nezná: tam a zpět je stejná doba, takže start = dopad − (návrat − dopad).
   // Kdo má jen jeden řádek (vracející se flotila, nepřítel), bere uloženou dobu, jinak čas, kdy ho doplněk viděl poprvé.
@@ -1495,7 +1483,7 @@
   };
   // Energie planety z hlavičky sloupce Impéria: „Energie: 970“ (záporná může mít znaménko minus). Bez čísla NaN.
   const parseEnergy = (text) => {
-    const m = /Energie:\s*([-−]?\s*\d[\d\s.]*)/.exec(String(text == null ? '' : text));
+    const m = /Energie:\s*([-−]?\s*\d[\d\s.,]*)/.exec(String(text == null ? '' : text));
     return m ? parseNum(m[1].replace('−', '-')) : NaN;
   };
   // Úroveň velitele: text karet misí s ikonami nahrazenými značkami ([metal], [bi-lock-fill] …) -> vyzvednutelná mise + další mise.
@@ -6333,7 +6321,7 @@
     };
     return { id: it.getAttribute('data-id'), title: (it.querySelector('.flex-1 span')?.textContent || '').replace(/\s+/g, ' ').trim(),
       time: [...it.querySelectorAll('span.tabular-nums')].map((x) => x.textContent.trim()).find((x) => /^\d{4}-\d{2}-\d{2} /.test(x)) || '',
-      sides: [side(sides[0]), side(sides[1])], kor: sec(/^Kořist/i), tro: sec(/^Trosky/i) };
+      sides: [side(sides[0]), side(sides[1])], kor: sec(/^[^(]+\(\s*[\d.,]+\s*%\s*\)/), tro: sec(/\([^)]*%[^)]*%[^)]*\)/) }; // „Kořist (75%)“, „Trosky (Lodě 70% / Obrana 30%)“ v jakémkoli jazyce
   };
   // souhrn a očištěná kopie
   const archRead = (it) => {
@@ -6778,9 +6766,9 @@
     document.querySelectorAll('.notification-item[data-id]').forEach((it) => {
       const id = it.getAttribute('data-id');
       if (have.has(id) || !it.querySelector('i.bi-recycle')) return;
-      const text = it.textContent.replace(/\s+/g, ' '), v = parseHarvest(text), c = coordKey(/\[\d+:\d+:\d+\]/.exec(text)?.[0] || ''), t = srvMs(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.exec(text)?.[0] || '');
+      const text = it.textContent.replace(/\s+/g, ' '), v = parseHarvest(it), c = coordKey(/\[\d+:\d+:\d+\]/.exec(text)?.[0] || ''), t = srvMs(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.exec(text)?.[0] || '');
       if (!v || !c || isNaN(t) || t < Date.now() - 89 * 864e5) return;
-      const n = parseNum(/Recyklátory\s*([\d.]+)/i.exec(text)?.[1] || '') || 0, fl = sentFind(sent, c, t, { recycler: n });
+      const n = icoNum(it.querySelector('.ship-icon.recycler')), fl = sentFind(sent, c, t, { recycler: n });
       add.push({ id, t, c, n, res: [v.metal, v.crystal, v.deuterium], fuel: fl ? fl[3] : 0 });
     });
     if (!add.length) return;
@@ -6841,27 +6829,27 @@
       const time = [...it.querySelectorAll('span.tabular-nums')].map((x) => x.textContent.trim()).find((x) => /^\d{4}-\d{2}-\d{2} /.test(x)) || '';
       const day = time.slice(0, 10);
       if (!day || day < minDay) return;
-      const type = it.querySelector('[data-report-type]')?.getAttribute('data-report-type') || (it.querySelector('i.bi-recycle') ? 'harvest' : '')
-        || (it.querySelector('i.bi-compass') && /^\s*Expedi/i.test(it.querySelector('.flex-1 span')?.textContent || '') ? 'expedition' : ''); // „nenašla nic“ nemá data-report-type
+      const title = it.querySelector('.flex-1 span')?.textContent || '', rep = it.querySelector('[data-report-type]')?.getAttribute('data-report-type');
+      const empty = !rep && !it.querySelector('.whitespace-pre-line')?.nextElementSibling; // expedice bez nálezu: jen text, žádný rámeček a žádný data-report-type
+      const type = rep || (it.querySelector('i.bi-recycle') ? 'harvest' : it.querySelector('i.bi-compass') && (empty || /^\s*Expedi/i.test(title)) ? 'expedition' : '');
       let kind = '';
       let v = null;
       if (type === 'expedition') {
         kind = 'e';
-        v = parseExpedition(it.querySelector('.flex-1 span')?.textContent, (it.querySelector('.whitespace-pre-line') || it).innerText);
+        v = parseExpedition(title, it, document.documentElement.lang === 'cs' ? /nenašla nic/i.test(it.textContent) : empty); // shortcut: v jiném jazyce spadne návrat zkratkou mezi „nic“, dokud neznáme jeho text
       } else if (type === 'combat') {
         if (!own.length) return; // seznam planet ještě není: nevím, čí je útok; spočítat příště
         const sides = it.querySelector('.combat-report .grid.grid-cols-2')?.children || [];
         const att = sides[0]?.textContent || '';
         if (!own.some((c) => att.includes('[' + c + ']'))) { st.ids[id] = day; n++; return; } // obrana nebo cizí boj: nepočítat
-        const loot = [...it.querySelectorAll('.combat-report span')].find((s) => /^Kořist/i.test(s.textContent.trim()))?.closest('.p-3');
-        const val = (k) => parseNum(loot?.querySelector('.resource-icon.' + k)?.nextElementSibling?.getAttribute('data-tooltip') || '') || 0;
+        const p = archParts(it, own);
         kind = 'r';
-        v = { metal: val('metal'), crystal: val('crystal'), deuterium: val('deuterium'), loss: archParts(it, own).sides[0].loss };
+        v = { metal: p.kor[0], crystal: p.kor[1], deuterium: p.kor[2], loss: p.sides[0].loss };
       } else if (type === 'harvest') {
-        v = parseHarvest(it.innerText);
+        v = parseHarvest(it);
         if (v) kind = 'h';
       } else if (type === 'asteroid') {
-        v = parseAsteroid(it.textContent);
+        v = parseAsteroid(it);
         if (v) kind = 'a';
       }
       if (!kind) return;
@@ -9323,7 +9311,7 @@
     document.querySelectorAll('.fleet-ship-card[data-ship-type]').forEach((cd) => {
       const tpl = document.createElement('template'); // inertní: nic se nespustí ani nenačte
       tpl.innerHTML = cd.getAttribute('data-tooltip-rich') || '';
-      const v = parseNum((/Rychlost\s*([\d.\s]+)/.exec(tpl.content.textContent || '') || [])[1] || '');
+      const v = parseNum((/Rychlost\s*([\d.,\s]+)/.exec(tpl.content.textContent || '') || [])[1] || '');
       if (v > 0) out[cd.dataset.shipType] = v;
     });
     if (Object.keys(out).length) saveObj(SPEED_KEY, { ...loadObj(SPEED_KEY), ...out, t: Date.now() });
@@ -10387,7 +10375,7 @@
       const tip = document.querySelector('.fleet-ship-card[data-ship-type="recycler"]')?.getAttribute('data-tooltip-rich') || '';
       const tpl = document.createElement('template'); // inertní: nic se nespustí ani nenačte
       tpl.innerHTML = tip;
-      const v = parseNum((/Rychlost\s*([\d.\s]+)/.exec(tpl.content.textContent || '') || [])[1] || '');
+      const v = parseNum((/Rychlost\s*([\d.,\s]+)/.exec(tpl.content.textContent || '') || [])[1] || '');
       if (v > 0 && v !== cfg().recV) save({ recV: v });
     }
     const recHref = (from, to, n) => harvHref(planetAt(from), to, n);

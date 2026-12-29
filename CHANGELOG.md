@@ -1,5 +1,10 @@
 # Changelog – CozmoGame Plus
 
+## 1.71.2 – 2026-12-29
+- **Oprava: Statistiky přeskakovaly sběr trosek bez deuteria.** Kdo sbíral jen kov a krystal, neměl ve Statistikách ani v Historii nic. Chybějící sběry za posledních 14 dní se doplní, když znovu otevřeš Oznámení → Sběr a projdeš starší stránky.
+- **Zprávy se čtou správně i s čárkami v číslech** (nastavení hry 1,234,567.5). Dřív chyběly sběry a z expedic a asteroidů se započítal jen začátek čísla.
+- **Sběr, asteroidy, expedice a nájezdy se do Statistik počítají v každém jazyce hry,** nejen v češtině.
+
 ## 1.71.1 – 2026-12-29
 - **Nový Plán s kartami budov.** Klikni na 📋 nad seznamem planet, vyber planetu a klikej na budovy jako ve hře. Každý klik přidá úroveň, − ji ubere a karta ukáže třeba 48 → 52. Další planetu přidáš tlačítkem + Planeta, odebereš ji křížkem. Dosavadní plán zůstane.
 - **Jedna věta řekne, jak na tom jsi:** „Máš na všechno“, nebo co chybí. Vedle je tlačítko Poslat z planety, která pokryje nejvíc, nebo Postavit. Jinou planetu nebo lodě vybereš pod Jinak.

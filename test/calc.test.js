@@ -15,6 +15,7 @@ assert.ok(Number.isNaN(parseNum('—')));
   assert.strictEqual(parseAmt(' 38,8K '), 38800);
   assert.strictEqual(parseAmt('2T'), 2e12);
   assert.strictEqual(parseAmt('38.587.723'), 38587723);
+  assert.deepStrictEqual(['1.9B', '38.8K', '1,234T', '1.234T', '38,587,723'].map(parseAmt), [1.9e9, 38800, 1234e12, 1234e12, 38587723]); // hráč si ve hře volí 1.234,5 nebo 1,234.5
   assert.strictEqual(parseAmt('168549'), 168549);
   assert.ok(Number.isNaN(parseAmt('—')));
 }
@@ -290,20 +291,32 @@ assert.ok(Number.isNaN(parseLevel(null)));
 
 // statistiky: zprávy expedic a sběru (texty ze hry 21. 11. 2026)
 const { parseExpedition, parseHarvest, emptyDay, fixDay, addStat, sumDays, dayTotal, shiftDay } = require('../cozmo-plus.user.js');
-const ex1 = parseExpedition('Expedice našla lodě na [8:252:16]', 'Vaše expediční flotila objevila opuštěné lodě plující vesmírem na [8:252:16]!\nNalezené lodě: Malá nákladní: 16.196 Velká nákladní: 5.398 Špionážní sonda: 53.989\nCelková hodnota flotily: 381.909.000\nFlotila je na cestě zpět na 00 [8:449:10].');
+// Zpráva hry jako strom ikon: za každou .resource-icon / .ship-icon je číslo. Hra nulovou surovinu vynechá a jazyk i oddělovač tisíců si hráč volí.
+const ico = (cls, n, tip) => ({ cls: cls.split(' '), getAttribute: () => tip || null, classList: cls.split(' '), nextElementSibling: { textContent: n } });
+const boxOf = (list, more) => ({ querySelector: (q) => list.find((x) => q.slice(1).split('.').every((c) => x.cls.includes(c))) || null, querySelectorAll: (q) => (q === '.p-3' ? more || [] : list.filter((x) => x.cls.includes(q.slice(1)))) });
+const R3 = (m, c, d) => [['metal', m], ['crystal', c], ['deuterium', d]].filter((x) => x[1]).map((x) => ico('resource-icon ' + x[0], x[1]));
+const harvest = (got, left = []) => boxOf([], [boxOf([ico('ship-icon recycler', '10.000')]), boxOf(got), boxOf(left)]);
+const ex1 = parseExpedition('Expedice našla lodě na [8:252:16]', boxOf([ico('ship-icon small_cargo', '16.196', 'Malá nákladní'), ico('ship-icon large_cargo', '5.398', 'Velká nákladní'), ico('ship-icon espionage_probe', '53.989', 'Špionážní sonda')]));
 assert.strictEqual(ex1.o, 'ships');
 assert.deepStrictEqual(ex1.ships, { 'Malá nákladní': 16196, 'Velká nákladní': 5398, 'Špionážní sonda': 53989 });
-assert.strictEqual(ex1.sv, 381909000);
+assert.strictEqual(ex1.sv, 16196 * 4000 + 5398 * 12000 + 53989 * 1000);
 assert.strictEqual(ex1.metal, 0);
-const ex2 = parseExpedition('Expedice našla suroviny na [8:252:16]', 'Vaše expediční flotila objevila bohaté pole asteroidů na [8:252:16]!\nNalezené suroviny: Kov: 519.231.825\nFlotila je na cestě zpět na 00 [8:449:10].');
+const ex2 = parseExpedition('Expedice našla suroviny na [8:252:16]', boxOf(R3('519.231.825')));
 assert.strictEqual(ex2.o, 'res');
 assert.strictEqual(ex2.metal, 519231825);
-assert.strictEqual(parseExpedition('Expedice našla Temnou hmotu na [8:252:16]', 'Nalezená Temná hmota: 1.811 Flotila je na cestě zpět').dm, 1811);
-assert.strictEqual(parseExpedition('Expediční zpráva z [2:77:16]', 'prozkoumala neznámé oblasti na [2:77:16], ale nenašla nic hodnotného.').o, 'nothing');
-assert.strictEqual(parseExpedition('Mimozemské znalosti objeveny', 'Iontová technologie: Úroveň 10 → Úroveň 11').o, 'tech');
-assert.strictEqual(parseExpedition('Expedice narazila na piráty', 'boj').o, 'other');
-assert.deepStrictEqual(parseHarvest('RECYKLÁTORY 10.000 KAPACITA 450.800.000 SESBÍRÁNO:\n 354.632.850 248.292.850 106.106.000 234.000 ZBÝVAJÍCÍ TROSKY: 0'), { metal: 248292850, crystal: 106106000, deuterium: 234000 });
-assert.strictEqual(parseHarvest('nic'), null);
+assert.strictEqual(parseExpedition('Expedition found resources', boxOf(R3(0, '519,231,825'))).crystal, 519231825, 'jiný jazyk a čárky v číslech');
+const dmEx = parseExpedition('Expedice našla Temnou hmotu na [8:252:16]', boxOf([ico('resource-icon dark-matter', '1.811 Temná hmota')]));
+assert.deepStrictEqual([dmEx.o, dmEx.dm], ['dm', 1811]);
+const boss = parseExpedition('Velitel nalezen na [8:252:16]', boxOf([ico('ship-icon recycler', ' Velitel Recyklátor Max. potenciál: úroveň 10 ', 'Recyklátor')]));
+assert.deepStrictEqual([boss.o, boss.ships, boss.sv], ['other', {}, 0], 'velitel není nalezená loď');
+assert.strictEqual(parseExpedition('Expediční zpráva z [2:77:16]', boxOf([]), true).o, 'nothing');
+assert.strictEqual(parseExpedition('Mimozemské znalosti objeveny', boxOf([])).o, 'tech');
+assert.strictEqual(parseExpedition('Expedice narazila na piráty', boxOf([])).o, 'other');
+assert.deepStrictEqual(parseHarvest(harvest(R3('248.292.850', '106.106.000', '234.000'))), { metal: 248292850, crystal: 106106000, deuterium: 234000 });
+assert.deepStrictEqual(parseHarvest(harvest(R3('248.292.850', '106.106.000'), R3('5', '6', '7'))), { metal: 248292850, crystal: 106106000, deuterium: 0 }, 'trosky bez deuteria; zbývající trosky se nepočítají');
+assert.deepStrictEqual(parseHarvest(harvest(R3('248,292,850', '106,106,000', '234,000'))), { metal: 248292850, crystal: 106106000, deuterium: 234000 }, 'čárky v číslech');
+assert.strictEqual(parseHarvest(harvest([], R3('5', '6'))), null, 'nic nesesbíráno');
+assert.strictEqual(parseHarvest(boxOf([])), null);
 const day = emptyDay();
 addStat(day, 'e', ex1); addStat(day, 'e', ex2);
 addStat(day, 'r', { metal: 100, crystal: 50, deuterium: 10, loss: 20 });
@@ -657,10 +670,9 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
 // Těžba asteroidů (1.13.0): skutečné texty zpráv 21. 11. 2026
 {
   const { parseAsteroid, emptyDay: ed, fixDay: fd, addStat: as, dayTotal: dt } = require('../cozmo-plus.user.js');
-  assert.deepStrictEqual(parseAsteroid('Tvoje těžba na asteroidu na [8:451:16] skončila.Vytěžená ruda: Kov: 730.647.732 Flotila je na cestě zpět na 00 [8:449:10]. 730.647.732'),
-    { metal: 730647732, crystal: 0, deuterium: 0 });
-  assert.deepStrictEqual(parseAsteroid('Tvoje těžba na asteroidu na [8:434:16] skončila.\nVytěžená ruda: Krystal: 498.835.940'), { metal: 0, crystal: 498835940, deuterium: 0 });
-  assert.strictEqual(parseAsteroid('Flotila je na cestě zpět.'), null);
+  assert.deepStrictEqual(parseAsteroid(boxOf(R3('730.647.732'))), { metal: 730647732, crystal: 0, deuterium: 0 });
+  assert.deepStrictEqual(parseAsteroid(boxOf(R3(0, '498,835,940'))), { metal: 0, crystal: 498835940, deuterium: 0 }, 'čárky v číslech');
+  assert.strictEqual(parseAsteroid(boxOf([])), null);
   // starý den bez těžby se doplní nulami; těžba se počítá do součtu dne
   assert.deepStrictEqual(fd({ e: { n: 1 } }).a, { n: 0, metal: 0, crystal: 0, deuterium: 0 });
   const d = as(ed(), 'a', { metal: 100, crystal: 50, deuterium: 0 });
