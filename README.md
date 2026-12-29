@@ -57,7 +57,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Flotila – chyba | Když hra flotilu odmítne (plné sloty), hláška vyskočí přes celé okno |
 | Flotila | Co už na cíl letí a kdy dopadne, kolikátá vlna bude tvoje, jestli náklad stačí, jestli pirát nezmizí dřív; varování: útok s letem nad 6 h |
 | Flotila – rozvržení | ✎ Rozvržení: bloky obou kroků přesuneš myší nebo šipkami, šířka půl / celá, skrýt méně důležité bloky (jde vypnout) |
-| Lišta flotil | Kolik surovin se vrací domů; Letový prostor: otevřená planeta a kolem ní všechny její lety s odpočtem, útok na tebe červeně |
+| Lišta flotil | Kolik surovin se vrací domů; Letový prostor: otevřená planeta a kolem ní všechny její lety s odpočtem, útok na tebe červeně; když nic neletí, sám se sbalí |
 | Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
 | Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
 | Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |

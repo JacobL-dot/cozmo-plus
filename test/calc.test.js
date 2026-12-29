@@ -2747,6 +2747,7 @@ console.log('OK – převoz: zápis množství a přesný počet lodí');
   assert.deepStrictEqual(mineAdd({ at: T, from: T, days: {} }, [rec({ c: { metal: 150, crystal: 0, deuterium: 5 } })], T + 3 * H, 0).days['2026-12-27'][0], 150, 'plný sklad dál nevyrábí');
   assert.deepStrictEqual(mineAdd({ at: T, from: T, days: {} }, [rec({ s: { metal: 2e6, crystal: 0, deuterium: 0 } })], T + H, 0).days['2026-12-27'][0], 0, 'přeplněný sklad nevyrábí ani neubírá');
   assert.strictEqual(mineAdd({ at: T + 9 * H, from: T, days: { x: [1] } }, [rec()], T, 0).from, T, 'hodiny počítače posunuté zpět: začne znovu');
+  assert.deepStrictEqual(mineAdd({ at: T + 60000, from: T - 48 * H, days: { '2026-12-20': [1, 2, 3] } }, [rec()], T, 0), { at: T, from: T - 48 * H, days: { '2026-12-20': [1, 2, 3] } }, 'hodiny zpět nesmažou naměřené dny');
   assert.deepStrictEqual(mineAdd({ at: 'x', days: 5 }, [], T, 0), { at: T, from: T, days: {} }, 'poškozená data');
   const rate = { metal: 100, crystal: 50, deuterium: 10 };
   assert.deepStrictEqual(mineOf(o, rate, '2026-12-28', 0), { est: false, metal: 400, crystal: 200, deuterium: 40 }, 'změřený den');

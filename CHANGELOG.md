@@ -1,5 +1,18 @@
 # Changelog – CozmoGame Plus
 
+## 1.70.0 – 2026-12-29
+- **Graf vln už neproblikává.** Po změně rychlosti, ani když už útok nebo sběr letí. Stejně jsou opravené volné suroviny, panel letících útoků a poznámka u nákladu.
+- **Statistiky v menu ukazují čistý zisk dneška** velkým číslem, i s výrobou dolů.
+- **Letící útoky bez špionáže jsou na jednom řádku,** ať panel nezabírá půl stránky. U útoku na vlnu hvězdné mapy uvidíš místo „bez špionáže“ odhad trosek a počet recyklátorů.
+- **Prázdný Letový prostor se sám sbalí,** když z planety nic neletí.
+- **Převoz surovin:** loď se vybere hned na první klik. Když zpomalíš let a uvolní se místo pro deuterium, náklad se doplní. Co přepíšeš ručně, zůstane.
+- **Recyklátory:** když letí déle než útok, doplněk píše „pošli hned po útoku“ a skutečný čas příletu. Dřív ukazoval čas, který už minul.
+- **Počítání vln:** odvolaný útok se rychle přestane počítat, společný útok svazu je po dopadu pořád jedna vlna a údaj o tom, co dřívější vlny neunesou, už nepočítá stejné suroviny víckrát.
+- **Výroba dolů ve Statistikách** se neztratí, když se posunou hodiny počítače.
+- **Plné úložiště prohlížeče** už nespustí opakované pípání ani zprávy na Discord dokola.
+- **Bezpečnější záloha a archiv.** Poškozený nebo podvržený soubor zálohy nezasekne Flotilu ani Statistiky a uložené zprávy nechávají jen odkazy do hry. I tak nahrávej jen vlastní soubory.
+- **Oprava:** nadpisy v tabulce vln jsou nad správnými sloupci.
+
 ## 1.69.0 – 2026-12-28
 - **Skryté útoky v horní liště.** Štítky Letící útoky a Sledované útoky jsou vedle sebe ve volném místě mezi ikonami a tvým jménem. Na telefonu jsou v jedné řadě nad surovinami.
 - **Statistiky nahoře v menu.** Karta s dneškem je místo loga CozmoGame, nemusíš za ní dolů.
