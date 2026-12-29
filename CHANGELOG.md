@@ -1,5 +1,15 @@
 # Changelog – CozmoGame Plus
 
+## 1.71.1 – 2026-12-29
+- **Nový Plán s kartami budov.** Klikni na 📋 nad seznamem planet, vyber planetu a klikej na budovy jako ve hře. Každý klik přidá úroveň, − ji ubere a karta ukáže třeba 48 → 52. Další planetu přidáš tlačítkem + Planeta, odebereš ji křížkem. Dosavadní plán zůstane.
+- **Jedna věta řekne, jak na tom jsi:** „Máš na všechno“, nebo co chybí. Vedle je tlačítko Poslat z planety, která pokryje nejvíc, nebo Postavit. Jinou planetu nebo lodě vybereš pod Jinak.
+- **Zelená šipka na kartě** znamená, že na další úroveň máš. Klik na ni otevře stavbu ve hře s vyplněnou úrovní.
+- **Plán je propojený s Rádcem růstu.** U planety s cíli Rádce nabízí tvoje cíle místo vlastního odhadu. Když suroviny letí, ukáže, za jak dlouho dorazí, a po přistání nabídne stavbu s vyplněnou úrovní. Rádce se zapíná v Nastavení.
+- **Jednodušší detail stavby** v Budovách, Výzkumech, Loděnici i Obraně, na počítači i telefonu. Jedna věta řekne, jestli na to máš, nebo co chybí a kdy to bude. Tlačítko 🚚 Poslat otevře Transport z planety, která pokryje nejvíc.
+- **Tabulka s cenou, volnými surovinami a MSU** je v detailu pod Podrobnostmi, spolu s popisem ze hry. Prohlížeč si pamatuje, jestli je máš otevřené.
+- **Karta dneška v menu ukazuje i poslední týden.** Klik na sloupec otevře Statistiky toho dne.
+- Časy v Rádci a v popisku karty jsou odhad: nepočítají dobu stavby ani vyšší výrobu z nových dolů.
+
 ## 1.70.0 – 2026-12-29
 - **Graf vln už neproblikává.** Po změně rychlosti, ani když už útok nebo sběr letí. Stejně jsou opravené volné suroviny, panel letících útoků a poznámka u nákladu.
 - **Statistiky v menu ukazují čistý zisk dneška** velkým číslem, i s výrobou dolů.

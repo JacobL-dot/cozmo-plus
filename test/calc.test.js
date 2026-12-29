@@ -2873,3 +2873,49 @@ console.log('OK – letový prostor: poloha lodí, seskupení, nepřítel, reži
   assert.ok(['spin', 'up', 'down', 'right', 'left', 'ring', 'pop'].every((k) => ICON[k].length > 2));
   console.log('OK – pohyb do všeho: odpočty a ikony');
 }
+{
+  const { goalCost, planSteps, planOffer, radceNow, radcePick, levelCost } = require('../cozmo-plus.user.js');
+  const R = (m, c = 0, d = 0) => ({ metal: m, crystal: c, deuterium: d }), big = R(1e12, 1e12, 1e12);
+  assert.deepStrictEqual(goalCost('metal_mine', 0, 2), { metal: 120, crystal: 30, deuterium: 0 });
+  assert.deepStrictEqual(goalCost('metal_mine', 0, 2, { from: 0, to: 1, cost: R(24, 6) }), { metal: 60, crystal: 15, deuterium: 0 }, 'sleva planety platí i pro další úrovně');
+  for (const t of ['constructor', '__proto__', 'nic', undefined]) assert.strictEqual(goalCost(t, 1, 2), null, 'neznámá budova ' + t);
+  const g = (type, has, to, o) => ({ type, name: type, has, from: has, to, cost: goalCost(type, has, to), ...o }), c = (L) => levelCost('metal_mine', L);
+  const P = (o) => planSteps({ stock: R(0, 0, 0), rate: R(1000, 1000, 1000), cap: big, goals: [], ...o });
+  const L30 = c(30), two = { metal: L30.metal, crystal: L30.crystal, deuterium: 0 };
+  let s = P({ stock: two, goals: [g('metal_mine', 29, 31)] });
+  assert.deepStrictEqual(s.map((x) => [x.L, x.ms > 0]), [[30, false], [31, true]], 'cíl po úrovních: první hned, druhá až na ni bude');
+  assert.ok(Math.abs(s[1].ms - c(31).metal / 1000 * 3.6e6) < 5);
+  s = P({ goals: [g('metal_mine', 29, 30)], arr: [{ ms: 6e5, res: two }] });
+  assert.ok(s[0].ms === 6e5 && s[0].fly, 'zaplatí to až suroviny, které letí');
+  s = P({ cap: R(1000, 1000, 1000), goals: [g('metal_mine', 29, 30), g('crystal_mine', 0, 1)] });
+  assert.ok(s[0].g.type === 'crystal_mine' && Number.isFinite(s[0].ms) && s[1].ms === Infinity && s[1].cap, 'malý sklad: ostatní cíle jedou dál');
+  assert.ok(P({ rate: R(0, 0, 0), goals: [g('metal_mine', 29, 33)] }).length === 1 && P({}).length === 0);
+  s = P({ stock: R(5000, 5000), goals: [{ q: 2, name: 'loď', cost: R(4000, 4000) }] });
+  assert.strictEqual(s[0].ms, 0);
+  // Rádce: cíl z plánu má přednost, po dodání surovin se nabídne hned
+  const NOW = 1e12, pl = (o) => ({ id: '1', name: 'A', t: NOW, lv: { metal_mine: 29, crystal_mine: 5, solar_plant: 40, metal_storage: 20, crystal_storage: 20, deuterium_tank: 20 }, bonus: R(1, 1, 1), bonusOk: {}, stock: R(1e9, 1e9, 1e9), rate: R(1e3, 1e3, 1e3), cap: big, energy: 1e6, busyUntil: 0, rows: {}, busyType: '', names: {}, queue: [], ...o });
+  const now = (steps, o) => radceNow({ now: NOW, planets: [pl(o)], acc: { research: {} }, cargo: [], plan: { 1: steps } });
+  let out = now(P({ stock: two, goals: [g('metal_mine', 29, 31)] })), it = radcePick(out.items);
+  assert.ok(it.plan && it.act.type === 'metal_mine' && it.act.L === 30 && !(it.waitMin > 0) && it.queue.length === 1, 'nabídne úroveň, na kterou už suroviny jsou');
+  it = radcePick(now(P({ goals: [g('metal_mine', 29, 30)], arr: [{ ms: 6e5, res: two }] })).items);
+  assert.ok(it.plan && it.waitMin === 10 && !it.queue, 'suroviny letí: čeká na ně, nenabízí jinou stavbu');
+  assert.ok(!radcePick(now([]).items).plan, 'splněný plán: Rádce zase radí sám');
+  assert.ok(!now(P({ stock: two, goals: [g('metal_mine', 29, 30)] }), { busyUntil: NOW + 1e6 }).items[0].act, 'planeta staví a frontu neznáme: nenabízí');
+  assert.strictEqual(planOffer(P({ stock: R(1e9, 1e9), goals: [g('metal_mine', 1, 15)] }), '1', 10)[0].queue[0].n, 10, 'nejvýš 10 míst fronty');
+  assert.deepStrictEqual(planOffer(P({ stock: R(1e9, 1e9), goals: [{ ...g('metal_mine', 1, 2), r: true }] }), '1', 10, true), [], 'výzkum jen do volné fronty');
+  console.log('OK – plán: cíle po úrovních, letící suroviny, Rádce');
+}
+
+// ---- karta Dnes: sloupce týdne ----
+{
+  const { weekBars } = require('../cozmo-plus.user.js');
+  const inside = (b) => b.every(([top, h]) => top >= 0 && h >= 6 && top + h <= 100.1);
+  const up = weekBars([10, 0, 5, 20, 0, 0, 10]);
+  assert.deepStrictEqual([up[3], up[0]], [[0, 100], [50, 50]]);
+  assert(inside(up));
+  const mix = weekBars([30, -10, 0]); // čára je ve třech čtvrtinách, ztráta visí pod ní
+  assert.deepStrictEqual([mix[0], mix[1]], [[0, 75], [75, 25]]);
+  assert(inside(mix));
+  for (const n of [[0, 0, 0], [-5, -1, 0], [1e15, 1, -1]]) assert(inside(weekBars(n)), JSON.stringify(weekBars(n)));
+  console.log('OK – karta Dnes: sloupce týdne');
+}

@@ -40,11 +40,11 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 |---|---|
 | Horní lišta | Název CozmoGame (klik = lobby), Wiki a Pravidla jako ikony, odznak CG+ (klik = Nastavení, oranžová tečka = nová verze), čas serveru česky; uprostřed ⚠ útok, ✈ přílet flotily (když ho neukazuje boční panel), 🔊 zvuk (když je vypnutý nebo letí útok), ⬆ nová verze (každé jde vypnout) |
 | Seznam planet vpravo | Lišta ⚙ ⟳ 🏗 ? (nastavení, aktualizace jedním klikem), kompaktní seznam (vejde se víc planet), kov · krystal · deuterium každé planety, odpočty 🏗 stavby a 🚀 loděnice, 🔬 výzkum v záhlaví |
-| Detail stavby | ➕ Do plánu, ▾ na více planet (cena podle úrovně každé planety) |
-| Seznam planet → 📋 | Plán planety: co chybí, odkud poslat (🚚 předvyplněný Transport), Poslat vše, 🏗 Postavit |
+| Detail stavby | Do plánu, ▾ na více planet (cena podle úrovně každé planety) |
+| Seznam planet → 📋 | Plán: karty budov jako ve hře. Klik přidá úroveň, − ubere (48 → 52), zelená šipka = máš na ni. Věta, co chybí, a tlačítko Poslat (předvyplněný Transport) nebo Postavit. Cíle přebírá i Rádce růstu |
 | Impérium | Kdy budou sklady plné, nejlepší důl ze všech planet |
-| Budovy, Výzkum, Výzkum lodí | Detail jako OGL: cena, součet „od → do“, rozdíl, MSU, doba, hotovo v, zisk a návratnost dolu, ➕ Do plánu, klik = kopírovat cenu |
-| Loděnice, Obrana | Cena × počet, doba, max kusů, náklad, ➕ Do plánu |
+| Budovy, Výzkum, Výzkum lodí | Věta „Máš na to“ nebo co chybí a kdy to bude, pruhy surovin, doba, hotovo v, zisk a návratnost dolu, 🚚 Poslat z jiné planety, Do plánu. Podrobnosti: cena, součet „od → do“, volné, zbude, MSU, klik = kopírovat cenu |
+| Loděnice, Obrana | Totéž pro zadaný počet kusů: jestli na ně máš, doba, náklad, 🚚 Poslat, Do plánu. Podrobnosti: cena × počet, max kusů |
 | Galaxie | Vlastní štítky s barvou na planetu nebo na všechny planety hráče, poznámky k hráčům, seznam štítků a poznámek, velcí a drobní piráti barvou s dobou letu z nejbližší planety, klik na planetu = špionáž nebo útok (volba v Nastavení), WASD |
 | Hvězdné mapy | Stránka Vlny: karta u čekající vlny, kolik čeho poslat na jistou výhru a odkud, kolik recyklátorů a kdy, zisk a jestli mapu stihneš do konce; v inventáři upozorní, když mapu otevíráš z planety bez silné flotily; widget v bočním panelu: všechny otevřené mapy, co je na řadě, recyklátory, zapomenuté trosky, pirátské sloty a dnešní limit |
 | Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
@@ -61,7 +61,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
 | Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
 | Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |
-| Levé menu → 📊 | Statistiky: karta s dneškem a velký přehled. Zisk podle zdroje, ztráty, čistý zisk a změna proti minulému období, graf po dnech, vyrobené a zničené lodě, doly a sklady planet, co jde postavit. Období: Den / Týden / Měsíc (30 dnů) / Vše, vlastní počet dnů, kalendář (víc dnů tažením) |
+| Levé menu → 📊 | Statistiky: karta s dneškem a posledním týdnem (klik na sloupec otevře ten den) a velký přehled. Zisk podle zdroje, ztráty, čistý zisk a změna proti minulému období, graf po dnech, vyrobené a zničené lodě, doly a sklady planet, co jde postavit. Období: Den / Týden / Měsíc (30 dnů) / Vše, vlastní počet dnů, kalendář (víc dnů tažením) |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Planetu, kterou nechceš počítat, v okně rádce odklikneš. Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
 
