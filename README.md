@@ -6,9 +6,9 @@ Doplněk (userscript) do prohlížeče pro hru [CozmoGame](https://www.cozmogame
 
 Hra zakazuje boty, automatické posílání flotil, stahování dat na pozadí a automatické obnovování stránek. CozmoGame Plus proto:
 
-- nic neodesílá na server hry a nic ze hry sám nestahuje,
+- stránky ani data hry sám nenačítá a nic sám neodesílá (po tvém kliknutí na 👁 nebo 🗑 pošle požadavek tlačítko hry),
 - sám na nic ve hře neklikne (tlačítka „Kořist“, „Sim“, „Špeh“ v tabulce špionáže jsou odkazy a tlačítka hry, klikáš ty),
-- stránku nikdy sám neobnovuje; jen když odešleš flotilu, kterou jsi otevřel ze zpráv nebo na hvězdnou mapu, otevře místo Flotily (tu by hra načetla sama) další krok,
+- stránku nikdy sám neobnovuje ani neotevírá, ani po odeslání flotily,
 - data ukládá jen v tvém prohlížeči (`localStorage`, klíče `cgplus:*`).
 
 Mimo hru doplněk mluví jen se dvěma místy: s GitHubem (číslo nové verze) a s Discordem (jen když vložíš webhook).
@@ -48,7 +48,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Galaxie | Vlastní štítky s barvou na planetu nebo na všechny planety hráče, poznámky k hráčům, seznam štítků a poznámek, velcí a drobní piráti barvou s dobou letu z nejbližší planety, klik na planetu = špionáž nebo útok (volba v Nastavení), WASD |
 | Hvězdné mapy | Stránka Vlny: karta u čekající vlny, kolik čeho poslat na jistou výhru a odkud, kolik recyklátorů a kdy, zisk a jestli mapu stihneš do konce; v inventáři upozorní, když mapu otevíráš z planety bez silné flotily; widget v bočním panelu: všechny otevřené mapy, co je na řadě, recyklátory, zapomenuté trosky, pirátské sloty a dnešní limit |
 | Oznámení → Špionáž | Tabulka jako OGL: kořist, trosky, flotila, obrana, lodě, kdy pirát zmizí; šipka ▸ = vlny kořisti 1–10 (MT / VT / PF, co máš a co chybí) |
-| Flotila → po odeslání | Útok otevřený ze zpráv (i přes simulátor): po odeslání se otevře Sběr trosek s vyplněnými recyklátory a po nich zase zprávy na stejném místě. U hvězdné mapy Přehled. U sběru trosek je nahoře vidět, kolik recyklátorů je potřeba, kolik jich už letí a jestli by nedorazily před bitvou |
+| Flotila → Sběr trosek | Kolik recyklátorů je potřeba, kolik jich už letí a jestli by nedorazily před bitvou. Vyplnit doplní počet, odesíláš ty |
 | Flotila → lodě | ✎ Zadat suroviny: napíšeš, kolik čeho poslat, a vybereš, čím (nákladní, recyklátory a další) s přesným počtem. Náklad se vyplní i ve druhém kroku |
 | Flotila → náklad | FS bez fronty: kolik surovin potřebují čekající stavby a výzkum, tlačítko „» Max bez fronty“ (frontu čte z Budov a Výzkumu) |
 | Simulátor | Jedna lišta nad útočníkem a obráncem: 🧮 Spočítat + výběr lodí (nejlepší kombinace / jeden typ) a cíle (nejmenší ztráty / nejlevnější i s palivem / nejméně poslaných lodí), vedle Simulovat, Odeslat útok a Sběr trosek; počítá z tvých výzkumů i palivo a kolik recyklátorů poslat na trosky, počet předvyplní i do Sběru trosek; podíl trosek bere podle pravidel hry (piráti po denním limitu, bonus hvězdné mapy, událost), nebo si ho zvolíš; ukáže čistý zisk (kořist + trosky − ztráty − palivo), kdy poslat recyklátory, aby dorazily po bitvě, a co mu chybí; po návratu z Flotily (stejná karta, do 2 hodin) obnoví lodě, cíl i výsledek; simuluješ ty |
@@ -61,7 +61,7 @@ Nastavení, štítky a archiv se mezi počítačem a telefonem samy nepřenáše
 | Všude | Animace: záložky, okna, karty, widgety, přechody stránek. Nastavení CG+ → Lišta a panely → Pohyb a animace: Plný / Úsporný / Vypnutý |
 | Všude → kurzor | Výchozí Podle akce ukáže u šipky, co klik udělá; na výběr jsou i Kometa, Stíhačka, Zaměření a obyčejný; klik udělá vlnu i do prázdna. Výběr: Nastavení CG+ → Lišta a panely → Kurzor |
 | Po instalaci a aktualizaci | Jedna až dvě věty nahoře ve stránce: co doplněk umí, nebo co je nového |
-| Levé menu → 📊 | Statistiky: karta s dneškem a posledním týdnem (klik na sloupec otevře ten den) a velký přehled. Zisk podle zdroje, ztráty, čistý zisk a změna proti minulému období, graf po dnech, vyrobené a zničené lodě, doly a sklady planet, co jde postavit. Období: Den / Týden / Měsíc (30 dnů) / Vše, vlastní počet dnů, kalendář (víc dnů tažením) |
+| Levé menu → 📊 | Statistiky: karta s dneškem a posledním týdnem (klik na sloupec otevře ten den) a velký přehled. Tlačítko Kopírovat obrázek dá výsledek vybraného období do schránky. Zisk podle zdroje, ztráty, čistý zisk a změna proti minulému období, graf po dnech, vyrobené a zničené lodě, doly a sklady planet, co jde postavit. Období: Den / Týden / Měsíc (30 dnů) / Vše, vlastní počet dnů, kalendář (víc dnů tažením) |
 | Horní lišta → 🧭 Rádce růstu | Co stavět a zkoumat, aby účet rostl nejrychleji: krok „Teď“, plán na 7 dní, planety, které stojí. Vzhled A (seznam kroků) nebo B (osa: kdy může která planeta stavět, teď až 7 dní). Planetu, kterou nechceš počítat, v okně rádce odklikneš. Výchozí vypnuto: ⚙ Nastavení → Rádce růstu |
 | Klávesy | B V L O F P G I = stránky, `?` = nápověda, WASD v Galaxii |
 

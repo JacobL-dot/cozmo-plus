@@ -376,6 +376,23 @@ assert.strictEqual(czDateTime('12.11 18:51:35'), '12.11 18:51:35');
   assert.strictEqual(pct(pir(62, 64), 'pir', 'x', t + 11 * 60000), 70, 'po půlnoci UTC zase plné trosky');
   assert.strictEqual(pct(pir(62, 64), '', 'x', t), 70, 'limit platí jen pro piráty');
   assert.strictEqual(pct(pir(62, 64), 'post', 'x', t), 70, 'základna má vždy plnou míru');
+  // Piráti dnes: hra počítá při dopadu a každého piráta jednou. Smyšlená stránka: 65/60, příští za 58 %.
+  {
+    const { pirHits } = require('../cozmo-plus.user.js'), T = Date.UTC(2026, 5, 10, 22, 15, 0), m = 6e4, o = { pir: { n: 65, lim: 60, pct: 58, t: T } };
+    const imp = [['1:1:1', T - 3 * m], ['1:1:1', T + m], ['1:2:2', T - m], ['1:2:2', T + 5], ['1:3:3', T + 12e3], ['1:4:4', T + 3 * m], ['1:5:5', T + 5 * m], ['1:6:6', T + 7 * m], ['1:7:7', T + 110 * m]];
+    const at = (now, c) => pirHits(imp, T, now, c), p = (now, c) => { const h = at(now, c); return pct(o, 'pir', c, now, 0, h.hits, h.rep); };
+    assert.deepStrictEqual([at(T).landed, at(T).all], [0, 4], 'letící se nepočítají, dokud nedopadnou; druhá vlna a dopad po půlnoci vůbec');
+    assert.strictEqual(pct(o, 'pir', '', T, 0, at(T).landed), 58, 'stejně jako stránka Piráti');
+    assert.strictEqual(at(T + 13e3).landed, 1);
+    assert.strictEqual(pct(o, 'pir', '', T + 13e3, 0, at(T + 13e3).landed), 56);
+    assert.deepStrictEqual(['1:3:3', '1:4:4', '1:5:5'].map((c) => p(T, c)), [58, 56, 54], 'procenta podle pořadí dopadu');
+    assert.deepStrictEqual([p(T, '1:2:2'), p(T, '1:1:1')], [60, 58], 'druhá vlna se nepočítá, platí míra posledního započítaného');
+    assert.deepStrictEqual(pirHits([['1:1:1', T - 23 * 60 * m], ['1:1:1', T + m], ['', T], ['x', NaN]], T, T, '1:1:1'), { landed: 0, all: 1, hits: 0, rep: false }, 'včerejší zásah se nepočítá');
+    const { pirReal } = require('../cozmo-plus.user.js'), at0 = T - 10 * m;
+    const spy = { '2:1:1': { king: true, fleet: 5, def: 0, at: at0 }, '2:2:2': { fleet: 0, def: 0, at: at0 }, '2:3:3': { fleet: 9, def: 0, at: at0 }, '2:4:4': { fleet: 0, def: 0, at: T - 3 * 864e5 }, '2:5:5': { fleet: 0, def: 0, at: T + m }, '2:6:6': { fleet: null, def: null, at: at0 } };
+    const all = ['2:1:1', '2:2:2', '2:3:3', '2:4:4', '2:5:5', '2:6:6', '2:7:7', '2:8:8'].map((c) => [c, T]);
+    assert.deepStrictEqual(pirReal(all, [['2:7:7', T - 400], ['2:8:8', T - 60 * m]], spy).map(([c]) => c), ['2:3:3', '2:4:4', '2:5:5', '2:6:6', '2:8:8'], 'krále a zničeného piráta (špionáž nebo zpráva s troskami 0) hra nepočítá');
+  }
   const map = { map: { '4:100:16': [7, t], '4:74:16': [0, t] } };
   assert.deepStrictEqual(['4:100:16', '4:74:16', '1:1:16'].map((c) => pct(map, 'ali', c, t)), [77, 70, 70]);
   const ev = { ev: [[t - 1000, t + 36e5, 90]] };
@@ -903,6 +920,7 @@ const { metaVersion, verNewer } = require('../cozmo-plus.user.js');
   assert.strictEqual(verNewer('2.0.0', '1.99.99'), false);
   assert.strictEqual(verNewer('', '9.9.9'), false, 'neznámá vlastní verze = nic nehlásit');
   assert.strictEqual(verNewer('1.23.0', 'x'), false);
+  assert.deepStrictEqual([['1.23.2', '1.23.2.1'], ['1.23.2.1', '1.23.2'], ['1.23.2.1', '1.23.2.2'], ['1.23.2.1', '1.23.3']].map(([a, b]) => verNewer(a, b)), [true, false, true, true], 'zkušební verze je mezi dvěma vydanými');
 }
 
 // PvE Atlas (1.23.1): čísla hry ve Flotile 5. 12. 2026, Atlas (flotila ×3), z 4:83:6
@@ -2820,22 +2838,19 @@ console.log('OK – převoz: zápis množství a přesný počet lodí');
 }
 console.log('OK – letový prostor: poloha lodí, seskupení, nepřítel, režim pohybu');
 
-// Návrat po odeslání (1.65.0)
+// Doplněk nejedná za hráče: sám neotevírá stránky hry a neposílá na ni požadavky; na tlačítko hry klikne jen v gameBtn, po kliknutí hráče
 {
-  const { backPlan } = require('../cozmo-plus.user.js'), p = (o) => backPlan({ mission: 'attack', map: false, msg: true, sim: true, sent: false, need: 5, have: 9, ...o });
-  assert.strictEqual(p({}), 'rec');
-  assert.strictEqual(p({ need: null }), 'rec'); // počet neznám: otevřít Sběr trosek, doplní hráč
-  assert.strictEqual(p({ need: 0 }), 'msg'); // recyklátory už letí nebo nebude co sbírat
-  assert.strictEqual(p({ have: 0 }), 'msg');
-  assert.strictEqual(p({ map: true }), 'rec');
-  assert.strictEqual(p({ map: true, msg: false, need: 0 }), 'home');
-  assert.strictEqual(p({ mission: 'harvest', sent: true }), 'msg');
-  assert.strictEqual(p({ mission: 'harvest', sent: true, map: true }), 'home');
-  assert.strictEqual(p({ mission: 'harvest' }), 'sim'); // recyklátory napřed, útok zbývá
-  assert.strictEqual(p({ mission: 'harvest', sim: false }), 'msg');
-  assert.strictEqual(p({ msg: false }), '');
-  assert.strictEqual(p({ mission: 'transport' }), '');
-  console.log('OK – návrat po odeslání: recyklátory, zprávy, Přehled');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../cozmo-plus.user.js'), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l));
+  const find = (re) => src.filter((l) => re.test(l)).map((l) => l.trim());
+  const only = (re, ok, what) => { const bad = find(re).filter((l) => !ok.some((x) => l.includes(x))); assert.deepStrictEqual(bad, [], what); };
+  assert.ok(src.length > 5000);
+  only(/\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|requestSubmit|\.submit\(|http-equiv|<iframe|'iframe'/, ['fetch(REPO_META', 'fetch(hook,'], 'požadavek jinam než na GitHub a Discord');
+  only(/location\.(href|pathname|search) ?= ?[^=]|location ?= ?[^=]|location\.(assign|replace|reload)\(|history\.(back|go|forward)\(|window\.open\(/, ["location.href = '/' + UNI + '/' + hit[1]", "btn('Obnovit stránku'", 'location.reload();', 'window.open(REPO_RAW'], 'přechod na stránku bez kliknutí hráče');
+  assert.strictEqual(find(/location\.reload\(/).length, 2, 'obnovení jen dvěma tlačítky hráče');
+  only(/\.click\(\)/, ['gb.click();', 'a.click();', 'file.click()', "querySelector('.cgp-wx')?.click()", 'rows[i].firstElementChild.click()'], 'klik na tlačítko hry');
+  assert.strictEqual(find(/\bgb\.click\(\)/).length, 1, 'jediné místo, kde klik hráče jde na tlačítko hry');
+  only(/new (Mouse|Pointer|Keyboard|Input)Event|new Event\(/, [], 'napodobený vstup hráče');
+  console.log('OK – doplněk nejedná za hráče: žádné přechody ani požadavky, klik jen po kliknutí hráče');
 }
 
 // Přílet surovin se připíše do počítadla hry (1.65.0). Počítadlo jako ve hře: nad stropem se výroba od načtení nepočítá.

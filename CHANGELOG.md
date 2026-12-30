@@ -1,5 +1,11 @@
 # Changelog – CozmoGame Plus
 
+## 1.71.3 – 2026-12-30
+- **Odebráno: automatické otevírání stránek.** Po odeslání flotily doplněk už nikam nepřechází a neotevírá sběr trosek, zprávy, simulátor ani Přehled. Další stránku otevřeš ty. U sběru trosek dál uvidíš, kolik recyklátorů je potřeba.
+- **Statistiky: tlačítko Kopírovat obrázek.** Je nahoře v okně a dá do schránky obrázek vybraného období: čistý zisk, odkud přišel, ztráty, lodě a graf po dnech. V chatu ho pak jen vložíš. Tvoje jméno, planety ani souřadnice na něm nejsou. Když prohlížeč schránku nedovolí, obrázek se uloží jako soubor.
+- **Oprava: Piráti dnes a procenta trosek sedí se stránkou Piráti.** Widget předem přičítal i útoky, které teprve letí, a piráta s druhou vlnou počítal dvakrát. Teď se číslo zvýší až při dopadu a každý pirát se počítá jednou za den. Pirátský král a už zničený pirát bez lodí se nepočítají, stejně jako ve hře. Po najetí myší uvidíš i stav, až dopadne všechno, co letí.
+- **Přesnější počet recyklátorů a odhad trosek po denním limitu pirátů:** počítá se s pořadím, v jakém útoky dopadnou.
+
 ## 1.71.2 – 2026-12-29
 - **Oprava: Statistiky přeskakovaly sběr trosek bez deuteria.** Kdo sbíral jen kov a krystal, neměl ve Statistikách ani v Historii nic. Chybějící sběry za posledních 14 dní se doplní, když znovu otevřeš Oznámení → Sběr a projdeš starší stránky.
 - **Zprávy se čtou správně i s čárkami v číslech** (nastavení hry 1,234,567.5). Dřív chyběly sběry a z expedic a asteroidů se započítal jen začátek čísla.
