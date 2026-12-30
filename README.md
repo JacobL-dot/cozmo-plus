@@ -2,6 +2,11 @@
 
 Doplněk (userscript) do prohlížeče pro hru [CozmoGame](https://www.cozmogame.com). Pomůcky ve stylu OGLight, které jen **čtou otevřenou stránku**.
 
+> **⚠ Upozornění (30. 12. 2026): správa hry zrušila schválení tohoto doplňku.**
+> Doplněk teď není povolený. Když ho ve hře použiješ, riskuješ zablokování účtu, a to i s verzí, která sama neotevírá stránky. Používáš ho jen na vlastní riziko.
+>
+> **Notice (30 Dec 2026): the game administration has withdrawn its approval of this add-on.** It is currently not permitted. Using it in the game may get your account suspended. Use it at your own risk.
+
 ## Pravidlo hry č. 7
 
 Hra zakazuje boty, automatické posílání flotil, stahování dat na pozadí a automatické obnovování stránek. CozmoGame Plus proto:
